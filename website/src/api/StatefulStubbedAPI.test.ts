@@ -3,6 +3,7 @@ import { ApiError, INVALID_TWO_FACTOR_CHALLENGE } from './client'
 import { STUB_TOTP_CODE, StatefulStubbedAPI } from './StatefulStubbedAPI'
 import { isTwoFactorRequired } from './types'
 import type { RegisterRequest } from './types'
+import { MAX_MOOD_LENGTH, MOOD_PRESETS } from '../auth/requirements'
 
 function register(api: StatefulStubbedAPI, username: string) {
   const body: RegisterRequest = {
@@ -1638,4 +1639,37 @@ test('linking Google to an existing password account needs no consent', async ()
   if (isTwoFactorRequired(linked)) throw new Error('unexpected two-factor challenge')
   expect(linked.user_id).toBe(registered.user_id)
   expect(linked.created_account).toBe(false)
+})
+
+describe('setMood (#628)', () => {
+  test('stores a preset or positive free text and shows it on the profile', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'moody')
+
+    expect((await api.setMood({ mood: MOOD_PRESETS[0] })).mood).toBe(MOOD_PRESETS[0])
+    expect((await api.getProfile('moody')).mood).toBe(MOOD_PRESETS[0])
+
+    expect((await api.setMood({ mood: '  🌈 Bright  ' })).mood).toBe('🌈 Bright')
+    expect((await api.getPublicProfile('moody')).mood).toBe('🌈 Bright')
+  })
+
+  test('rejects free text that breaks the text rules and keeps the old mood', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'moody')
+    await api.setMood({ mood: MOOD_PRESETS[1] })
+
+    for (const bad of ['so negative', 'a;b', 'two\nlines', 'x'.repeat(MAX_MOOD_LENGTH + 1)]) {
+      await expect(api.setMood({ mood: bad })).rejects.toBeInstanceOf(ApiError)
+    }
+    expect((await api.getProfile('moody')).mood).toBe(MOOD_PRESETS[1])
+  })
+
+  test('a blank mood clears it', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'moody')
+    await api.setMood({ mood: MOOD_PRESETS[2] })
+
+    expect((await api.setMood({ mood: '   ' })).mood).toBe('')
+    expect((await api.getProfile('moody')).mood).toBe('')
+  })
 })

@@ -16,6 +16,7 @@ vi.mock('../api/client', () => ({
     deletePost: vi.fn(),
     getPostStatus: vi.fn(),
     setBio: vi.fn(),
+    setMood: vi.fn(),
   },
   ApiError: class ApiError extends Error {
     status: number
@@ -33,6 +34,7 @@ const mockGetProfile = vi.mocked(apiClient.getProfile)
 const mockSearch = vi.mocked(apiClient.searchUsers)
 const mockDeletePost = vi.mocked(apiClient.deletePost)
 const mockSetBio = vi.mocked(apiClient.setBio)
+const mockSetMood = vi.mocked(apiClient.setMood)
 
 const profile = {
   username: 'ada',
@@ -67,6 +69,7 @@ beforeEach(() => {
   mockDeletePost.mockReset()
   mockGetProfile.mockResolvedValue(profile)
   mockSetBio.mockReset()
+  mockSetMood.mockReset()
   mockGetPostStatus.mockReset()
   vi.stubGlobal('localStorage', {
     getItem: vi.fn(() => 'ada'),
@@ -854,6 +857,64 @@ test('shows a moderation rejection inline and keeps the editor open (#380)', asy
   expect(await screen.findByText(/not positive/i)).toBeInTheDocument()
   // Still editing so the user can fix it.
   expect(screen.getByLabelText('Your bio')).toBeInTheDocument()
+})
+
+test('shows the mood next to the username (#628)', async () => {
+  mockGetPosts.mockResolvedValue([])
+  mockGetProfile.mockResolvedValue({ ...profile, mood: '🌱 Growing' })
+  renderTab()
+
+  expect(await screen.findByTestId('profile-mood')).toHaveTextContent('🌱 Growing')
+  expect(screen.getByRole('button', { name: 'Change mood' })).toBeInTheDocument()
+})
+
+test('lets the signed-in user pick a preset mood (#628)', async () => {
+  mockGetPosts.mockResolvedValue([])
+  mockSetMood.mockResolvedValue({ mood: '😌 Calm', message: 'Your mood has been updated.' })
+  renderTab()
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Set mood' }))
+  const preset = screen.getByRole('button', { name: '😌 Calm' })
+  await userEvent.click(preset)
+  expect(preset).toHaveAttribute('aria-pressed', 'true')
+  // Picking a preset fills the free-form field too, so it can be tweaked.
+  expect(screen.getByLabelText('Or write your own')).toHaveValue('😌 Calm')
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+  expect(mockSetMood).toHaveBeenCalledWith({ mood: '😌 Calm' })
+  expect(await screen.findByTestId('profile-mood')).toHaveTextContent('😌 Calm')
+  expect(screen.queryByLabelText('Or write your own')).not.toBeInTheDocument()
+})
+
+test('shows a free-form mood rejection inline and keeps the editor open (#628)', async () => {
+  mockGetPosts.mockResolvedValue([])
+  mockSetMood.mockRejectedValue(
+    new ApiError(400, 'Text is not positive because your mood did not meet our guidelines.'),
+  )
+  renderTab()
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Set mood' }))
+  await userEvent.type(screen.getByLabelText('Or write your own'), 'negative')
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+  expect(mockSetMood).toHaveBeenCalledWith({ mood: 'negative' })
+  expect(await screen.findByText(/not positive/i)).toBeInTheDocument()
+  expect(screen.getByLabelText('Or write your own')).toBeInTheDocument()
+  expect(screen.queryByTestId('profile-mood')).not.toBeInTheDocument()
+})
+
+test('can clear a mood (#628)', async () => {
+  mockGetPosts.mockResolvedValue([])
+  mockGetProfile.mockResolvedValue({ ...profile, mood: '😊 Happy' })
+  mockSetMood.mockResolvedValue({ mood: '', message: 'Your mood has been cleared.' })
+  renderTab()
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Change mood' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Clear mood' }))
+
+  expect(mockSetMood).toHaveBeenCalledWith({ mood: '' })
+  expect(await screen.findByRole('button', { name: 'Set mood' })).toBeInTheDocument()
+  expect(screen.queryByTestId('profile-mood')).not.toBeInTheDocument()
 })
 
 test('a status-poll reload drops a fill page still in flight from the old grid (#538)', async () => {

@@ -54,6 +54,8 @@ import type {
   SetProfilePhotoResponse,
   SetBioRequest,
   SetBioResponse,
+  SetMoodRequest,
+  SetMoodResponse,
   InterestOptionsResponse,
   InterestsResponse,
   SetInterestsRequest,
@@ -286,6 +288,9 @@ export interface PositiveOnlySocialAPI {
    * The text is moderated synchronously; a non-positive bio is rejected and not
    * stored. Returns the stored bio. */
   setBio(body: SetBioRequest): Promise<SetBioResponse>
+  /** Set (or clear, with an empty string) the signed-in user's mood (issue
+   * #628): a preset, or free text moderated like a bio. Returns the stored mood. */
+  setMood(body: SetMoodRequest): Promise<SetMoodResponse>
 
   // Positive interest tags (issues #446/#35)
   /** The curated preset bucket vocabulary. Public — the registration screen

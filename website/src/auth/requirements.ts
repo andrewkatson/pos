@@ -62,10 +62,31 @@ export function allMet(requirements: Requirement[]): boolean {
 }
 
 // Maximum lengths for user-authored text, mirroring MAX_CAPTION_LENGTH /
-// MAX_COMMENT_LENGTH / MAX_BIO_LENGTH in backend/user_system/constants.py.
+// MAX_COMMENT_LENGTH / MAX_BIO_LENGTH / MAX_MOOD_LENGTH in
+// backend/user_system/constants.py.
 export const MAX_CAPTION_LENGTH = 125
 export const MAX_COMMENT_LENGTH = 500
 export const MAX_BIO_LENGTH = 500
+export const MAX_MOOD_LENGTH = 40
+
+// The preset moods (issue #628), mirroring MOOD_PRESETS in
+// backend/user_system/constants.py. The server stores a preset without a
+// classifier call; any other text is moderated like a bio, so a drifted list
+// only costs a classification, never a wrong result.
+export const MOOD_PRESETS: readonly string[] = [
+  '😊 Happy',
+  '🥰 Grateful',
+  '😌 Calm',
+  '🤩 Excited',
+  '💪 Motivated',
+  '😎 Chill',
+  '🎉 Celebrating',
+  '🤗 Loved',
+  '🌱 Growing',
+  '🌞 Sunny',
+  '✨ Inspired',
+  '🧘 Peaceful',
+]
 
 // The fraction of the limit at which the counter starts warning the user that
 // they are getting close (mirrored across iOS and Android).

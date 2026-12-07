@@ -4,7 +4,7 @@
 // modes. Errors are surfaced by throwing ApiError, matching the real ApiClient.
 
 import { ApiError, INVALID_TWO_FACTOR_CHALLENGE } from './client'
-import { characterCount, MAX_BIO_LENGTH } from '../auth/requirements'
+import { characterCount, MAX_BIO_LENGTH, MAX_MOOD_LENGTH, MOOD_PRESETS } from '../auth/requirements'
 import { extractTags } from '../utils/tags'
 import {
   INTEREST_OPTIONS,
@@ -69,6 +69,8 @@ import type {
   SetProfilePhotoResponse,
   SetBioRequest,
   SetBioResponse,
+  SetMoodRequest,
+  SetMoodResponse,
   InterestOptionsResponse,
   InterestsResponse,
   SetInterestsRequest,
@@ -185,6 +187,8 @@ interface UserMock {
   membershipNumber: number
   /** Free-text bio shown on the profile (issue #380); '' when unset. */
   bio: string
+  /** Mood shown next to the name (issue #628); '' when unset. */
+  mood: string
   /** Positive interest weighting buckets (issues #446/#35): picks ∪ mapped
    * freeform. */
   interestCategories: Set<string>
@@ -480,6 +484,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       // Next join number, one past the current highest (#198).
       membershipNumber: this.users.reduce((max, u) => Math.max(max, u.membershipNumber), 0) + 1,
       bio: '',
+      mood: '',
       interestCategories: new Set(),
       freeformInterests: [],
       googleSub: null,
@@ -650,6 +655,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
         membershipNumber:
           this.users.reduce((max, u) => Math.max(max, u.membershipNumber), 0) + 1,
         bio: '',
+        mood: '',
         interestCategories: new Set(),
         freeformInterests: [],
         googleSub: claims.sub,
@@ -1662,6 +1668,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       profile_image_original_url: target.profileImageUrl,
       membership_number: target.membershipNumber,
       bio: target.bio,
+      mood: target.mood,
     }
   }
 
@@ -2391,6 +2398,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       membership_number: target.membershipNumber,
       // Redacted for a blocked requester, like the stats/avatar above.
       bio: isBlockedBy ? '' : target.bio,
+      mood: isBlockedBy ? '' : target.mood,
     }
     // Owner-only moderation state, mirroring the backend.
     if (target.id === user.id) {
@@ -2457,6 +2465,37 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     }
     user.bio = body.bio
     return { bio: user.bio, message: 'Your bio has been updated.' }
+  }
+
+  async setMood(body: SetMoodRequest): Promise<SetMoodResponse> {
+    const user = this.requireUser()
+    const mood = body.mood.trim()
+    // Mirrors the backend: blank clears, a preset is stored as is, and free
+    // text gets the length / single-line / semicolon / "negative" checks.
+    if (mood && !MOOD_PRESETS.includes(mood)) {
+      if (characterCount(mood) > MAX_MOOD_LENGTH) {
+        throw new ApiError(400, `Mood exceeds maximum length of ${MAX_MOOD_LENGTH} characters`)
+      }
+      // Control characters (Python's category Cc): C0, DEL and C1.
+      const isControl = (ch: string) => {
+        const code = ch.codePointAt(0) ?? 0
+        return code < 0x20 || (code >= 0x7f && code <= 0x9f)
+      }
+      if ([...mood].some(isControl)) {
+        throw new ApiError(400, 'Your mood must be a single line of text.')
+      }
+      if (mood.includes(';')) {
+        throw new ApiError(400, 'Your mood cannot contain a semicolon (;).')
+      }
+      if (mood.toLowerCase().includes('negative')) {
+        throw new ApiError(400, 'Text is not positive because your mood did not meet our positivity guidelines.')
+      }
+    }
+    user.mood = mood
+    return {
+      mood,
+      message: mood ? 'Your mood has been updated.' : 'Your mood has been cleared.',
+    }
   }
 
   // ===========================================================================

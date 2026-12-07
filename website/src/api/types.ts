@@ -348,6 +348,18 @@ export interface SetBioResponse {
   message?: string
 }
 
+export interface SetMoodRequest {
+  /** One of MOOD_PRESETS, or free text (moderated like a bio). An empty (or
+   * whitespace-only) string clears it. */
+  mood: string
+}
+
+export interface SetMoodResponse {
+  /** The stored mood after the update (empty string when cleared). */
+  mood: string
+  message?: string
+}
+
 // --- Positive interest tags (issues #446/#35) -----------------------------
 
 /** One preset interest bucket the user can pick from. */
@@ -668,6 +680,9 @@ export interface PublicProfileDetails {
   /** The user's free-text bio (#380), already moderated on write and shown to
    * everyone. Empty string when they have not set one. */
   bio: string
+  /** The user's mood (#628) — a preset or moderated free text, shown next to
+   * their name. Empty string when unset; absent on older backends. */
+  mood?: string
   /** Private account (issue #96): only approved followers see its posts and
    * counts. The counts above are zeroed for anyone else, so clients hide them
    * rather than show zeros. Absent on older backends (treated as public). */
