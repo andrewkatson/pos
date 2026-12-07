@@ -40,7 +40,7 @@ class NewDeviceEmailTests(PositiveOnlySocialTestCase):
         user = PositiveOnlySocialUser.objects.get(username=self.local_username)
         self.assertTrue(KnownDevice.objects.filter(user=user, ip=REGISTRATION_IP).exists())
         self.assertEqual(len(self.registration_email), 1)
-        self.assertEqual(self.registration_email[0].subject,"Welcome to Good Vibes Only")
+        self.assertEqual(self.registration_email[0].subject,"Welcome to Vibes")
 
 
     # --- login from a new device ---

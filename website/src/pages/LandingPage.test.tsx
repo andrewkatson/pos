@@ -37,7 +37,7 @@ function renderWithRouter(initialPath = '/') {
 test('shows the title, logo, and auth buttons', () => {
   renderWithRouter()
 
-  expect(screen.getByRole('heading', { name: 'Good Vibes Only' })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'Vibes' })).toBeInTheDocument()
   expect(screen.getByRole('img', { name: /smiley logo/i })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Login' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Sign up' })).toBeInTheDocument()
@@ -90,5 +90,5 @@ test('sends an already-remembered session straight into the app', async () => {
   mockIsAuthenticated.mockReturnValue(true)
   renderWithRouter()
   expect(await screen.findByText('Home page')).toBeInTheDocument()
-  expect(screen.queryByRole('heading', { name: 'Good Vibes Only' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'Vibes' })).not.toBeInTheDocument()
 })

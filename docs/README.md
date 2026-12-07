@@ -1,6 +1,6 @@
 # Documentation
 
-These docs are the product spec: they describe how Good Vibes Only behaves, in
+These docs are the product spec: they describe how Vibes behaves, in
 detail, across the backend and all three clients. Consult the relevant page
 before changing domain logic, and update it in the same change when behavior
 changes.

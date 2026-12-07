@@ -24,7 +24,7 @@ function SupportPage() {
         <h1 className="legal-page__title">Support</h1>
         <p className="legal-page__body">
           Questions, bug reports, moderation disputes, and anything else about
-          Good Vibes Only all go to one address, and a person reads them.
+          Vibes all go to one address, and a person reads them.
         </p>
         <p className="legal-page__email">
           <a href={`mailto:${SUPPORT_EMAIL}`} className="legal-page__link">

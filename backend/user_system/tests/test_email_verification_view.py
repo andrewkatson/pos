@@ -67,7 +67,7 @@ class EmailVerificationTests(PositiveOnlySocialTestCase):
 
         self.assertEqual(len(mail.outbox), 1)
         message = mail.outbox[0]
-        self.assertEqual(message.subject, "Welcome to Good Vibes Only")
+        self.assertEqual(message.subject, "Welcome to Vibes")
         self.assertIn(email, message.to)
 
         raw_token = self._token_from_last_email()

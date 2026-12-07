@@ -281,7 +281,7 @@ function LoginPage() {
                 read every word and reach both buttons below. */}
             <div id="google-consent-body" className="modal__scroll">
               <p className="modal__body">
-                There's no Good Vibes Only account for that Google account yet. Signing in will
+                There's no Vibes account for that Google account yet. Signing in will
                 create one, so please read our Privacy Policy first:
               </p>
               <p className="modal__body">{PRIVACY_POLICY_TEXT}</p>

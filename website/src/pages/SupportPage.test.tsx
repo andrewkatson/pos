@@ -39,7 +39,7 @@ test('renders every support section', () => {
 test('logo links back to the landing page', () => {
   renderWithRouter()
 
-  const homeLink = screen.getByRole('link', { name: 'Good Vibes Only smiley logo' })
+  const homeLink = screen.getByRole('link', { name: 'Vibes smiley logo' })
   expect(homeLink).toHaveAttribute('href', '/')
 })
 

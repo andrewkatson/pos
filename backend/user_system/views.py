@@ -916,7 +916,7 @@ def register(request):
     verification_token = _issue_email_verification_token(new_user)
     try:
         send_mail(
-        "Welcome to Good Vibes Only",
+        "Welcome to Vibes",
         f"Hi {new_user.username},\n\nThank you for registering. "
         "Please verify your email address by clicking the link below:\n\n"
         f"{_email_verification_link(verification_token)}\n\n"
@@ -1846,7 +1846,7 @@ def resend_verification_email(request):
     token = _issue_email_verification_token(user)
     try:
         send_mail(
-            "Verify your email for Good Vibes Only",
+            "Verify your email for Vibes",
             f"Hi {user.username},\n\nPlease verify your email address by clicking the link below:\n\n"
             f"{_email_verification_link(token)}\n\n"
             f"The link expires in {EMAIL_VERIFICATION_TOKEN_HOURS} hours.\n\n"

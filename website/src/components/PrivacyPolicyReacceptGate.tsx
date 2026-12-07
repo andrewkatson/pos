@@ -100,7 +100,7 @@ function PrivacyPolicyReacceptGate({ children }: { children: ReactNode }) {
       {open && (
         <Modal
           title="Privacy Policy Updated"
-          body="Please review our Privacy Policy. You need to accept it to keep using Good Vibes Only."
+          body="Please review our Privacy Policy. You need to accept it to keep using Vibes."
         >
           {/* Scrolls on its own so a short screen or enlarged text can't push
               the two buttons out of reach. Focusable so it scrolls by keyboard. */}

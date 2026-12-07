@@ -21,7 +21,7 @@ function PrivacyPolicyPage() {
         <h1 className="legal-page__title">Privacy Policy</h1>
         <p className="legal-page__body">{PRIVACY_POLICY_TEXT}</p>
         <p className="legal-page__body legal-page__aside">
-          Using Good Vibes Only is also subject to the{' '}
+          Using Vibes is also subject to the{' '}
           <Link to="/terms-of-service" className="legal-page__link">
             Terms of Service
           </Link>. To permanently delete your account and all associated data,
