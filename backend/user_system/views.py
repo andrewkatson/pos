@@ -5,6 +5,7 @@ import logging
 import re
 import secrets
 import string
+import unicodedata
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, date, timedelta
@@ -31,7 +32,7 @@ from .classifiers.classifier_constants import REASON_PHRASES, GENERIC_REASON_COD
 from .classifiers.classifier_utils import get_available_apis
 from .classifiers.prefilter import prefilter_text
 from .constants import Patterns, Params, POST_BATCH_SIZE, \
-    MAX_CAPTION_LENGTH, MAX_COMMENT_LENGTH, MAX_BIO_LENGTH, \
+    MAX_CAPTION_LENGTH, MAX_COMMENT_LENGTH, MAX_BIO_LENGTH, MAX_MOOD_LENGTH, MOOD_PRESETS, \
     COMMENT_BATCH_SIZE, Fields, COMMENT_THREAD_BATCH_SIZE, LIKE_BATCH_SIZE, FOLLOW_REQUEST_BATCH_SIZE, \
     VERIFY_RESET_MAX_ATTEMPTS, VERIFY_RESET_LOCKOUT_MINUTES, \
     ACCOUNT_BANNED, EMAIL_NOT_VERIFIED, EMAIL_VERIFICATION_TOKEN_HOURS, BAN_TYPE_OUTRIGHT, \
@@ -4675,6 +4676,7 @@ def get_public_profile_details(request, username):
         Fields.membership_number: profile_user.membership_number,
         # Moderated on write (issue #380), so safe for anyone to read.
         Fields.bio: profile_user.bio,
+        Fields.mood: profile_user.mood,
     }
     return log_and_return_json("get_public_profile_details", data)
 
@@ -5621,6 +5623,72 @@ def set_bio(request):
     })
 
 
+
+@csrf_exempt
+@api_login_required
+@ratelimit(key='user', rate='20/h', block=True)
+@require_POST
+def set_mood(request):
+    """Set (or clear) the caller's profile mood (issue #628).
+
+    A mood is a short line — usually an emoji and a word — shown next to the
+    username on a profile. It is either one of MOOD_PRESETS, which is stored as
+    is (a preset is already known to be positive, so no classifier call), or
+    the user's own text, which follows the rules for any user text: the length
+    cap, no semicolon, and a synchronous positivity check exactly like a bio. A
+    free-form mood that is not positive is rejected and never stored; the user
+    just picks or writes another, so the rejection is not appealable. A blank
+    mood clears it. Leading/trailing whitespace is dropped and a mood is one
+    line, so control characters (newlines, tabs) are refused.
+    """
+    logger.info("Endpoint set_mood invoked by IP or User")
+    data = _get_json_body(request)
+    if data is None:
+        return log_and_return_json("set_mood", {'error': "Invalid JSON data"}, status=400)
+
+    mood = data.get(Fields.mood)
+    if not isinstance(mood, str):
+        return log_and_return_json("set_mood", {'error': f"Invalid fields ['{Params.mood}']"}, status=400)
+    mood = mood.strip()
+
+    user = request.user
+
+    if mood and mood not in MOOD_PRESETS:
+        if len(mood) > MAX_MOOD_LENGTH:
+            logger.warning(f"Set mood failed: mood too long ({len(mood)} chars) for user_id: {user.id}")
+            return log_and_return_json("set_mood", {
+                'error': f"Mood exceeds maximum length of {MAX_MOOD_LENGTH} characters"}, status=400)
+        if any(unicodedata.category(ch) == 'Cc' for ch in mood):
+            return log_and_return_json("set_mood", {
+                'error': "Your mood must be a single line of text."}, status=400)
+        # The semicolon is disallowed in user text, called out by name like the
+        # bio so the clients can show an actionable inline error.
+        if ";" in mood:
+            return log_and_return_json("set_mood", {
+                'error': "Your mood cannot contain a semicolon (;)."}, status=400)
+        text_result = text_classifier_class.is_text_positive(mood)
+        if not text_result:
+            logger.warning(f"Set mood failed: mood not positive for user_id: {user.id}")
+            return log_and_return_json("set_mood", {
+                'error': f"Text is not positive because your mood {text_result.public_reason()}.",
+                Fields.reason_code: text_result.public_reason_code(),
+                Fields.appealable: False,
+            }, status=400)
+
+    with transaction.atomic():
+        # A mood is part of what an account shows everyone, so it is reviewed
+        # with the bio when the account is reported (issue #602): lock the row
+        # first and release any decision about the old profile, as set_bio does.
+        moderation.lock_reviewed_content(account=user)
+        user.mood = mood
+        user.save(update_fields=['mood'])
+        moderation.profile_content_changed(user)
+    logger.info(f"Mood {'updated' if mood else 'cleared'} for user_id: {user.id}")
+    return log_and_return_json("set_mood", {
+        Fields.mood: user.mood,
+        'message': "Your mood has been updated." if mood else "Your mood has been cleared.",
+    })
+
 def _normalize_freeform_terms(raw_terms):
     """Clean an incoming freeform list into (terms, rejected).
 
@@ -6181,6 +6249,8 @@ def get_profile_details(request, username):
     # except a requester the profile has blocked, who is redacted the same way as
     # the stats and avatar above so they cannot read the blocker's bio by name.
     visible_bio = "" if is_blocked_by else profile_user.bio
+    # The mood (issue #628) is redacted the same way.
+    visible_mood = "" if is_blocked_by else profile_user.mood
 
     data = {
         Fields.username: profile_user.username,
@@ -6206,6 +6276,8 @@ def get_profile_details(request, username):
         # Empty string means the user has not set a bio (or the requester is
         # blocked; see visible_bio above).
         Fields.bio: visible_bio,
+        # Empty string means no mood (or a blocked requester; see visible_mood).
+        Fields.mood: visible_mood,
     }
 
     # The viewer's own standing report of this account (issue #602), so their

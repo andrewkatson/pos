@@ -411,6 +411,7 @@ class Params:
     totp_code = "TOTP_CODE"
     recovery_code = "RECOVERY_CODE"
     bio = "BIO"
+    mood = "MOOD"
     platform = "PLATFORM"
     token = "TOKEN"
     notification_type = "TYPE"
@@ -504,6 +505,7 @@ class Fields:
     identity_is_verified = "identity_is_verified"
     membership_number = "membership_number"
     bio = "bio"
+    mood = "mood"
     reset_token = "reset_token"
     verification_token = "verification_token"
     hidden = "hidden"
@@ -622,6 +624,31 @@ MAX_CAPTION_LENGTH = 125
 MAX_COMMENT_LENGTH = 500
 MAX_APPEAL_REASON_LENGTH = 1000
 MAX_BIO_LENGTH = 500
+
+# Profile "mood" (issue #628): a short line — usually an emoji and a word —
+# shown next to the username on a profile. A user either picks one of
+# MOOD_PRESETS or writes their own. A preset is already known to be positive, so
+# it is stored without a classifier call; anything else is free text and is
+# moderated synchronously, exactly like a bio. Every client mirrors this list
+# and MAX_MOOD_LENGTH; a client whose list drifts only costs a classifier call,
+# since a string that is not an exact preset is simply treated as free text.
+# Each emoji is a single code point (no variation selectors or ZWJ sequences)
+# so the strings compare equal on every platform.
+MAX_MOOD_LENGTH = 40
+MOOD_PRESETS = (
+    "😊 Happy",
+    "🥰 Grateful",
+    "😌 Calm",
+    "🤩 Excited",
+    "💪 Motivated",
+    "😎 Chill",
+    "🎉 Celebrating",
+    "🤗 Loved",
+    "🌱 Growing",
+    "🌞 Sunny",
+    "✨ Inspired",
+    "🧘 Peaceful",
+)
 
 # Hashtags (#tag) harvested from a caption. A tag is at most MAX_TAG_LENGTH
 # code points (matching Patterns.tag) and a single post keeps at most
