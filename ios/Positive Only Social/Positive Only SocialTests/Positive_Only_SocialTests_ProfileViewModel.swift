@@ -883,10 +883,10 @@ struct Positive_Only_SocialTests_ProfileViewModel {
         sut.fetchProfileDetails()
         await yield()
 
-        let ok = await sut.updateMood("  🌈 Feeling bright  ")
+        let ok = await sut.updateMood("  🌈 Bright  ")
 
         #expect(ok == true)
-        #expect(sut.mood == "🌈 Feeling bright")
+        #expect(sut.mood == "🌈 Bright")
     }
 
     @Test func testUpdateMood_NonPositive_Rejected_LeavesMoodUnchanged() async throws {

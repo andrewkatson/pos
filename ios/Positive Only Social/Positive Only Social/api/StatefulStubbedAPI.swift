@@ -152,6 +152,8 @@ fileprivate struct PostListingFields: Codable {
     /// and original point at the same stub URL, mirroring the backend fields.
     let author_profile_image_url: String?
     let author_profile_image_original_url: String?
+    /// The author's mood (issue #628); "" when none.
+    let author_mood: String
     let post_likes: Int
     let is_liked: Bool
     /// Whether the viewer has saved this post (issue #193/#412).
@@ -412,6 +414,7 @@ final class StatefulStubbedAPI: Networking {
             author_username: users.first(where: { $0.id == post.authorId })?.username ?? "Unknown User",
             author_profile_image_url: authorAvatar,
             author_profile_image_original_url: authorAvatar,
+            author_mood: authorMood(forUserId: post.authorId),
             post_likes: post.likes.count,
             is_liked: post.likes.contains(viewer.username),
             is_saved: post.savers.contains(viewer.username),
@@ -544,6 +547,15 @@ final class StatefulStubbedAPI: Networking {
     private func approvedAvatarUrl(forUserId id: UUID) -> String? {
         guard let user = users.first(where: { $0.id == id }) else { return nil }
         return user.profileImageStatus == "approved" ? user.profileImageUrl : nil
+    }
+
+    /// The author's mood (issue #628) for post/comment payloads; "" when none.
+    private func authorMood(forUserId id: UUID) -> String {
+        users.first(where: { $0.id == id })?.mood ?? ""
+    }
+
+    private func authorMood(forUsername name: String) -> String {
+        users.first(where: { $0.username == name })?.mood ?? ""
     }
 
     private func approvedAvatarUrl(forUsername name: String) -> String? {
@@ -1737,6 +1749,7 @@ final class StatefulStubbedAPI: Networking {
             let tags: [String]
             let author_profile_image_url: String?
             let author_profile_image_original_url: String?
+            let author_mood: String
             let edited_time: String?
         }
         let userReport = post.reports.first(where: { $0.username == user.username })
@@ -1766,6 +1779,7 @@ final class StatefulStubbedAPI: Networking {
             tags: post.tags,
             author_profile_image_url: authorAvatar,
             author_profile_image_original_url: authorAvatar,
+            author_mood: authorMood(forUserId: post.authorId),
             edited_time: post.editedDate.map { ISO8601DateFormatter().string(from: $0) }
         )
         return try createSerializedResponse(fields: fields)
@@ -2085,6 +2099,7 @@ final class StatefulStubbedAPI: Networking {
             let comment_identifier, body, author_username: String
             let author_profile_image_url: String?
             let author_profile_image_original_url: String?
+            let author_mood: String
             let body_formatting: [CommentFormatSpan]?
             let audience: String
             let creation_time, updated_time: String
@@ -2102,6 +2117,7 @@ final class StatefulStubbedAPI: Networking {
             return Fields(comment_identifier: comment.commentIdentifier, body: comment.body, author_username: comment.authorUsername,
                    author_profile_image_url: authorAvatar,
                    author_profile_image_original_url: authorAvatar,
+                   author_mood: authorMood(forUsername: comment.authorUsername),
                    body_formatting: comment.bodyFormatting,
                    audience: comment.audience,
                    creation_time: dateFormatter.string(from: comment.createdDate),

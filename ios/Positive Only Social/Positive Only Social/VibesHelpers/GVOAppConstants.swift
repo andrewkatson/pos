@@ -24,15 +24,15 @@ import Foundation
     // backend/user_system/constants.py. The server stores a preset without a
     // classifier call and moderates anything else like a bio, so a drifted
     // list only costs a classification.
-    static let maxMoodLength = 40
+    static let maxMoodLength = 10
     static let moodPresets: [String] = [
         "😊 Happy",
         "🥰 Grateful",
         "😌 Calm",
         "🤩 Excited",
-        "💪 Motivated",
+        "💪 Driven",
         "😎 Chill",
-        "🎉 Celebrating",
+        "🎉 Festive",
         "🤗 Loved",
         "🌱 Growing",
         "🌞 Sunny",

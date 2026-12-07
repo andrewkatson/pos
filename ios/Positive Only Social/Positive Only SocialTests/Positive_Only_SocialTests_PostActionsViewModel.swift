@@ -73,6 +73,7 @@ struct Positive_Only_SocialTests_PostActionsViewModel {
             "author_username": "someone",
             "author_profile_image_url": "https://example.com/avatar.jpg",
             "author_profile_image_blurhash": "L6PZfSjE.AyE_3t7t7R**0o#DgR4",
+            "author_mood": "🌿 Fresh",
             "post_likes": 3,
             "is_liked": true,
             "is_saved": true,
@@ -95,6 +96,7 @@ struct Positive_Only_SocialTests_PostActionsViewModel {
         #expect(post.blurHash == "LEHV6nWB2yk8pyo0adR*.7kCMdnj", "The BlurHash placeholder decodes (#387)")
         #expect(post.authorProfileImageBlurHash == "L6PZfSjE.AyE_3t7t7R**0o#DgR4",
                 "The avatar's BlurHash decodes too (#460)")
+        #expect(post.authorMood == "🌿 Fresh", "The author's mood decodes (#628)")
     }
 
     @Test func testPostDecoding_OlderResponseWithoutInteractionState_StillDecodes() throws {
@@ -120,6 +122,19 @@ struct Positive_Only_SocialTests_PostActionsViewModel {
         #expect(post.blurHash == nil, "An older response omits the BlurHash (#387)")
         #expect(post.authorProfileImageBlurHash == nil,
                 "...and the avatar's BlurHash with it (#460)")
+        #expect(post.authorMood == nil, "...and the author's mood (#628)")
+    }
+
+    @Test func testFeedListing_CarriesTheAuthorsMood() async throws {
+        let account = "moodListing_account"
+        let viewerToken = try await setupLoggedInUser(username: "moodViewer", account: account)
+        let authorToken = try await registerUserAndGetToken(username: "moodAuthor")
+        _ = try await stubAPI.setMood(sessionManagementToken: authorToken, mood: GVOAppConstants.moodPresets[0])
+        _ = try await stubAPI.makePost(sessionManagementToken: authorToken, imageURL: "img/1", caption: "Post 1")
+
+        let post = try await firstFeedPost(token: viewerToken)
+
+        #expect(post.authorMood == GVOAppConstants.moodPresets[0])
     }
 
     @Test func testFeedListing_IncludesLikeReportAndCommentState() async throws {

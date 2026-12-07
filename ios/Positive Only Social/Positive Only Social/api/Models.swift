@@ -172,6 +172,9 @@ struct Post: Codable, Identifiable, Hashable {
     /// Nil when the author has no photo, on older backends, or when the hash
     /// could not be computed.
     let authorProfileImageBlurHash: String?
+    /// The author's mood (issue #628), shown beside their name. Nil on older
+    /// backends; "" when they have none.
+    var authorMood: String? = nil
     /// Author-only classification state (issue #282): present on the viewer's
     /// own posts so grids can render pending/rejected states. Other users'
     /// posts never carry these (their pending/hidden posts are filtered out
@@ -242,6 +245,7 @@ struct Post: Codable, Identifiable, Hashable {
         case authorProfileImageUrl = "author_profile_image_url"
         case authorProfileImageOriginalUrl = "author_profile_image_original_url"
         case authorProfileImageBlurHash = "author_profile_image_blurhash"
+        case authorMood = "author_mood"
         case postLikes = "post_likes"
         case isLiked = "is_liked"
         case isSaved = "is_saved"
@@ -271,6 +275,7 @@ struct Post: Codable, Identifiable, Hashable {
         authorProfileImageUrl: String? = nil,
         authorProfileImageOriginalUrl: String? = nil,
         authorProfileImageBlurHash: String? = nil,
+        authorMood: String? = nil,
         postLikes: Int = 0,
         isLiked: Bool = false,
         isSaved: Bool = false,
@@ -298,6 +303,7 @@ struct Post: Codable, Identifiable, Hashable {
         self.authorProfileImageUrl = authorProfileImageUrl
         self.authorProfileImageOriginalUrl = authorProfileImageOriginalUrl
         self.authorProfileImageBlurHash = authorProfileImageBlurHash
+        self.authorMood = authorMood
         self.postLikes = postLikes
         self.isLiked = isLiked
         self.isSaved = isSaved
@@ -335,6 +341,8 @@ struct Post: Codable, Identifiable, Hashable {
         // The avatar's BlurHash (#460); absent on older backends and when the
         // author has no photo.
         authorProfileImageBlurHash = try container.decodeIfPresent(String.self, forKey: .authorProfileImageBlurHash)
+        // The author's mood (#628); absent on older backends.
+        authorMood = try container.decodeIfPresent(String.self, forKey: .authorMood)
         postLikes = try container.decodeIfPresent(Int.self, forKey: .postLikes) ?? 0
         isLiked = try container.decodeIfPresent(Bool.self, forKey: .isLiked) ?? false
         isSaved = try container.decodeIfPresent(Bool.self, forKey: .isSaved) ?? false
@@ -1059,6 +1067,8 @@ struct PostDisplayData: Identifiable, Equatable {
     var authorProfileImageOriginalURL: String? = nil
     /// That photo's BlurHash (issue #460), shown blurred while it loads.
     var authorProfileImageBlurHash: String? = nil
+    /// The author's mood (issue #628), shown beside their name; "" when none.
+    var authorMood: String = ""
     /// When the post was created. Optional for backward compatibility with
     /// backend responses that predate the field.
     let createdDate: Date?
@@ -1097,6 +1107,8 @@ struct CommentViewData: Identifiable, Equatable {
     var authorProfileImageOriginalURL: String? = nil
     /// That photo's BlurHash (issue #460), shown blurred while it loads.
     var authorProfileImageBlurHash: String? = nil
+    /// The author's mood (issue #628), shown beside their name; "" when none.
+    var authorMood: String = ""
     /// `var` so a saved edit (issue #462) can update it in place.
     var body: String
     /// Inline formatting spans over `body` (issue #318); nil = plain text.

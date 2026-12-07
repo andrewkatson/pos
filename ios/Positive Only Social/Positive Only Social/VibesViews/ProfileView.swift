@@ -774,7 +774,7 @@ struct MoodComposerView: View {
                     }
                 }
                 Section("Or write your own") {
-                    TextField("e.g. ☕ Caffeinated and cheerful", text: $text)
+                    TextField("e.g. ☕ Cozy", text: $text)
                         .accessibilityIdentifier("MoodTextField")
                     CharacterCounter(text: trimmed, max: GVOAppConstants.maxMoodLength)
                     if let error = viewModel.moodErrorMessage {
