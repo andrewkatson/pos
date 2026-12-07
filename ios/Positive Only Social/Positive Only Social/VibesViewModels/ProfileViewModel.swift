@@ -969,6 +969,10 @@ class ProfileViewModel: ObservableObject {
             struct MoodResponse: Decodable { let mood: String }
             let storedMood = (try? JSONDecoder().decode(MoodResponse.self, from: data))?.mood
                 ?? newMood.trimmingCharacters(in: .whitespacesAndNewlines)
+            // A details load that started before the save predates the new
+            // mood and would put the old one back; supersede it. The editor
+            // is owner-only, so that load has no follow/block state to settle.
+            detailsRefreshGeneration += 1
             if var details = profileDetails {
                 details.mood = storedMood
                 profileDetails = details

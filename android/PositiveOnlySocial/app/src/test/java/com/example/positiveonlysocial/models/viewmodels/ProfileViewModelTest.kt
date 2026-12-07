@@ -405,6 +405,37 @@ class ProfileViewModelTest {
     }
 
     @Test
+    fun `a refresh in flight when the mood is saved cannot put the old mood back`() = runTest {
+        whenever(api.getProfileDetails("token123", "user1"))
+            .thenReturn(Response.success(ProfileDetailsResponse("user1", 0, 0, 0, false, mood = "Sunny")))
+        whenever(api.getPostsForUser("token123", "user1", 0)).thenReturn(Response.success(emptyList()))
+        viewModel.fetchProfile("user1")
+        advanceUntilIdle()
+
+        // A refresh whose profile response predates the save, parked on the wire.
+        val gate = CompletableDeferred<Unit>()
+        api.stub {
+            onBlocking { getProfileDetails("token123", "user1") } doSuspendableAnswer {
+                gate.await()
+                Response.success(ProfileDetailsResponse("user1", 0, 0, 0, false, mood = "Sunny"))
+            }
+        }
+        viewModel.refreshProfile("user1")
+
+        whenever(api.setMood(eq("token123"), any()))
+            .thenReturn(Response.success(SetMoodResponse("Calm", "Your mood has been updated.")))
+        viewModel.updateMood("Calm")
+        advanceUntilIdle()
+        assertEquals("Calm", viewModel.profileDetails.value!!.mood)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("Calm", viewModel.profileDetails.value!!.mood)
+        assertFalse(viewModel.isRefreshing.value)
+    }
+
+    @Test
     fun `updateMood surfaces a rejection inline and does not call onSuccess`() = runTest {
         whenever(api.getProfileDetails("token123", "user1"))
             .thenReturn(Response.success(ProfileDetailsResponse("user1", 0, 0, 0, false, mood = "Sunny")))

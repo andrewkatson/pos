@@ -493,6 +493,11 @@ function ProfileView({
     try {
       const { mood } = await apiClient.setMood({ mood: next })
       if (!isMounted.current) return
+      // Supersede a profile load already in flight (a refresh started before
+      // the save): its response predates the new mood and would put the old
+      // one back. The editor is owner-only, so there is no relationship state
+      // that load still has to settle.
+      profileGeneration.current += 1
       setProfile(p => (p ? { ...p, mood } : p))
       setMoodEditing(false)
     } catch (err) {

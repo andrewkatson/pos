@@ -264,11 +264,12 @@ class ProfileViewModel(
 
                 // Fetch Profile Details
                 val reportGen = reportStateGeneration
+                val moodGen = moodGeneration
                 val profileResponse = api.getProfileDetails(userSession.sessionToken, username)
                 if (generation != loadGeneration) return@launch
                 if (profileResponse.isSuccessful) {
                     val profile = profileResponse.body()
-                    _profileDetails.value = profile
+                    _profileDetails.value = withSavedMood(profile, moodGen)
                     _awaitingRevalidation.value = false
                     _isFollowing.value = profile?.isFollowing ?: false
                     _followCategory.value = FollowCategory.from(profile?.followCategory)
@@ -335,12 +336,13 @@ class ProfileViewModel(
                 }
 
                 val reportGen = reportStateGeneration
+                val moodGen = moodGeneration
 
                 val profileResponse = api.getProfileDetails(userSession.sessionToken, username)
                 if (generation != loadGeneration) return@launch
                 if (profileResponse.isSuccessful) {
                     val profile = profileResponse.body()
-                    _profileDetails.value = profile
+                    _profileDetails.value = withSavedMood(profile, moodGen)
                     _awaitingRevalidation.value = false
                     _isFollowing.value = profile?.isFollowing ?: false
                     _followCategory.value = FollowCategory.from(profile?.followCategory)
@@ -577,10 +579,11 @@ class ProfileViewModel(
      */
     private suspend fun reloadProfileDetails(username: String, token: String) {
         val reportGen = reportStateGeneration
+        val moodGen = moodGeneration
         val profileResponse = api.getProfileDetails(token, username)
         if (profileResponse.isSuccessful) {
             val profile = profileResponse.body()
-            _profileDetails.value = profile
+            _profileDetails.value = withSavedMood(profile, moodGen)
             _isFollowing.value = profile?.isFollowing ?: false
             _isBlocked.value = profile?.isBlocked ?: false
             applyReportState(profile, reportGen)
@@ -629,6 +632,9 @@ class ProfileViewModel(
                 val response = api.setMood(userSession.sessionToken, SetMoodRequest(newMood))
                 if (response.isSuccessful) {
                     val storedMood = response.body()?.mood ?: newMood.trim()
+                    // A profile load already in flight predates this mood;
+                    // withSavedMood keeps it from putting the old one back.
+                    moodGeneration++
                     _profileDetails.value = _profileDetails.value?.copy(mood = storedMood)
                     onSuccess()
                 } else {
@@ -931,6 +937,16 @@ class ProfileViewModel(
     // the mutation and restore the old menu action. Separate from
     // loadGeneration so the posts load alongside it is not discarded.
     private var reportStateGeneration = 0
+
+    // Bumped by a saved mood (issue #628). A profile load remembers the
+    // generation it started in; if a mood was saved since, its response
+    // predates that mood, so the mood on screen is kept. Separate from
+    // loadGeneration so a save doesn't also drop the post grid in flight.
+    private var moodGeneration = 0
+
+    private fun withSavedMood(profile: ProfileDetailsResponse?, generation: Int): ProfileDetailsResponse? =
+        if (generation == moodGeneration || profile == null) profile
+        else profile.copy(mood = _profileDetails.value?.mood ?: profile.mood)
 
     private fun applyReportState(profile: ProfileDetailsResponse?, generation: Int) {
         if (generation != reportStateGeneration) return

@@ -917,6 +917,28 @@ test('can clear a mood (#628)', async () => {
   expect(screen.queryByTestId('profile-mood')).not.toBeInTheDocument()
 })
 
+test('a refresh still in flight when a mood is saved cannot put the old mood back (#628)', async () => {
+  mockGetPosts.mockResolvedValue([])
+  mockGetProfile.mockResolvedValueOnce({ ...profile, mood: '😊 Happy' })
+  mockSetMood.mockResolvedValue({ mood: '😌 Calm', message: 'Your mood has been updated.' })
+  renderTab()
+  expect(await screen.findByTestId('profile-mood')).toHaveTextContent('😊 Happy')
+
+  // A refresh whose profile response is still on the wire, from before the save.
+  let resolveStale: (value: typeof profile & { mood: string }) => void = () => {}
+  mockGetProfile.mockImplementationOnce(() => new Promise(resolve => { resolveStale = resolve }))
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+
+  await userEvent.click(screen.getByRole('button', { name: 'Change mood' }))
+  await userEvent.click(screen.getByRole('button', { name: '😌 Calm' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(screen.getByTestId('profile-mood')).toHaveTextContent('😌 Calm'))
+
+  resolveStale({ ...profile, mood: '😊 Happy' })
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled())
+  expect(screen.getByTestId('profile-mood')).toHaveTextContent('😌 Calm')
+})
+
 test('a status-poll reload drops a fill page still in flight from the old grid (#538)', async () => {
   // jsdom has no layout: 250px rows of three in an 800px viewport, so 10 posts
   // end on a partial row and the grid asks for the next page on its own.
