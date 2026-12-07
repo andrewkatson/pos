@@ -449,6 +449,9 @@ class Fields:
     author_profile_image_url = "author_profile_image_url"
     author_profile_image_original_url = "author_profile_image_original_url"
     author_profile_image_blurhash = "author_profile_image_blurhash"
+    # The author's mood (issue #628), shown beside their name on posts and
+    # comments; "" when they have none.
+    author_mood = "author_mood"
     caption = "caption"
     caption_font = "caption_font"
     background_color = "background_color"
@@ -626,7 +629,8 @@ MAX_APPEAL_REASON_LENGTH = 1000
 MAX_BIO_LENGTH = 500
 
 # Profile "mood" (issue #628): a short line — usually an emoji and a word —
-# shown next to the username on a profile. A user either picks one of
+# shown next to the username on a profile and beside the author's name on
+# every post and comment, which is why the cap is so tight. A user either picks one of
 # MOOD_PRESETS or writes their own. A preset is already known to be positive, so
 # it is stored without a classifier call; anything else is free text and is
 # moderated synchronously, exactly like a bio. Every client mirrors this list
@@ -634,15 +638,15 @@ MAX_BIO_LENGTH = 500
 # since a string that is not an exact preset is simply treated as free text.
 # Each emoji is a single code point (no variation selectors or ZWJ sequences)
 # so the strings compare equal on every platform.
-MAX_MOOD_LENGTH = 40
+MAX_MOOD_LENGTH = 10
 MOOD_PRESETS = (
     "😊 Happy",
     "🥰 Grateful",
     "😌 Calm",
     "🤩 Excited",
-    "💪 Motivated",
+    "💪 Driven",
     "😎 Chill",
-    "🎉 Celebrating",
+    "🎉 Festive",
     "🤗 Loved",
     "🌱 Growing",
     "🌞 Sunny",

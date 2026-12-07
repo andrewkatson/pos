@@ -75,7 +75,7 @@ class SetMoodTests(PositiveOnlySocialTestCase):
 
     @patch.dict(os.environ, {"TESTING": "True"}, clear=True)
     def test_positive_free_form_mood_is_stored(self):
-        mood = "🌈 Feeling bright"
+        mood = "🌈 Bright"
         response = self._post({Fields.mood: mood})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()[Fields.mood], mood)
@@ -84,8 +84,8 @@ class SetMoodTests(PositiveOnlySocialTestCase):
     def test_free_form_mood_is_classified(self):
         from ..classifiers.classifier_utils import ClassificationResult
         with patch(CLASSIFIER, return_value=ClassificationResult(allowed=True)) as classify:
-            self.assertEqual(self._post({Fields.mood: "☕ Caffeinated"}).status_code, 200)
-        classify.assert_called_once_with("☕ Caffeinated")
+            self.assertEqual(self._post({Fields.mood: "☕ Cozy"}).status_code, 200)
+        classify.assert_called_once_with("☕ Cozy")
 
     @patch.dict(os.environ, {"TESTING": "True"}, clear=True)
     def test_surrounding_whitespace_is_trimmed(self):
@@ -137,14 +137,14 @@ class SetMoodTests(PositiveOnlySocialTestCase):
 
     def test_mood_with_semicolon_returns_400(self):
         with patch(CLASSIFIER) as classify:
-            response = self._post({Fields.mood: "Happy; mostly"})
+            response = self._post({Fields.mood: "Hi; there"})
         self.assertEqual(response.status_code, 400)
         self.assertIn("semicolon", response.json()["error"].lower())
         classify.assert_not_called()
 
     def test_multi_line_mood_returns_400(self):
         with patch(CLASSIFIER) as classify:
-            response = self._post({Fields.mood: "Happy\nand calm"})
+            response = self._post({Fields.mood: "Hi\nthere"})
         self.assertEqual(response.status_code, 400)
         self.assertIn("single line", response.json()["error"])
         classify.assert_not_called()
@@ -153,7 +153,7 @@ class SetMoodTests(PositiveOnlySocialTestCase):
     def test_emoji_zwj_sequence_is_allowed(self):
         # A zero-width joiner is a format character, not a control character,
         # so composite emoji are fine in a free-form mood.
-        mood = "👩‍💻 Building"
+        mood = "👩‍💻 Coding"
         self.assertEqual(self._post({Fields.mood: mood}).status_code, 200)
         self.assertEqual(self._reload().mood, mood)
 

@@ -2732,7 +2732,7 @@ def _liker_batch(likes, viewer, batch):
         {
             Fields.username: user.username,
             Fields.identity_is_verified: user.identity_is_verified,
-            **_author_avatar_fields(user),
+            **_author_identity_fields(user),
         }
         for user in get_queryset_batch(likers, batch, LIKE_BATCH_SIZE)
     ]
@@ -2884,7 +2884,7 @@ def get_saved_posts(request, batch):
                 Fields.original_image_url: sign_original_url(post.image_url),
                 Fields.image_blurhash: post.image_blurhash,
                 Fields.author_username: post.author.username,
-                **_author_avatar_fields(post.author),
+                **_author_identity_fields(post.author),
                 Fields.caption: post.caption,
                 Fields.comments_disabled: post.comments_disabled,
                 Fields.edited_time: post.edited_time,
@@ -2921,8 +2921,8 @@ def _classification_message(post):
     return None
 
 
-def _author_avatar_fields(user):
-    """The author's approved profile photo, merged into every list/detail
+def _author_identity_fields(user):
+    """The author's approved profile photo (and mood), merged into every list/detail
     payload alongside author_username. Only the approved, live photo is ever
     exposed to others; a pending or rejected one is never surfaced here. The
     compressed variant is primary with the full-resolution original as a
@@ -2935,12 +2935,17 @@ def _author_avatar_fields(user):
     blurred preview of the actual photo while it loads, exactly as they already do
     for post images. It is tied to the live URL — sent only when that photo is
     actually being served — so a stale hash can never blur in for an avatar the
-    viewer isn't allowed to see."""
+    viewer isn't allowed to see.
+
+    The author's mood (issue #628) rides along too, so every surface that shows
+    an author's name — posts, comments, user lists — can show it beside the
+    name. It is moderated on write, like the bio, so it is safe for anyone."""
     live_url = user.profile_image_url if user is not None else None
     return {
         Fields.author_profile_image_url: sign_compressed_url(live_url),
         Fields.author_profile_image_original_url: sign_original_url(live_url),
         Fields.author_profile_image_blurhash: user.profile_image_blurhash if live_url else None,
+        Fields.author_mood: user.mood if user is not None else "",
     }
 
 
@@ -3117,7 +3122,7 @@ def get_posts_in_feed(request, batch):
                 Fields.original_image_url: sign_original_url(post.image_url),
                 Fields.image_blurhash: post.image_blurhash,
                 Fields.author_username: post.author.username,
-                **_author_avatar_fields(post.author),
+                **_author_identity_fields(post.author),
                 Fields.caption: post.caption,
                 Fields.audience: post.audience,
                 Fields.comments_disabled: post.comments_disabled,
@@ -3186,7 +3191,7 @@ def get_posts_for_followed_users(request, batch):
             Fields.original_image_url: sign_original_url(post.image_url),
             Fields.image_blurhash: post.image_blurhash,
             Fields.author_username: post.author.username,
-            **_author_avatar_fields(post.author),
+            **_author_identity_fields(post.author),
             Fields.caption: post.caption,
             Fields.audience: post.audience,
             Fields.comments_disabled: post.comments_disabled,
@@ -3280,7 +3285,7 @@ def get_top_posts(request, batch):
             Fields.original_image_url: sign_original_url(post.image_url),
             Fields.image_blurhash: post.image_blurhash,
             Fields.author_username: post.author.username,
-            **_author_avatar_fields(post.author),
+            **_author_identity_fields(post.author),
             Fields.caption: post.caption,
             Fields.audience: post.audience,
             Fields.comments_disabled: post.comments_disabled,
@@ -3339,7 +3344,7 @@ def get_top_profiles(request, batch):
         {
             Fields.username: user.username,
             Fields.identity_is_verified: user.identity_is_verified,
-            **_author_avatar_fields(user),
+            **_author_identity_fields(user),
             Fields.follower_count: user.top_follower_count,
         }
         for user in ranked_users[starting_index:starting_index + batch_size]
@@ -3401,7 +3406,7 @@ def get_posts_for_user(request, username, batch):
                 Fields.audience: post.audience,
                 Fields.comments_disabled: post.comments_disabled,
                 Fields.edited_time: post.edited_time,
-                **_author_avatar_fields(target_user),
+                **_author_identity_fields(target_user),
                 **_post_tags(post),
                 **interaction_state(post),
                 # The author's own profile grid includes pending/hidden posts;
@@ -3448,7 +3453,7 @@ def get_post_details(request, post_identifier):
             Fields.author_username: post.author.username,
             Fields.audience: post.audience,
             Fields.comments_disabled: post.comments_disabled,
-            **_author_avatar_fields(post.author),
+            **_author_identity_fields(post.author),
             **_post_tags(post),
             **_author_status_fields(post, request.user),
         }
@@ -3508,7 +3513,7 @@ def get_posts_for_tag(request, tag, batch):
                 Fields.original_image_url: sign_original_url(post.image_url),
                 Fields.image_blurhash: post.image_blurhash,
                 Fields.author_username: post.author.username,
-                **_author_avatar_fields(post.author),
+                **_author_identity_fields(post.author),
                 Fields.caption: post.caption,
                 Fields.comments_disabled: post.comments_disabled,
                 Fields.edited_time: post.edited_time,
@@ -4351,7 +4356,7 @@ def get_comments_for_thread(request, comment_thread_identifier, batch):
             Fields.body_formatting: comment.body_formatting,
             Fields.audience: comment.audience,
             Fields.author_username: comment.author.username,
-            **_author_avatar_fields(comment.author),
+            **_author_identity_fields(comment.author),
             Fields.creation_time: comment.creation_time,
             Fields.updated_time: comment.updated_time,
             Fields.edited_time: comment.edited_time,
@@ -4422,7 +4427,7 @@ def _public_post_fields(post, post_likes=None):
         Fields.author_username: post.author.username,
         Fields.audience: post.audience,
         Fields.comments_disabled: post.comments_disabled,
-        **_author_avatar_fields(post.author),
+        **_author_identity_fields(post.author),
         **_post_tags(post),
     }
 
@@ -4536,7 +4541,7 @@ def get_public_comments_for_thread(request, comment_thread_identifier, batch):
             Fields.body_formatting: comment.body_formatting,
             Fields.audience: comment.audience,
             Fields.author_username: comment.author.username,
-            **_author_avatar_fields(comment.author),
+            **_author_identity_fields(comment.author),
             Fields.creation_time: comment.creation_time,
             Fields.updated_time: comment.updated_time,
             Fields.edited_time: comment.edited_time,
@@ -4816,7 +4821,7 @@ def get_users_matching_fragment(request, username_fragment):
         {
             Fields.username: user.username,
             Fields.identity_is_verified: user.identity_is_verified,
-            **_author_avatar_fields(user),
+            **_author_identity_fields(user),
         }
         for user in users
     ]
@@ -5200,7 +5205,7 @@ def get_blocked_users(request):
         {
             Fields.username: user.username,
             Fields.identity_is_verified: user.identity_is_verified,
-            **_author_avatar_fields(user),
+            **_author_identity_fields(user),
         }
         for user in blocked_users
     ]
@@ -5257,7 +5262,7 @@ def get_follow_requests(request):
             Fields.username: follow_request.user_from.username,
             Fields.identity_is_verified: follow_request.user_from.identity_is_verified,
             Fields.request_id: follow_request.pk,
-            **_author_avatar_fields(follow_request.user_from),
+            **_author_identity_fields(follow_request.user_from),
         }
         for follow_request in incoming[:FOLLOW_REQUEST_BATCH_SIZE]
     ]
@@ -6100,7 +6105,7 @@ def get_followers(request):
         {
             Fields.username: user.username,
             Fields.identity_is_verified: user.identity_is_verified,
-            **_author_avatar_fields(user),
+            **_author_identity_fields(user),
         }
         for user in followers
     ]
@@ -6133,7 +6138,7 @@ def get_following(request):
         {
             Fields.username: user.username,
             Fields.identity_is_verified: user.identity_is_verified,
-            **_author_avatar_fields(user),
+            **_author_identity_fields(user),
         }
         for user in following
     ]

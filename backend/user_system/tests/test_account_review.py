@@ -38,7 +38,7 @@ PENDING_URL = 'https://test-bucket.s3.amazonaws.com/user/pending.jpeg'
 USERNAME = 'reported_account'
 BIO = 'I love long walks and sunsets'
 BAD_BIO = 'a bio the classifier will not like'
-FREE_MOOD = '🌈 Feeling bright'
+FREE_MOOD = '🌈 Bright'
 
 
 def text_verdicts(**verdicts):
