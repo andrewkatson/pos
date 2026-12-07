@@ -917,7 +917,7 @@ test('can clear a mood (#628)', async () => {
   expect(screen.queryByTestId('profile-mood')).not.toBeInTheDocument()
 })
 
-test('a refresh still in flight when a mood is saved cannot put the old mood back (#628)', async () => {
+test('a refresh still in flight when a mood is saved keeps the new mood but applies the rest (#628)', async () => {
   mockGetPosts.mockResolvedValue([])
   mockGetProfile.mockResolvedValueOnce({ ...profile, mood: '😊 Happy' })
   mockSetMood.mockResolvedValue({ mood: '😌 Calm', message: 'Your mood has been updated.' })
@@ -934,8 +934,10 @@ test('a refresh still in flight when a mood is saved cannot put the old mood bac
   await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(screen.getByTestId('profile-mood')).toHaveTextContent('😌 Calm'))
 
-  resolveStale({ ...profile, mood: '😊 Happy' })
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled())
+  // The older response still carries other news (here, a new bio): that part
+  // applies, only its stale mood is ignored.
+  resolveStale({ ...profile, mood: '😊 Happy', bio: 'Fresh from the server' })
+  expect(await screen.findByText('Fresh from the server')).toBeInTheDocument()
   expect(screen.getByTestId('profile-mood')).toHaveTextContent('😌 Calm')
 })
 

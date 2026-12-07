@@ -64,6 +64,16 @@ interface ProfileViewProps {
  */
 type LoadedProfile = PublicProfileDetails & Partial<ProfileDetails>
 
+// A profile response that started before a mood save predates the new mood
+// (issue #628): take everything else from it but keep the mood on screen.
+function withSavedMood(
+  details: LoadedProfile,
+  shown: LoadedProfile | null,
+  moodSavedSince: boolean,
+): LoadedProfile {
+  return moodSavedSince && shown ? { ...details, mood: shown.mood } : details
+}
+
 /**
  * A user's profile body: stats, follow/block actions, and their post grid.
  * Mirrors iOS ProfileView / ProfileViewModel (optimistic follow/block,
@@ -209,6 +219,10 @@ function ProfileView({
   // profile response can't then flip the button back, while the posts load in
   // flight is left alone.
   const profileGeneration = useRef(0)
+  // Bumped by a saved mood (issue #628). Unlike profileGeneration it doesn't
+  // drop an older profile response — that may carry other news, like a
+  // removed photo — it only keeps that response from restoring the old mood.
+  const moodGeneration = useRef(0)
 
   // In a ref so a new callback identity on re-render never re-runs the load.
   const onCanonicalUsernameRef = useRef(onCanonicalUsername)
@@ -219,6 +233,7 @@ function ProfileView({
   const loadProfile = useCallback(async () => {
     const generation = loadGeneration.current
     const profileGen = profileGeneration.current
+    const moodGen = moodGeneration.current
     try {
       const details = await fetchProfile()
       if (
@@ -231,7 +246,7 @@ function ProfileView({
         onCanonicalUsernameRef.current(details.username)
         return
       }
-      setProfile(details)
+      setProfile(shown => withSavedMood(details, shown, moodGen !== moodGeneration.current))
       applyRelationship(details)
       setLoadFailed(false)
     } catch {
@@ -365,6 +380,7 @@ function ProfileView({
     profileGeneration.current += 1
     const generation = loadGeneration.current
     const profileGen = profileGeneration.current
+    const moodGen = moodGeneration.current
     setIsLoadingPosts(true)
     // A manual refresh grants a fresh reconcile-poll budget (#282).
     pollAttempts.current = 0
@@ -376,7 +392,7 @@ function ProfileView({
           profileGen !== profileGeneration.current
         )
           return
-        setProfile(details)
+        setProfile(shown => withSavedMood(details, shown, moodGen !== moodGeneration.current))
         applyRelationship(details)
       })
       .catch(() => {
@@ -493,11 +509,10 @@ function ProfileView({
     try {
       const { mood } = await apiClient.setMood({ mood: next })
       if (!isMounted.current) return
-      // Supersede a profile load already in flight (a refresh started before
-      // the save): its response predates the new mood and would put the old
-      // one back. The editor is owner-only, so there is no relationship state
-      // that load still has to settle.
-      profileGeneration.current += 1
+      // A profile load already in flight (a refresh started before the save)
+      // predates the new mood; withSavedMood keeps it from putting the old
+      // one back while still applying the rest of that response.
+      moodGeneration.current += 1
       setProfile(p => (p ? { ...p, mood } : p))
       setMoodEditing(false)
     } catch (err) {
@@ -528,6 +543,7 @@ function ProfileView({
   async function reloadProfileDetails() {
     const generation = loadGeneration.current
     const profileGen = profileGeneration.current
+    const moodGen = moodGeneration.current
     try {
       const details = await fetchProfile()
       if (
@@ -536,7 +552,7 @@ function ProfileView({
         profileGen !== profileGeneration.current
       )
         return
-      setProfile(details)
+      setProfile(shown => withSavedMood(details, shown, moodGen !== moodGeneration.current))
       applyRelationship(details)
     } catch {
       /* keep the loaded header; the next refresh retries */

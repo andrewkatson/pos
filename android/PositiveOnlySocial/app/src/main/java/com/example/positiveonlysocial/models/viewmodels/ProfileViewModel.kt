@@ -635,6 +635,7 @@ class ProfileViewModel(
                     // A profile load already in flight predates this mood;
                     // withSavedMood keeps it from putting the old one back.
                     moodGeneration++
+                    savedMood = storedMood
                     _profileDetails.value = _profileDetails.value?.copy(mood = storedMood)
                     onSuccess()
                 } else {
@@ -944,9 +945,15 @@ class ProfileViewModel(
     // loadGeneration so a save doesn't also drop the post grid in flight.
     private var moodGeneration = 0
 
-    private fun withSavedMood(profile: ProfileDetailsResponse?, generation: Int): ProfileDetailsResponse? =
-        if (generation == moodGeneration || profile == null) profile
-        else profile.copy(mood = _profileDetails.value?.mood ?: profile.mood)
+    // The mood the last save stored, kept apart from _profileDetails so it
+    // survives a save that lands before the first profile load does.
+    private var savedMood: String? = null
+
+    private fun withSavedMood(profile: ProfileDetailsResponse?, generation: Int): ProfileDetailsResponse? {
+        val saved = savedMood
+        return if (generation == moodGeneration || profile == null || saved == null) profile
+        else profile.copy(mood = saved)
+    }
 
     private fun applyReportState(profile: ProfileDetailsResponse?, generation: Int) {
         if (generation != reportStateGeneration) return

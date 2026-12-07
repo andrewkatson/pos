@@ -485,6 +485,24 @@ class ProfileViewModel: ObservableObject {
     /// Bumped by each `refreshProfileDetails()` call; see there.
     private var detailsRefreshGeneration = 0
 
+    /// Bumped by a saved mood (issue #628). Unlike `detailsRefreshGeneration`
+    /// it doesn't drop an older details response — that may carry other news,
+    /// like a removed photo — it only keeps that response from restoring the
+    /// old mood (see `withSavedMood`).
+    private var moodGeneration = 0
+    /// The mood the last save stored. Kept apart from `profileDetails` so it
+    /// survives a save that lands before the first details load does.
+    private var savedMood: String?
+
+    /// A details response that started before a mood save predates the new
+    /// mood: take everything else from it but use the saved mood.
+    private func withSavedMood(_ details: ProfileDetailsResponse, since generation: Int) -> ProfileDetailsResponse {
+        guard generation != moodGeneration, let savedMood else { return details }
+        var merged = details
+        merged.mood = savedMood
+        return merged
+    }
+
     /// Pull-to-refresh companion to `refreshUserPosts()`: reloads the profile
     /// stats and follow/block status so they don't go stale on refresh. `async`
     /// so `.refreshable` keeps the spinner up until both posts and details load.
@@ -494,6 +512,7 @@ class ProfileViewModel: ObservableObject {
         // an older read can't overwrite the counts from a newer decision.
         detailsRefreshGeneration += 1
         let generation = detailsRefreshGeneration
+        let moodGen = moodGeneration
         do {
             guard let userSession = try keychainHelper.load(UserSession.self, from: keychainService, account: account) else {
                 NSLog("%@", "No active session — cannot refresh profile details")
@@ -504,7 +523,7 @@ class ProfileViewModel: ObservableObject {
             let details = try JSONDecoder().decode(ProfileDetailsResponse.self, from: responseData)
             guard generation == detailsRefreshGeneration else { return }
 
-            self.profileDetails = details
+            self.profileDetails = withSavedMood(details, since: moodGen)
             self.awaitingRevalidation = false
             self.isFollowing = details.isFollowing
             self.followCategory = details.followCategory.flatMap(FollowCategory.init(rawValue:)) ?? .following
@@ -525,6 +544,7 @@ class ProfileViewModel: ObservableObject {
         // privacy, request-count or follower state.
         detailsRefreshGeneration += 1
         let generation = detailsRefreshGeneration
+        let moodGen = moodGeneration
         
         Task {
             do {
@@ -541,7 +561,7 @@ class ProfileViewModel: ObservableObject {
                     return
                 }
                 
-                self.profileDetails = details
+                self.profileDetails = withSavedMood(details, since: moodGen)
                 self.awaitingRevalidation = false
                 self.isFollowing = details.isFollowing // Set initial follow state
                 self.followCategory = details.followCategory.flatMap(FollowCategory.init(rawValue:)) ?? .following
@@ -970,9 +990,10 @@ class ProfileViewModel: ObservableObject {
             let storedMood = (try? JSONDecoder().decode(MoodResponse.self, from: data))?.mood
                 ?? newMood.trimmingCharacters(in: .whitespacesAndNewlines)
             // A details load that started before the save predates the new
-            // mood and would put the old one back; supersede it. The editor
-            // is owner-only, so that load has no follow/block state to settle.
-            detailsRefreshGeneration += 1
+            // mood; withSavedMood keeps it from putting the old one back while
+            // the rest of that response still applies.
+            moodGeneration += 1
+            savedMood = storedMood
             if var details = profileDetails {
                 details.mood = storedMood
                 profileDetails = details
