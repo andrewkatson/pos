@@ -5686,12 +5686,17 @@ def get_blocked_users(request):
     logger.info("Endpoint get_blocked_users invoked by IP or User")
     # user is on request.user
     blocked_users = request.user.blocked.order_by('username')
+    # An account that blocked the requester back stays listed (so it can be
+    # unblocked), but its mood is redacted exactly as get_profile_details
+    # redacts it (issue #628).
+    blocked_me = set(request.user.blocked_by.filter(pk__in=blocked_users).values_list('pk', flat=True))
 
     users_data = [
         {
             Fields.username: user.username,
             Fields.identity_is_verified: user.identity_is_verified,
             **_author_identity_fields(user),
+            **({Fields.author_mood: ""} if user.pk in blocked_me else {}),
         }
         for user in blocked_users
     ]
@@ -6164,6 +6169,12 @@ def set_mood(request):
             return log_and_return_json("set_mood", {
                 'error': "Your mood cannot contain a semicolon (;)."}, status=400)
         text_result = text_classifier_class.is_text_positive(mood)
+        # Every provider failing is not a verdict on the mood: say so and let
+        # the user retry, as the edit endpoints do.
+        if text_result.provider_failure:
+            logger.warning(f"Set mood failed: classifier providers unavailable for user_id: {user.id}")
+            return log_and_return_json("set_mood", {
+                'error': "Your mood couldn't be reviewed right now. Please try again."}, status=503)
         if not text_result:
             logger.warning(f"Set mood failed: mood not positive for user_id: {user.id}")
             return log_and_return_json("set_mood", {

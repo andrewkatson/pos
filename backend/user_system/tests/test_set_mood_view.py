@@ -7,6 +7,7 @@ from .test_parent_case import PositiveOnlySocialTestCase
 from ..constants import Fields, MAX_MOOD_LENGTH, MOOD_PRESETS
 from ..models import ModerationReview, PositiveOnlySocialUser
 from ..constants import REVIEW_STATUS_CLEARED, REVIEW_STATUS_DISMISSED
+from ..classifiers.classifier_utils import ClassificationResult
 
 CLASSIFIER = 'user_system.views.text_classifier_class.is_text_positive'
 
@@ -115,6 +116,15 @@ class SetMoodTests(PositiveOnlySocialTestCase):
         self.assertIn(Fields.reason_code, data)
         self.assertFalse(data[Fields.appealable])
         self.assertIn("mood", data['error'])
+        self.assertEqual(self._reload().mood, "")
+
+    def test_provider_failure_is_a_retryable_503_not_a_rejection(self):
+        failure = ClassificationResult(allowed=False, provider_failure=True)
+        with patch(CLASSIFIER, return_value=failure):
+            response = self._post({Fields.mood: "🌈 Bright"})
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn(Fields.reason_code, response.json())
+        self.assertIn("try again", response.json()["error"])
         self.assertEqual(self._reload().mood, "")
 
     @patch.dict(os.environ, {"TESTING": "True"}, clear=True)

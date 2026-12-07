@@ -2846,7 +2846,10 @@ final class StatefulStubbedAPI: Networking {
             if trimmed.unicodeScalars.count > GVOAppConstants.maxMoodLength {
                 throw APIError.serverError(statusCode: 400, serverMessage: "Mood exceeds maximum length of \(GVOAppConstants.maxMoodLength) characters")
             }
-            if trimmed.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
+            // Control characters and the Unicode line/paragraph separators
+            // (U+2028/U+2029), as the backend refuses them; ZWJ stays allowed.
+            let lineBreaks: Set<Unicode.GeneralCategory> = [.control, .lineSeparator, .paragraphSeparator]
+            if trimmed.unicodeScalars.contains(where: { lineBreaks.contains($0.properties.generalCategory) }) {
                 throw APIError.serverError(statusCode: 400, serverMessage: "Your mood must be a single line of text.")
             }
             if trimmed.contains(";") {

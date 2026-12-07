@@ -44,7 +44,7 @@ class StatefulStubbedApiMoodTest {
         api.setMood(token, SetMoodRequest(preset))
 
         val tooLong = "x".repeat(Constants.MAX_MOOD_LENGTH + 1)
-        for (bad in listOf("negative", "a;b", "two\nlines", tooLong)) {
+        for (bad in listOf("negative", "a;b", "two\nlines", "Hi there", "Hi there", tooLong)) {
             val response = api.setMood(token, SetMoodRequest(bad))
             assertFalse(bad, response.isSuccessful)
             assertEquals(bad, 400, response.code())

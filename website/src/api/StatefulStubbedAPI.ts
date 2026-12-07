@@ -2454,6 +2454,9 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
         username: u.username,
         identity_is_verified: u.isVerified,
         ...this.authorAvatarFields(u.id),
+        // An account that blocked the viewer back stays listed (to unblock)
+        // but its mood is hidden, as getProfile hides it (issue #628).
+        ...(user.blockedBy.has(u.id) ? { author_mood: '' } : {}),
       }))
   }
 
@@ -2589,10 +2592,12 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       if (characterCount(mood) > MAX_MOOD_LENGTH) {
         throw new ApiError(400, `Mood exceeds maximum length of ${MAX_MOOD_LENGTH} characters`)
       }
-      // Control characters (Python's category Cc): C0, DEL and C1.
+      // Line breaks, as the backend refuses them: control characters (Python's
+      // category Cc: C0, DEL and C1) and the Unicode line and paragraph
+      // separators U+2028/U+2029 (Zl/Zp). A zero-width joiner stays allowed.
       const isControl = (ch: string) => {
         const code = ch.codePointAt(0) ?? 0
-        return code < 0x20 || (code >= 0x7f && code <= 0x9f)
+        return code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029
       }
       if ([...mood].some(isControl)) {
         throw new ApiError(400, 'Your mood must be a single line of text.')

@@ -1727,10 +1727,28 @@ describe('setMood (#628)', () => {
     await register(api, 'moody')
     await api.setMood({ mood: MOOD_PRESETS[1] })
 
-    for (const bad of ['negative', 'a;b', 'two\nlines', 'x'.repeat(MAX_MOOD_LENGTH + 1)]) {
+    for (const bad of ['negative', 'a;b', 'two\nlines', 'Hi there', 'Hi there', 'x'.repeat(MAX_MOOD_LENGTH + 1)]) {
       await expect(api.setMood({ mood: bad })).rejects.toBeInstanceOf(ApiError)
     }
     expect((await api.getProfile('moody')).mood).toBe(MOOD_PRESETS[1])
+  })
+
+  test('getBlockedUsers hides the mood of an account that blocked the viewer back', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'calmone')
+    await api.setMood({ mood: MOOD_PRESETS[2] })
+    await register(api, 'sunnyone')
+    await api.setMood({ mood: MOOD_PRESETS[9] })
+    await api.toggleBlock('calmone')
+    await register(api, 'viewer')
+    await api.toggleBlock('calmone')
+    await api.toggleBlock('sunnyone')
+    await api.login({ username_or_email: 'sunnyone', password: 'password123' })
+    await api.toggleBlock('viewer')
+    await api.login({ username_or_email: 'viewer', password: 'password123' })
+
+    const moods = Object.fromEntries((await api.getBlockedUsers()).map((u) => [u.username, u.author_mood]))
+    expect(moods).toEqual({ calmone: MOOD_PRESETS[2], sunnyone: '' })
   })
 
   test('posts carry their author’s mood', async () => {

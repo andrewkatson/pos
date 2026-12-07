@@ -2105,7 +2105,14 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             if (mood.codePointCount(0, mood.length) > Constants.MAX_MOOD_LENGTH) {
                 return errorGeneric(400, "Mood exceeds maximum length of ${Constants.MAX_MOOD_LENGTH} characters")
             }
-            if (mood.any { Character.getType(it) == Character.CONTROL.toInt() }) {
+            // Control characters and the Unicode line/paragraph separators
+            // (U+2028/U+2029), as the backend refuses them; ZWJ stays allowed.
+            val lineBreakTypes = setOf(
+                Character.CONTROL.toInt(),
+                Character.LINE_SEPARATOR.toInt(),
+                Character.PARAGRAPH_SEPARATOR.toInt()
+            )
+            if (mood.any { Character.getType(it) in lineBreakTypes }) {
                 return errorGeneric(400, "Your mood must be a single line of text.")
             }
             if (mood.contains(";")) {
