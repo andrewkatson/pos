@@ -54,6 +54,14 @@ class SetMoodTests(PositiveOnlySocialTestCase):
     def test_non_string_mood_returns_400(self):
         self.assertEqual(self._post({Fields.mood: ["😊"]}).status_code, 400)
 
+    def test_non_object_json_returns_400(self):
+        # Valid JSON that is not an object has no fields to read: a 400, not
+        # a 500 from calling .get on a list.
+        for body in ("[]", '"mood"', "3", "true", "null"):
+            response = self.client.post(
+                self.url, data=body, content_type='application/json', **self.valid_header)
+            self.assertEqual(response.status_code, 400, body)
+
     # -- presets ---------------------------------------------------------------
 
     def test_every_preset_is_stored_without_classifying(self):
@@ -149,6 +157,16 @@ class SetMoodTests(PositiveOnlySocialTestCase):
         self.assertIn("single line", response.json()["error"])
         classify.assert_not_called()
 
+    def test_unicode_line_and_paragraph_separators_return_400(self):
+        # U+2028/U+2029 break a line without being control characters.
+        for mood in ("Hi there", "Hi there"):
+            with patch(CLASSIFIER) as classify:
+                response = self._post({Fields.mood: mood})
+            self.assertEqual(response.status_code, 400, repr(mood))
+            self.assertIn("single line", response.json()["error"])
+            classify.assert_not_called()
+        self.assertEqual(self._reload().mood, "")
+
     @patch.dict(os.environ, {"TESTING": "True"}, clear=True)
     def test_emoji_zwj_sequence_is_allowed(self):
         # A zero-width joiner is a format character, not a control character,
@@ -175,6 +193,23 @@ class SetMoodTests(PositiveOnlySocialTestCase):
         self.assertEqual(self._post({Fields.mood: MOOD_PRESETS[2]}).status_code, 200)
         review.refresh_from_db()
         self.assertEqual(review.status, REVIEW_STATUS_CLEARED)
+
+    def test_resaving_the_same_mood_leaves_a_report_review_alone(self):
+        # Re-saving an unchanged mood is not a new profile: it must not reset
+        # the review, or an owner could repeat it to stop reports adding up.
+        self.assertEqual(self._post({Fields.mood: MOOD_PRESETS[2]}).status_code, 200)
+        review = ModerationReview.objects.create(account=self.user, status=REVIEW_STATUS_DISMISSED)
+        response = self._post({Fields.mood: f"  {MOOD_PRESETS[2]} "})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()[Fields.mood], MOOD_PRESETS[2])
+        review.refresh_from_db()
+        self.assertEqual(review.status, REVIEW_STATUS_DISMISSED)
+
+    def test_clearing_an_already_empty_mood_leaves_a_report_review_alone(self):
+        review = ModerationReview.objects.create(account=self.user, status=REVIEW_STATUS_DISMISSED)
+        self.assertEqual(self._post({Fields.mood: ""}).status_code, 200)
+        review.refresh_from_db()
+        self.assertEqual(review.status, REVIEW_STATUS_DISMISSED)
 
     # -- visibility --------------------------------------------------------------
 

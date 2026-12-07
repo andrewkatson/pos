@@ -1727,7 +1727,7 @@ describe('setMood (#628)', () => {
     await register(api, 'moody')
     await api.setMood({ mood: MOOD_PRESETS[1] })
 
-    for (const bad of ['so negative', 'a;b', 'two\nlines', 'x'.repeat(MAX_MOOD_LENGTH + 1)]) {
+    for (const bad of ['negative', 'a;b', 'two\nlines', 'x'.repeat(MAX_MOOD_LENGTH + 1)]) {
       await expect(api.setMood({ mood: bad })).rejects.toBeInstanceOf(ApiError)
     }
     expect((await api.getProfile('moody')).mood).toBe(MOOD_PRESETS[1])

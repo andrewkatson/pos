@@ -6130,11 +6130,14 @@ def set_mood(request):
     free-form mood that is not positive is rejected and never stored; the user
     just picks or writes another, so the rejection is not appealable. A blank
     mood clears it. Leading/trailing whitespace is dropped and a mood is one
-    line, so control characters (newlines, tabs) are refused.
+    line, so control characters (newlines, tabs) and the Unicode line and
+    paragraph separators are refused.
     """
     logger.info("Endpoint set_mood invoked by IP or User")
     data = _get_json_body(request)
-    if data is None:
+    # Valid JSON can still be a list, string or number; only an object has
+    # fields to read.
+    if not isinstance(data, dict):
         return log_and_return_json("set_mood", {'error': "Invalid JSON data"}, status=400)
 
     mood = data.get(Fields.mood)
@@ -6149,7 +6152,10 @@ def set_mood(request):
             logger.warning(f"Set mood failed: mood too long ({len(mood)} chars) for user_id: {user.id}")
             return log_and_return_json("set_mood", {
                 'error': f"Mood exceeds maximum length of {MAX_MOOD_LENGTH} characters"}, status=400)
-        if any(unicodedata.category(ch) == 'Cc' for ch in mood):
+        # Cc covers newlines and tabs; Zl/Zp are U+2028/U+2029, line breaks
+        # that are not control characters. A zero-width joiner (Cf) stays
+        # allowed so composite emoji work.
+        if any(unicodedata.category(ch) in ('Cc', 'Zl', 'Zp') for ch in mood):
             return log_and_return_json("set_mood", {
                 'error': "Your mood must be a single line of text."}, status=400)
         # The semicolon is disallowed in user text, called out by name like the
@@ -6170,10 +6176,18 @@ def set_mood(request):
         # A mood is part of what an account shows everyone, so it is reviewed
         # with the bio when the account is reported (issue #602): lock the row
         # first and release any decision about the old profile, as set_bio does.
-        moderation.lock_reviewed_content(account=user)
-        user.mood = mood
-        user.save(update_fields=['mood'])
-        moderation.profile_content_changed(user)
+        locked = moderation.lock_reviewed_content(account=user)
+        # Only a mood that actually changes is a new profile. Re-saving the
+        # same mood (or clearing an empty one) must not reset a review's
+        # escalation count, or an owner could repeat it to keep the reports
+        # against an unchanged profile from ever adding up.
+        current = locked.mood if locked is not None else user.mood
+        if current != mood:
+            user.mood = mood
+            user.save(update_fields=['mood'])
+            moderation.profile_content_changed(user)
+        else:
+            user.mood = current
     logger.info(f"Mood {'updated' if mood else 'cleared'} for user_id: {user.id}")
     return log_and_return_json("set_mood", {
         Fields.mood: user.mood,

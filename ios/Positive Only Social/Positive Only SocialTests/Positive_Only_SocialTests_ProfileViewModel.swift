@@ -901,7 +901,7 @@ struct Positive_Only_SocialTests_ProfileViewModel {
         let preset = GVOAppConstants.moodPresets[1]
         _ = await sut.updateMood(preset)
 
-        let ok = await sut.updateMood("so negative")
+        let ok = await sut.updateMood("negative")
 
         #expect(ok == false)
         #expect(sut.moodErrorMessage?.contains("not positive") == true)
