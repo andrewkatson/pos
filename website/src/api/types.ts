@@ -416,6 +416,9 @@ export interface AuthorAvatarFields {
    * while the photo loads — the avatar counterpart of a post's `image_blurhash`.
    * Null when the author has no photo or the hash could not be computed. */
   author_profile_image_blurhash?: string | null
+  /** The author's mood (issue #628), shown beside their name on posts and
+   * comments. Empty string when they have none; absent on older backends. */
+  author_mood?: string
 }
 
 /**

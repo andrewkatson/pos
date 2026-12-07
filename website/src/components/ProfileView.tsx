@@ -1014,7 +1014,7 @@ function ProfileView({
                   className="search-bar profile-mood__input"
                   type="text"
                   value={moodDraft}
-                  placeholder="e.g. ☕ Caffeinated and cheerful"
+                  placeholder="e.g. ☕ Cozy"
                   disabled={moodBusy}
                   onChange={e => setMoodDraft(e.target.value)}
                 />

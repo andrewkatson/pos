@@ -1664,6 +1664,17 @@ describe('setMood (#628)', () => {
     expect((await api.getProfile('moody')).mood).toBe(MOOD_PRESETS[1])
   })
 
+  test('posts carry their author’s mood', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'moody')
+    await api.setMood({ mood: MOOD_PRESETS[0] })
+    await api.createPost({ caption: 'words only' })
+
+    const posts = await api.getPostsForUser('moody', 0)
+    expect(posts).toHaveLength(1)
+    expect(posts[0].author_mood).toBe(MOOD_PRESETS[0])
+  })
+
   test('a blank mood clears it', async () => {
     const api = new StatefulStubbedAPI()
     await register(api, 'moody')

@@ -67,7 +67,7 @@ export function allMet(requirements: Requirement[]): boolean {
 export const MAX_CAPTION_LENGTH = 125
 export const MAX_COMMENT_LENGTH = 500
 export const MAX_BIO_LENGTH = 500
-export const MAX_MOOD_LENGTH = 40
+export const MAX_MOOD_LENGTH = 10
 
 // The preset moods (issue #628), mirroring MOOD_PRESETS in
 // backend/user_system/constants.py. The server stores a preset without a
@@ -78,9 +78,9 @@ export const MOOD_PRESETS: readonly string[] = [
   '🥰 Grateful',
   '😌 Calm',
   '🤩 Excited',
-  '💪 Motivated',
+  '💪 Driven',
   '😎 Chill',
-  '🎉 Celebrating',
+  '🎉 Festive',
   '🤗 Loved',
   '🌱 Growing',
   '🌞 Sunny',

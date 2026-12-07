@@ -8,6 +8,7 @@ import PostThumbnail from './PostThumbnail'
 import PostActionBar from './PostActionBar'
 import { usePostActions } from './usePostActions'
 import Avatar from './Avatar'
+import AuthorMood from './AuthorMood'
 import FeedEndBanner from './FeedEndBanner'
 import TopProfilesList from './TopProfilesList'
 import { captionFontClass } from './textFormatting'
@@ -357,6 +358,7 @@ function FeedTab() {
                     >
                       {post.author_username}
                     </button>
+                    <AuthorMood mood={post.author_mood} />
                   </div>
                   <button
                     type="button"

@@ -14,6 +14,7 @@ import PostThumbnail from '../components/PostThumbnail'
 import CommentComposerDialog from '../components/CommentComposerDialog'
 import { CaptionText } from '../components/CaptionText'
 import Avatar from '../components/Avatar'
+import AuthorMood from '../components/AuthorMood'
 import AudienceBadge from '../components/AudienceBadge'
 import AnchoredMenu, { AnchoredMenuItem } from '../components/AnchoredMenu'
 import { anchorFrom, type MenuAnchor } from '../components/menuAnchor'
@@ -42,6 +43,8 @@ interface CommentView {
   authorAvatarOriginalUrl: string | null
   /** BlurHash of that photo (issue #460), shown blurred while it loads. */
   authorAvatarBlurhash: string | null
+  /** The author's mood (issue #628), '' when they have none. */
+  authorMood: string
   body: string
   /** Inline formatting spans over `body` (issue #318); null = plain text. */
   formatting: CommentFormatSpan[] | null
@@ -255,6 +258,7 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
         authorAvatarUrl: c.author_profile_image_url ?? null,
         authorAvatarOriginalUrl: c.author_profile_image_original_url ?? null,
         authorAvatarBlurhash: c.author_profile_image_blurhash ?? null,
+        authorMood: c.author_mood ?? '',
         body: c.body,
         formatting: c.body_formatting ?? null,
         audience: c.audience ?? 'public',
@@ -902,6 +906,7 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
           >
             {post.author_username}
           </button>
+          <AuthorMood mood={post.author_mood} />
         </div>
         <p className="detail-caption">
           {/* #hashtags stay tappable (issue #379); the font class still styles
@@ -1323,6 +1328,7 @@ function CommentRow({
           >
             <span className="comment-row__author">{comment.authorUsername}</span>
           </button>
+          <AuthorMood mood={comment.authorMood} />
           <span className="comment-row__time">
             {formatRelativeTime(comment.createdTime)}
             {/* Marks a comment changed after it was posted (issue #462). */}

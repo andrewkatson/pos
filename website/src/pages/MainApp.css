@@ -522,6 +522,17 @@
   padding-bottom: 0;
 }
 
+/* An author's mood beside their name on posts and comments (issue #628). */
+.author-mood {
+  display: inline-block;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
 /* Scoreboard position on the Top feed (issue #558). */
 .feed-post__rank {
   min-width: 2.25rem;

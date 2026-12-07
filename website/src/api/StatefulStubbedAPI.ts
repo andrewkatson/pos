@@ -1101,6 +1101,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     return {
       author_profile_image_url: url,
       author_profile_image_original_url: url,
+      author_mood: author ? author.mood : '',
     }
   }
 
