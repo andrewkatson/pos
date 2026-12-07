@@ -24,7 +24,7 @@ changes.
   requests, audience badges, and blocking.
 - [Sharing](sharing.md) — share links, the public post and profile pages, link
   previews, and Universal Links / App Links.
-- [Profiles](profiles.md) — profile photos (and their moderation) and bios.
+- [Profiles](profiles.md) — profile photos (and their moderation), bios and moods.
 
 ## Moderation and safety
 
