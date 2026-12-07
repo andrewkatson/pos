@@ -124,6 +124,8 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         var profileImageReasonCode: String? = null,
         // Free-text bio (issue #380); "" when unset.
         var bio: String = "",
+        // Mood shown on the profile (issue #628); "" when unset.
+        var mood: String = "",
         // Private account (issue #96): only approved followers see its posts.
         var isPrivate: Boolean = false,
         // The policy version last accepted through the re-accept prompt (issue
@@ -1898,6 +1900,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
                 membershipNumber = target.membershipNumber,
                 // Redacted for a blocked requester, like the stats/avatar above.
                 bio = "",
+                mood = "",
                 isPrivate = target.isPrivate,
                 followRequestPending = false,
                 isReported = user?.let { target.accountReports.containsKey(it.id) },
@@ -1926,6 +1929,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             profileImageReasonCode = if (isOwnProfile) target.profileImageReasonCode else null,
             pendingProfileImageUrl = if (isOwnProfile) target.pendingProfileImageUrl else null,
             bio = target.bio,
+            mood = target.mood,
             isPrivate = target.isPrivate,
             followRequestPending = user != null && target.followRequests.containsKey(user.id),
             // Counted like the list: cross-band requesters are hidden from both.
@@ -1998,6 +2002,33 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         }
         user.bio = bio
         return Response.success(SetBioResponse(bio = bio, message = "Your bio has been updated."))
+    }
+
+    // Mirrors the backend set_mood (issue #628): trimmed; blank clears; a preset
+    // is stored as is; free text gets the length / single-line / semicolon
+    // checks and the TESTING classifier rule ("negative" is rejected).
+    override suspend fun setMood(token: String, request: SetMoodRequest): Response<SetMoodResponse> {
+        val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Unauthorized")
+        val mood = request.mood.trim()
+        if (mood.isNotEmpty() && mood !in Constants.MOOD_PRESETS) {
+            if (mood.codePointCount(0, mood.length) > Constants.MAX_MOOD_LENGTH) {
+                return errorGeneric(400, "Mood exceeds maximum length of ${Constants.MAX_MOOD_LENGTH} characters")
+            }
+            if (mood.any { Character.getType(it) == Character.CONTROL.toInt() }) {
+                return errorGeneric(400, "Your mood must be a single line of text.")
+            }
+            if (mood.contains(";")) {
+                return errorGeneric(400, "Your mood cannot contain a semicolon (;).")
+            }
+            if (mood.lowercase().contains("negative")) {
+                return errorGeneric(400, "Text is not positive because your mood did not meet our guidelines.")
+            }
+        }
+        user.mood = mood
+        return Response.success(SetMoodResponse(
+            mood = mood,
+            message = if (mood.isEmpty()) "Your mood has been cleared." else "Your mood has been updated."
+        ))
     }
 
     // ============================================================================================

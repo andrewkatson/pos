@@ -510,6 +510,14 @@ interface PositiveOnlySocialAPI {
         @Body request: SetBioRequest
     ): Response<SetBioResponse>
 
+    // Sets (or clears, with an empty string) the signed-in user's mood (issue
+    // #628): one of Constants.MOOD_PRESETS, or free text moderated like a bio.
+    @POST("profile/mood/")
+    suspend fun setMood(
+        @Header("Authorization") token: String,
+        @Body request: SetMoodRequest
+    ): Response<SetMoodResponse>
+
     // =============================================================================
     // PUSH NOTIFICATIONS (issues #342/#343)
     // =============================================================================

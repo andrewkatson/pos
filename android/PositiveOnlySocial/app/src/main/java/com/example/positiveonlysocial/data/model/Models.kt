@@ -522,6 +522,10 @@ data class ProfileDetailsResponse(
     // leaves a missing field null rather than applying a default; callers treat
     // null and "" the same ("no bio set").
     @SerializedName("bio") val bio: String? = null,
+    // The user's mood (issue #628) — a preset or moderated free text, shown on
+    // their profile. Nullable for the same Gson reason as bio; null and "" both
+    // mean "no mood".
+    @SerializedName("mood") val mood: String? = null,
     // Private account (issue #96): only approved followers see its posts and
     // counts. The counts above are zeroed for anyone else, so the screen hides
     // them rather than show zeros. Null on older backends (treated as public).
@@ -579,6 +583,23 @@ data class RemoveProfilePhotoResponse(
 /** Sets (or clears, with an empty string) the signed-in user's bio. */
 data class SetBioRequest(
     @SerializedName("bio") val bio: String
+)
+
+// --- Mood DTOs (issue #628) ---
+
+/** Sets (or clears, with an empty string) the signed-in user's mood. */
+data class SetMoodRequest(
+    @SerializedName("mood") val mood: String
+)
+
+/**
+ * Response of `POST profile/mood/` (HTTP 200): the stored mood ("" when
+ * cleared). A free-form mood that is not positive is a 4xx and never stored.
+ * Nullable so a body without the field cannot NPE (Gson bypasses defaults).
+ */
+data class SetMoodResponse(
+    @SerializedName("mood") val mood: String? = null,
+    val message: String? = null
 )
 
 // Body of POST devices/register/ — registers this device's FCM token for push

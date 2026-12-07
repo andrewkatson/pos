@@ -10,6 +10,7 @@ import com.example.positiveonlysocial.data.model.Post
 import com.example.positiveonlysocial.data.model.ProfileDetailsResponse
 import com.example.positiveonlysocial.data.model.ReportRequest
 import com.example.positiveonlysocial.data.model.SetBioRequest
+import com.example.positiveonlysocial.data.model.SetMoodRequest
 import com.example.positiveonlysocial.data.model.SetCategoryRequest
 import com.example.positiveonlysocial.data.model.SetProfilePhotoRequest
 import com.example.positiveonlysocial.data.model.UserSession
@@ -120,6 +121,14 @@ class ProfileViewModel(
 
     private val _bioErrorMessage = MutableStateFlow<String?>(null)
     val bioErrorMessage: StateFlow<String?> = _bioErrorMessage.asStateFlow()
+
+    // Mood editing (issue #628): a preset, or free text moderated synchronously
+    // like the bio, so a rejection comes back inline through _moodErrorMessage.
+    private val _isMoodBusy = MutableStateFlow(false)
+    val isMoodBusy: StateFlow<Boolean> = _isMoodBusy.asStateFlow()
+
+    private val _moodErrorMessage = MutableStateFlow<String?>(null)
+    val moodErrorMessage: StateFlow<String?> = _moodErrorMessage.asStateFlow()
 
     // Keeps the authoritative post_count in step when the signed-in user deletes
     // one of their posts (issue #437). The Posts stat now reads
@@ -590,6 +599,51 @@ class ProfileViewModel(
     /** Clears any inline bio error, e.g. when the editor is dismissed or reopened. */
     fun clearBioError() {
         _bioErrorMessage.value = null
+    }
+
+    /** Clears any inline mood error, e.g. when the editor is dismissed or reopened. */
+    fun clearMoodError() {
+        _moodErrorMessage.value = null
+    }
+
+    /**
+     * Sets (or clears, with a blank string) the signed-in user's mood (issue
+     * #628). On success the stored mood is written straight into
+     * [profileDetails], the same no-reload pattern as [updateBio]. A free-form
+     * mood the server rejects is surfaced through [moodErrorMessage].
+     * [onSuccess] runs only on a successful save.
+     */
+    fun updateMood(newMood: String, onSuccess: () -> Unit = {}) {
+        if (_isMoodBusy.value) return
+        _isMoodBusy.value = true
+        _moodErrorMessage.value = null
+
+        viewModelScope.launch {
+            try {
+                val userSession = keychainHelper.load(UserSession::class.java, service, account)
+                if (userSession == null) {
+                    Log.e(TAG, "No active session found — cannot update mood")
+                    _moodErrorMessage.value = "Not logged in."
+                    return@launch
+                }
+                val response = api.setMood(userSession.sessionToken, SetMoodRequest(newMood))
+                if (response.isSuccessful) {
+                    val storedMood = response.body()?.mood ?: newMood.trim()
+                    _profileDetails.value = _profileDetails.value?.copy(mood = storedMood)
+                    onSuccess()
+                } else {
+                    _moodErrorMessage.value = ApiErrors.messageFor(
+                        response,
+                        fallback = "Could not update your mood. Please try again."
+                    )
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error updating mood", e)
+                _moodErrorMessage.value = ApiErrors.messageFor(e, fallback = "Could not update your mood. Please try again.")
+            } finally {
+                _isMoodBusy.value = false
+            }
+        }
     }
 
     /**

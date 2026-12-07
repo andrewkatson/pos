@@ -12,6 +12,26 @@ object Constants {
     const val MAX_COMMENT_LENGTH = 500
     const val MAX_BIO_LENGTH = 500
 
+    // Profile mood (issue #628), mirroring MAX_MOOD_LENGTH / MOOD_PRESETS in
+    // backend/user_system/constants.py. The server stores a preset without a
+    // classifier call and moderates anything else like a bio, so a drifted
+    // list only costs a classification.
+    const val MAX_MOOD_LENGTH = 40
+    val MOOD_PRESETS: List<String> = listOf(
+        "😊 Happy",
+        "🥰 Grateful",
+        "😌 Calm",
+        "🤩 Excited",
+        "💪 Motivated",
+        "😎 Chill",
+        "🎉 Celebrating",
+        "🤗 Loved",
+        "🌱 Growing",
+        "🌞 Sunny",
+        "✨ Inspired",
+        "🧘 Peaceful",
+    )
+
     // Error code the backend returns when the account has an active outright ban.
     const val ACCOUNT_BANNED = "account_banned"
     const val ACCOUNT_SUSPENDED_MESSAGE =
