@@ -385,7 +385,10 @@ data class Post(
     // When the author last edited the caption (issue #462); null if never, and
     // absent on older responses. Appended last so positional constructions are
     // unaffected.
-    @SerializedName("edited_time") val editedTime: String? = null
+    @SerializedName("edited_time") val editedTime: String? = null,
+    // The author's mood (issue #628), shown beside their name. Nullable (Gson
+    // ignores Kotlin defaults for absent JSON) and appended last.
+    @SerializedName("author_mood") val authorMood: String? = null
 )
 
 // --- Editing (issue #462) ---
@@ -462,7 +465,10 @@ data class CommentDto(
     // appended last so positional constructions are unaffected.
     @SerializedName("author_profile_image_blurhash") val authorProfileImageBlurHash: String? = null,
     // When the author last edited it (issue #462); null if never. Appended last.
-    @SerializedName("edited_time") val editedTime: String? = null
+    @SerializedName("edited_time") val editedTime: String? = null,
+    // The author's mood (issue #628), shown beside their name. Nullable (Gson
+    // ignores Kotlin defaults for absent JSON) and appended last.
+    @SerializedName("author_mood") val authorMood: String? = null
 )
 
 // --- User/Profile DTOs ---
@@ -971,7 +977,9 @@ data class CommentViewData(
     val isEdited: Boolean = false,
     // When it was last edited, as the server sent it (issue #462) — what a
     // reload is compared against before it may replace an edit saved here.
-    val editedTime: String? = null
+    val editedTime: String? = null,
+    // The author's mood (issue #628), shown beside their name; "" when none.
+    val authorMood: String = ""
 )
 
 data class CommentThreadViewData(

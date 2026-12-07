@@ -1,6 +1,8 @@
 package com.example.positiveonlysocial.api
 
 import com.example.positiveonlysocial.data.constants.Constants
+import com.example.positiveonlysocial.data.model.CommentRequest
+import com.example.positiveonlysocial.data.model.CreatePostRequest
 import com.example.positiveonlysocial.data.model.RegisterRequest
 import com.example.positiveonlysocial.data.model.SetMoodRequest
 import kotlinx.coroutines.test.runTest
@@ -58,6 +60,22 @@ class StatefulStubbedApiMoodTest {
 
         assertEquals("", api.setMood(token, SetMoodRequest("   ")).body()!!.mood)
         assertEquals("", api.getProfileDetails(token, "moody").body()!!.mood)
+    }
+
+    @Test
+    fun `posts and comments carry their author's mood`() = runTest {
+        val api = StatefulStubbedAPI()
+        val authorToken = register(api, "moodauthor")
+        val commenterToken = register(api, "moodcommenter")
+        api.setMood(authorToken, SetMoodRequest(Constants.MOOD_PRESETS[0]))
+        api.setMood(commenterToken, SetMoodRequest(Constants.MOOD_PRESETS[1]))
+        val postId = api.makePost(authorToken, CreatePostRequest(caption = "hello")).body()!!.postIdentifier
+        val threadId = api.commentOnPost(commenterToken, postId, CommentRequest("nice"))
+            .body()!!.threadIdentifier!!
+
+        assertEquals(Constants.MOOD_PRESETS[0], api.getPostDetails(commenterToken, postId).body()!!.authorMood)
+        val comment = api.getCommentsForThread(authorToken, threadId, 0).body()!!.single()
+        assertEquals(Constants.MOOD_PRESETS[1], comment.authorMood)
     }
 
     @Test

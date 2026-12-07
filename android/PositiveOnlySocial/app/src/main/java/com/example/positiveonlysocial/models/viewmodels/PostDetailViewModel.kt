@@ -383,7 +383,8 @@ class PostDetailViewModel(
                                 audience = c.audience,
                                 authorProfileImageBlurHash = c.authorProfileImageBlurHash,
                                 isEdited = c.editedTime != null,
-                                editedTime = c.editedTime
+                                editedTime = c.editedTime,
+                                authorMood = c.authorMood ?: ""
                             )
                         }
 

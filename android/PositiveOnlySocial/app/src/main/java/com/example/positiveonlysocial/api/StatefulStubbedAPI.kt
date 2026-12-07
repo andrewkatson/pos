@@ -1316,11 +1316,16 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             commentsDisabled = post.commentsDisabled,
             // Lists carry the edit time too, so PostListActions can tell a
             // refreshed row from an older one (issue #462).
-            editedTime = post.editedTime?.toString()
+            editedTime = post.editedTime?.toString(),
+            authorMood = authorMoodFor(post.authorId)
         )
     }
 
     /** The author's approved profile photo URL, or null when they have none (#7). */
+    // The author's mood (issue #628) for post/comment payloads; "" when none.
+    private fun authorMoodFor(authorId: String): String =
+        users.find { it.id == authorId }?.mood ?: ""
+
     private fun approvedAvatarFor(authorId: String): String? =
         users.find { it.id == authorId }
             ?.takeIf { it.profileImageStatus == "approved" }
@@ -1363,7 +1368,8 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             tags = post.tags,
             audience = post.audience,
             commentsDisabled = post.commentsDisabled,
-            editedTime = post.editedTime?.toString()
+            editedTime = post.editedTime?.toString(),
+            authorMood = author.mood
         ))
     }
 
@@ -1620,7 +1626,8 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
                 authorProfileImageOriginalUrl = avatar,
                 bodyFormatting = c.bodyFormatting,
                 audience = c.audience,
-                editedTime = c.editedTime?.toString()
+                editedTime = c.editedTime?.toString(),
+                authorMood = author.mood
             )
         }
         return Response.success(dtos)

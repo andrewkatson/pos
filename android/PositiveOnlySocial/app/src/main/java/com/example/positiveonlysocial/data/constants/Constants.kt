@@ -16,15 +16,15 @@ object Constants {
     // backend/user_system/constants.py. The server stores a preset without a
     // classifier call and moderates anything else like a bio, so a drifted
     // list only costs a classification.
-    const val MAX_MOOD_LENGTH = 40
+    const val MAX_MOOD_LENGTH = 10
     val MOOD_PRESETS: List<String> = listOf(
         "😊 Happy",
         "🥰 Grateful",
         "😌 Calm",
         "🤩 Excited",
-        "💪 Motivated",
+        "💪 Driven",
         "😎 Chill",
-        "🎉 Celebrating",
+        "🎉 Festive",
         "🤗 Loved",
         "🌱 Growing",
         "🌞 Sunny",
