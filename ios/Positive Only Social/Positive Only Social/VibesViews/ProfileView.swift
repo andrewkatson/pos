@@ -79,6 +79,9 @@ struct ProfileBodyView: View {
     
     /// Whether the owner's bio editor sheet is open (issue #380).
     @State private var isEditingBio = false
+
+    /// Whether the owner's mood editor sheet is open (issue #628).
+    @State private var isEditingMood = false
     
     /// Whether the profile's options popover (Share Profile, issue #510) is open.
     @State private var showProfileMenu = false
@@ -218,6 +221,11 @@ struct ProfileBodyView: View {
                     .foregroundColor(.secondary)
                     .accessibilityIdentifier("PrivateAccountBadge")
             }
+
+            // The mood (issue #628), shown to everyone under the avatar — the
+            // username itself is the navigation title — with an owner-only
+            // Set/Change button.
+            moodSection
 
             // The owner's own set / remove controls.
             if viewModel.isOwnProfile {
@@ -525,6 +533,35 @@ struct ProfileBodyView: View {
         }
     }
 
+    /// The mood pill (issue #628) plus, on your own profile, the button that
+    /// opens the mood composer.
+    @ViewBuilder
+    private var moodSection: some View {
+        VStack(spacing: 6) {
+            if !viewModel.mood.isEmpty {
+                Text(viewModel.mood)
+                    .font(.subheadline)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.secondary.opacity(0.15)))
+                    .accessibilityLabel("Mood: \(viewModel.mood)")
+                    .accessibilityIdentifier("ProfileMood")
+            }
+            if viewModel.isOwnProfile {
+                Button {
+                    isEditingMood = true
+                } label: {
+                    Text(viewModel.mood.isEmpty ? "Set Mood" : "Change Mood")
+                        .font(.subheadline)
+                }
+                .accessibilityIdentifier("EditMoodButton")
+            }
+        }
+        .sheet(isPresented: $isEditingMood) {
+            MoodComposerView(viewModel: viewModel)
+        }
+    }
+
     /// The view for displaying the user's posts
     @ViewBuilder
     private var postGrid: some View {
@@ -694,6 +731,91 @@ struct BioComposerView: View {
             .onAppear {
                 text = viewModel.bio
                 viewModel.bioErrorMessage = nil
+            }
+        }
+    }
+}
+
+/// The composer sheet for setting your own mood (issue #628): pick one of the
+/// presets or write your own. Free text is held to the backend's length limit
+/// and moderated by the server like a bio, so a rejection shows inline and the
+/// sheet stays open. Kept in this file (like BioComposerView) so no new source
+/// file has to be registered with the test targets.
+struct MoodComposerView: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var viewModel: ProfileViewModel
+
+    @State private var text: String = ""
+
+    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var isWithinLimit: Bool {
+        isWithinLength(trimmed, max: GVOAppConstants.maxMoodLength)
+    }
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section("Pick a mood") {
+                    ForEach(GVOAppConstants.moodPresets, id: \.self) { preset in
+                        Button {
+                            text = preset
+                        } label: {
+                            HStack {
+                                Text(preset).foregroundColor(.primary)
+                                Spacer()
+                                if trimmed == preset {
+                                    Image(systemName: "checkmark").foregroundColor(.accentColor)
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("MoodPreset_\(preset)")
+                        .accessibilityAddTraits(trimmed == preset ? .isSelected : [])
+                    }
+                }
+                Section("Or write your own") {
+                    TextField("e.g. ☕ Caffeinated and cheerful", text: $text)
+                        .accessibilityIdentifier("MoodTextField")
+                    CharacterCounter(text: trimmed, max: GVOAppConstants.maxMoodLength)
+                    if let error = viewModel.moodErrorMessage {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundColor(.red)
+                            .accessibilityIdentifier("MoodError")
+                    }
+                }
+                if !viewModel.mood.isEmpty {
+                    Section {
+                        Button("Clear Mood", role: .destructive) {
+                            Task {
+                                if await viewModel.updateMood("") { dismiss() }
+                            }
+                        }
+                        .disabled(viewModel.isUpdatingMood)
+                        .accessibilityIdentifier("ClearMoodButton")
+                    }
+                }
+            }
+            .navigationTitle("Your Mood")
+            .navigationBarTitleDisplayMode(.inline)
+            .scrollDismissesKeyboard(.immediately)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        Task {
+                            if await viewModel.updateMood(text) { dismiss() }
+                        }
+                    }
+                    .disabled(viewModel.isUpdatingMood || !isWithinLimit)
+                    .accessibilityIdentifier("SaveMoodButton")
+                }
+            }
+            .onAppear {
+                text = viewModel.mood
+                viewModel.moodErrorMessage = nil
             }
         }
     }

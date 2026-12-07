@@ -529,6 +529,11 @@ struct MockedAPI: Networking {
         return try encode(BioResponse(bio: bio, message: "Your bio has been updated."))
     }
 
+    func setMood(sessionManagementToken: String, mood: String) async throws -> Data {
+        struct MoodResponse: Codable { let mood: String; let message: String }
+        return try encode(MoodResponse(mood: mood, message: "Your mood has been updated."))
+    }
+
     // MARK: - Positive interest tags (issues #446/#35)
 
     func getInterestOptions() async throws -> Data {

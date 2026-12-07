@@ -671,6 +671,10 @@ struct ProfileDetailsResponse: Codable, Identifiable, Hashable {
     /// would still make the synthesized decoder *require* the key. nil and "" are
     /// treated alike ("no bio set"); read it via the view model's `bio` accessor.
     var bio: String? = nil
+    /// The user's mood (issue #628) — a preset or moderated free text, shown
+    /// on their profile. Optional for the same decoding reason as `bio`; nil
+    /// and "" both mean "no mood". Read it via the view model's `mood`.
+    var mood: String? = nil
     /// Private account (issue #96): only approved followers see its posts and
     /// counts. The counts above are zeroed for anyone else, so the view hides
     /// them rather than show zeros. Nil on older backends (treated as public).
@@ -703,6 +707,7 @@ struct ProfileDetailsResponse: Codable, Identifiable, Hashable {
         case profileImageReasonCode = "profile_image_reason_code"
         case pendingProfileImageUrl = "pending_profile_image_url"
         case bio
+        case mood
         case isPrivate = "is_private"
         case followRequestPending = "follow_request_pending"
         case followRequestCount = "follow_request_count"

@@ -20,6 +20,25 @@ import Foundation
     static let maxCaptionLength = 125
     static let maxCommentLength = 500
     static let maxBioLength = 500
+    // Profile mood (issue #628), mirroring MAX_MOOD_LENGTH / MOOD_PRESETS in
+    // backend/user_system/constants.py. The server stores a preset without a
+    // classifier call and moderates anything else like a bio, so a drifted
+    // list only costs a classification.
+    static let maxMoodLength = 40
+    static let moodPresets: [String] = [
+        "😊 Happy",
+        "🥰 Grateful",
+        "😌 Calm",
+        "🤩 Excited",
+        "💪 Motivated",
+        "😎 Chill",
+        "🎉 Celebrating",
+        "🤗 Loved",
+        "🌱 Growing",
+        "🌞 Sunny",
+        "✨ Inspired",
+        "🧘 Peaceful",
+    ]
     // Positive interest tags (issues #446/#35), mirroring
     // MAX_FREEFORM_INTEREST_LENGTH / MAX_FREEFORM_INTERESTS in the backend.
     static let maxFreeformInterestLength = 100
@@ -68,6 +87,7 @@ import Foundation
     static let pathSegmenSearch = "search"
     static let pathSegmentAppeals = "appeals"
     static let pathSegmentBio = "bio"
+    static let pathSegmentMood = "mood"
     static let pathSegmentBlock = "block"
     static let pathSegmentBlocked = "blocked"
     // POST /password/change/ — change the signed-in account's password (#197).

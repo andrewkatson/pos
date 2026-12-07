@@ -233,6 +233,27 @@ struct Positive_Only_SocialTests_ProfileViewModel {
         #expect(details.bio == "Aspiring gardener.")
     }
 
+    // --- Mood decoding (issue #628) ---
+
+    @Test func testProfileDetailsResponse_DecodesMood() throws {
+        let json = """
+        {
+          "username": "ada",
+          "post_count": 3,
+          "follower_count": 5,
+          "following_count": 2,
+          "is_following": false,
+          "is_blocked": false,
+          "identity_is_verified": false,
+          "is_adult": false,
+          "mood": "😊 Happy"
+        }
+        """.data(using: .utf8)!
+
+        let details = try JSONDecoder().decode(ProfileDetailsResponse.self, from: json)
+        #expect(details.mood == "😊 Happy")
+    }
+
     @Test func testProfileDetailsResponse_MissingBio_DecodesToNil() throws {
         // A server that predates the field omits "bio"; the profile must still
         // decode (bio is optional so the synthesized decoder tolerates its
@@ -252,6 +273,8 @@ struct Positive_Only_SocialTests_ProfileViewModel {
 
         let details = try JSONDecoder().decode(ProfileDetailsResponse.self, from: json)
         #expect(details.bio == nil)
+        // Nor does it carry a mood (issue #628) — still decodes.
+        #expect(details.mood == nil)
     }
 
     @Test func testRegisterResponse_DecodesMembershipNumber() throws {
@@ -829,5 +852,85 @@ struct Positive_Only_SocialTests_ProfileViewModel {
 
         #expect(ok == true)
         #expect(sut.bio == "")
+    }
+
+    // --- Mood (issue #628) ---
+
+    @Test func testUpdateMood_Preset_StoresAndReflects() async throws {
+        let (token, user) = try await registerUser(username: "moodPreset")
+        let account = "moodPreset_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+
+        let sut = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account)
+        sut.fetchProfileDetails()
+        await yield()
+
+        let preset = GVOAppConstants.moodPresets[0]
+        let ok = await sut.updateMood(preset)
+
+        #expect(ok == true)
+        #expect(sut.moodErrorMessage == nil)
+        #expect(sut.profileDetails?.mood == preset)
+        #expect(sut.mood == preset)
+    }
+
+    @Test func testUpdateMood_FreeForm_IsTrimmedAndStored() async throws {
+        let (token, user) = try await registerUser(username: "moodFree")
+        let account = "moodFree_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+
+        let sut = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account)
+        sut.fetchProfileDetails()
+        await yield()
+
+        let ok = await sut.updateMood("  🌈 Feeling bright  ")
+
+        #expect(ok == true)
+        #expect(sut.mood == "🌈 Feeling bright")
+    }
+
+    @Test func testUpdateMood_NonPositive_Rejected_LeavesMoodUnchanged() async throws {
+        let (token, user) = try await registerUser(username: "moodReject")
+        let account = "moodReject_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+
+        let sut = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account)
+        sut.fetchProfileDetails()
+        await yield()
+
+        let preset = GVOAppConstants.moodPresets[1]
+        _ = await sut.updateMood(preset)
+
+        let ok = await sut.updateMood("so negative")
+
+        #expect(ok == false)
+        #expect(sut.moodErrorMessage?.contains("not positive") == true)
+        #expect(sut.mood == preset)
+    }
+
+    @Test func testUpdateMood_Empty_Clears() async throws {
+        let (token, user) = try await registerUser(username: "moodClear")
+        let account = "moodClear_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+
+        let sut = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account)
+        sut.fetchProfileDetails()
+        await yield()
+
+        _ = await sut.updateMood(GVOAppConstants.moodPresets[2])
+        let ok = await sut.updateMood("")
+
+        #expect(ok == true)
+        #expect(sut.mood == "")
+    }
+
+    @Test func testMoodPresets_FitTheLimitAndHaveNoSemicolon() {
+        // The server skips the free-text checks for a preset, so each must
+        // already pass them (and match the backend's MOOD_PRESETS exactly).
+        #expect(GVOAppConstants.moodPresets.count == 12)
+        for preset in GVOAppConstants.moodPresets {
+            #expect(preset.unicodeScalars.count <= GVOAppConstants.maxMoodLength)
+            #expect(!preset.contains(";"))
+        }
     }
 }

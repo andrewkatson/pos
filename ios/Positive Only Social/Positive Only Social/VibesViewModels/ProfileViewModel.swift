@@ -68,6 +68,14 @@ class ProfileViewModel: ObservableObject {
     /// The user's bio, or "" when unset.
     var bio: String { profileDetails?.bio ?? "" }
 
+    // Own mood editing (issue #628): a preset, or free text moderated
+    // synchronously like the bio, so a rejection comes back inline.
+    @Published var isUpdatingMood = false
+    @Published var moodErrorMessage: String?
+
+    /// The user's mood, or "" when unset.
+    var mood: String { profileDetails?.mood ?? "" }
+
     /// Set by the options menu's Share Profile (issue #510); the view presents
     /// the native share sheet for it, the same way a post's Share works.
     @Published var profileShareItem: ShareURLItem?
@@ -935,6 +943,46 @@ class ProfileViewModel: ObservableObject {
         } catch {
             NSLog("%@", "Error updating bio: \(error)")
             bioErrorMessage = "Could not update your bio. Please try again."
+            return false
+        }
+    }
+
+    /// Sets (or clears, with an empty string) the signed-in user's mood, then
+    /// writes the stored mood into `profileDetails` — the same no-reload
+    /// pattern as `updateBio`. A free-form mood the server rejects is surfaced
+    /// inline. Returns whether the update succeeded, so the caller can dismiss
+    /// the editor only on success.
+    @discardableResult
+    func updateMood(_ newMood: String) async -> Bool {
+        guard !isUpdatingMood else { return false }
+        isUpdatingMood = true
+        moodErrorMessage = nil
+        defer { isUpdatingMood = false }
+
+        do {
+            guard let userSession = try keychainHelper.load(UserSession.self, from: keychainService, account: account) else {
+                NSLog("%@", "No active session — cannot update mood")
+                moodErrorMessage = "You must be logged in to set your mood."
+                return false
+            }
+            let data = try await api.setMood(sessionManagementToken: userSession.sessionToken, mood: newMood)
+            struct MoodResponse: Decodable { let mood: String }
+            let storedMood = (try? JSONDecoder().decode(MoodResponse.self, from: data))?.mood
+                ?? newMood.trimmingCharacters(in: .whitespacesAndNewlines)
+            if var details = profileDetails {
+                details.mood = storedMood
+                profileDetails = details
+            }
+            return true
+        } catch let APIError.serverError(_, serverMessage) {
+            moodErrorMessage = serverMessage
+            return false
+        } catch APIError.badServerResponse(let statusCode) where statusCode == 400 {
+            moodErrorMessage = "Your mood wasn't accepted. Please keep it positive and within \(GVOAppConstants.maxMoodLength) characters."
+            return false
+        } catch {
+            NSLog("%@", "Error updating mood: \(error)")
+            moodErrorMessage = "Could not update your mood. Please try again."
             return false
         }
     }
