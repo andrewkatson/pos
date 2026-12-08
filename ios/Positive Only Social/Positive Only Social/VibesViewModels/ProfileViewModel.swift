@@ -196,9 +196,13 @@ class ProfileViewModel: ObservableObject {
     /// A missing session must never count as "own": `forCurrentUser` builds a
     /// `User(username: "")` when it can't load one, and an empty-to-empty
     /// comparison would otherwise silently claim an unknown profile as yours.
+    ///
+    /// Once the profile has loaded, its own username decides: a link to a name
+    /// you've since given up still resolves to your account, under its current
+    /// name (issue #594).
     var isOwnProfile: Bool {
         guard let currentLoggedInUsername, !currentLoggedInUsername.isEmpty else { return false }
-        return user.username == currentLoggedInUsername
+        return (profileDetails?.username ?? user.username) == currentLoggedInUsername
     }
 
     /// The compressed URL for the large header avatar (issue #7). The owner

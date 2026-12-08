@@ -147,7 +147,11 @@ data class CurrentUserResponse(
     @SerializedName("next_username_change_time") val nextUsernameChangeTime: String? = null,
     // The policy version the user last accepted (issue #620); null when
     // nothing is on record or the backend predates it.
-    @SerializedName("policies_accepted_version") val policiesAcceptedVersion: String? = null
+    @SerializedName("policies_accepted_version") val policiesAcceptedVersion: String? = null,
+    // The name this account gave up that is still held for it, and until when
+    // (ISO time); both null when there is none (issue #594).
+    @SerializedName("former_username") val formerUsername: String? = null,
+    @SerializedName("former_username_held_until") val formerUsernameHeldUntil: String? = null
 )
 
 /** `POST me/username/` (issue #594). */

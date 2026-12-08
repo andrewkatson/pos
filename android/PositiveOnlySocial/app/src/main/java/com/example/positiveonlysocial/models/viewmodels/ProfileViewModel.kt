@@ -259,7 +259,7 @@ class ProfileViewModel(
                     return@launch
                 }
 
-                _isOwnProfile.value = (userSession.username == username)
+                _isOwnProfile.value = isOwnUsername(userSession.username, username)
                 loadedUsername = username
 
                 // Fetch Profile Details
@@ -269,6 +269,9 @@ class ProfileViewModel(
                 if (generation != loadGeneration) return@launch
                 if (profileResponse.isSuccessful) {
                     val profile = profileResponse.body()
+                    // A link to a name you've since given up still resolves to
+                    // your account, under its current name (issue #594).
+                    _isOwnProfile.value = isOwnUsername(userSession.username, profile?.username ?: username)
                     _profileDetails.value = withSavedMood(profile, moodGen)
                     _awaitingRevalidation.value = false
                     _isFollowing.value = profile?.isFollowing ?: false
@@ -342,6 +345,9 @@ class ProfileViewModel(
                 if (generation != loadGeneration) return@launch
                 if (profileResponse.isSuccessful) {
                     val profile = profileResponse.body()
+                    // A link to a name you've since given up still resolves to
+                    // your account, under its current name (issue #594).
+                    _isOwnProfile.value = isOwnUsername(userSession.username, profile?.username ?: username)
                     _profileDetails.value = withSavedMood(profile, moodGen)
                     _awaitingRevalidation.value = false
                     _isFollowing.value = profile?.isFollowing ?: false
@@ -1095,6 +1101,11 @@ class ProfileViewModel(
          * then serves no posts and zeroed counts, so the screen hides the stats
          * and shows a "this account is private" note instead of a grid.
          */
+        /** Whether [profileUsername] is the signed-in account's. A blank
+         * session name never counts, so an unknown profile isn't claimed. */
+        fun isOwnUsername(sessionUsername: String, profileUsername: String): Boolean =
+            sessionUsername.isNotEmpty() && sessionUsername == profileUsername
+
         fun isLocked(profile: ProfileDetailsResponse?, isOwnProfile: Boolean, isFollowing: Boolean): Boolean =
             !isOwnProfile && profile?.isPrivate == true && !isFollowing
     }

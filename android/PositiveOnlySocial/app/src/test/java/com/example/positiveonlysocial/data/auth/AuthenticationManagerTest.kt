@@ -5,9 +5,15 @@ import com.example.positiveonlysocial.api.StatefulStubbedAPI
 import com.example.positiveonlysocial.data.constants.Constants
 import com.example.positiveonlysocial.data.model.AcceptPoliciesRequest
 import com.example.positiveonlysocial.data.model.AcceptPoliciesResponse
+import com.example.positiveonlysocial.data.model.CurrentUserResponse
 import com.example.positiveonlysocial.data.model.RegisterRequest
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import com.example.positiveonlysocial.util.SessionEvents
+import com.example.positiveonlysocial.util.UsernameChange
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
@@ -514,5 +520,84 @@ class AuthenticationManagerTest {
 
         assertFalse(manager.isLoggedIn.value)
         assertSettledAccepted(manager)
+    }
+
+    // -- Catching up with a rename made on another device (issue #594) --
+
+    private val keychainService = "positive-only-social.Positive-Only-Social"
+    private val keychainAccount = "userSessionToken"
+
+    private fun storedSession(keychain: FakeKeychainHelper): UserSession? =
+        keychain.load(UserSession::class.java, keychainService, keychainAccount)
+
+    @Test
+    fun `the startup check stores a username renamed on another device`() = runTest {
+        val keychain = FakeKeychainHelper()
+        val manager = AuthenticationManager(keychain)
+        manager.login(session)
+        val api = mock<PositiveOnlySocialAPI>()
+        whenever(api.getCurrentUser("token123")).thenReturn(
+            Response.success(
+                CurrentUserResponse(
+                    "renamed_user", "t@example.com",
+                    formerUsername = "testuser",
+                    formerUsernameHeldUntil = "2099-01-01T00:00:00Z",
+                )
+            )
+        )
+        val event = backgroundScope.async(UnconfinedTestDispatcher(testScheduler)) {
+            SessionEvents.usernameChanges.first()
+        }
+
+        manager.checkPrivacyPolicyAcceptance(api)
+
+        assertEquals("renamed_user", manager.session.value?.username)
+        assertEquals("renamed_user", storedSession(keychain)?.username)
+        assertEquals("token123", storedSession(keychain)?.sessionToken)
+        assertEquals(
+            UsernameChange("renamed_user", "testuser", java.time.Instant.parse("2099-01-01T00:00:00Z").toEpochMilli()),
+            event.await()
+        )
+    }
+
+    @Test
+    fun `the startup check leaves an unchanged username alone`() = runTest {
+        val keychain = FakeKeychainHelper()
+        val manager = AuthenticationManager(keychain)
+        manager.login(session)
+
+        val changed = manager.syncUsername(session, CurrentUserResponse("testuser", "t@example.com"))
+
+        assertFalse(changed)
+        assertEquals(session, storedSession(keychain))
+    }
+
+    @Test
+    fun `a sync for a session that was since replaced changes nothing`() = runTest {
+        val keychain = FakeKeychainHelper()
+        val manager = AuthenticationManager(keychain)
+        val other = session.copy(sessionToken = "other-token", username = "other_user")
+        manager.login(other)
+
+        val changed = manager.syncUsername(session, CurrentUserResponse("renamed_user", "t@example.com"))
+
+        assertFalse(changed)
+        assertEquals(other, manager.session.value)
+        assertEquals(other, storedSession(keychain))
+    }
+
+    @Test
+    fun `a newer local rename wins over an older me response`() = runTest {
+        val keychain = FakeKeychainHelper()
+        val manager = AuthenticationManager(keychain)
+        // Renamed here (Settings) while the startup request was in flight.
+        val renamedHere = session.copy(username = "renamed_here")
+        manager.login(renamedHere, keepPrivacyPolicyAcceptance = true)
+
+        val changed = manager.syncUsername(session, CurrentUserResponse("stale_server_name", "t@example.com"))
+
+        assertFalse(changed)
+        assertEquals(renamedHere, manager.session.value)
+        assertEquals(renamedHere, storedSession(keychain))
     }
 }

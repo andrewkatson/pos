@@ -4,8 +4,10 @@ import android.util.Log
 import com.example.positiveonlysocial.api.PositiveOnlySocialAPI
 import com.example.positiveonlysocial.data.constants.Constants
 import com.example.positiveonlysocial.data.model.AcceptPoliciesRequest
+import com.example.positiveonlysocial.data.model.CurrentUserResponse
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import com.example.positiveonlysocial.util.SessionEvents
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -270,14 +272,20 @@ class AuthenticationManager(
      * accepted (GET me/) and settles the pending check (#620): the dialog only
      * comes up when that is missing or older than [Constants.POLICY_VERSION], or
      * when the request fails. Does nothing when no check is pending.
+     *
+     * The same response also catches the stored username up with a rename made
+     * on another device ([syncUsername]).
      */
     suspend fun checkPrivacyPolicyAcceptance(api: PositiveOnlySocialAPI) {
         if (!_isCheckingPrivacyPolicyAcceptance.value) return
-        val token = _session.value?.sessionToken ?: return
+        val requested = _session.value ?: return
+        val token = requested.sessionToken
         val generation = privacyPolicyCheckGeneration
         val acceptedVersion = try {
             val response = api.getCurrentUser(token)
-            if (response.isSuccessful) response.body()?.policiesAcceptedVersion else null
+            val me = if (response.isSuccessful) response.body() else null
+            if (me != null) syncUsername(requested, me)
+            me?.policiesAcceptedVersion
         } catch (e: CancellationException) {
             // Cancelled, not failed: leave the check pending for the next try.
             throw e
@@ -288,6 +296,53 @@ class AuthenticationManager(
         if (generation != privacyPolicyCheckGeneration || !_isCheckingPrivacyPolicyAcceptance.value) return
         _isCheckingPrivacyPolicyAcceptance.value = false
         _needsPrivacyPolicyAcceptance.value = !isPolicyVersionCurrent(acceptedVersion)
+    }
+
+    /**
+     * Catches the stored session up with the username `GET me/` reports, when
+     * the account was renamed on another device (issue #594). Every "is this
+     * me?" check compares against the stored name, so without this a stale name
+     * outlives app restarts and your own new posts lose their owner controls.
+     *
+     * [requested] is the session the request was made with. Nothing changes if
+     * the stored session has since been replaced (logout, another login) or
+     * renamed here (a newer local rename wins over this older response).
+     * Returns whether the session was updated.
+     */
+    suspend fun syncUsername(requested: UserSession, me: CurrentUserResponse): Boolean {
+        val serverUsername = me.username
+        if (serverUsername.isBlank() || serverUsername == requested.username) return false
+        val renamed = mutex.withLock {
+            val stored = try {
+                keychainHelper.load(UserSession::class.java, service = keychainService, account = sessionAccount)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not read the session to sync its username", e)
+                return false
+            }
+            if (stored == null ||
+                stored.sessionToken != requested.sessionToken ||
+                stored.username != requested.username
+            ) return false
+            val renamed = stored.copy(username = serverUsername)
+            try {
+                keychainHelper.save(renamed, service = keychainService, account = sessionAccount)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Leave the old name in place; the next opening tries again.
+                Log.w(TAG, "Could not save the synced username", e)
+                return false
+            }
+            if (_session.value?.sessionToken == renamed.sessionToken) _session.value = renamed
+            renamed
+        }
+        val heldUntil = me.formerUsernameHeldUntil?.let {
+            try { java.time.Instant.parse(it).toEpochMilli() } catch (e: Exception) { null }
+        }
+        SessionEvents.usernameChanged(renamed.username, me.formerUsername, heldUntil)
+        return true
     }
 
     /**

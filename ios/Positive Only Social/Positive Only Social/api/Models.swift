@@ -124,6 +124,11 @@ struct CurrentUserFields: Codable {
     /// The policy version the user last accepted (issue #620); nil when
     /// nothing is on record or the backend predates it.
     let policiesAcceptedVersion: String?
+    /// The name this account gave up that is still held for it, and until when
+    /// (ISO time); both nil when there is none (issue #594). `var` with a
+    /// default so existing memberwise callers (stubs, previews) still compile.
+    var formerUsername: String? = nil
+    var formerUsernameHeldUntil: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case username
@@ -133,6 +138,8 @@ struct CurrentUserFields: Codable {
         case hasPassword = "has_password"
         case nextUsernameChangeTime = "next_username_change_time"
         case policiesAcceptedVersion = "policies_accepted_version"
+        case formerUsername = "former_username"
+        case formerUsernameHeldUntil = "former_username_held_until"
     }
 }
 

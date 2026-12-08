@@ -168,19 +168,64 @@ final class AuthenticationManager: ObservableObject {
     /// accepted (GET /me/) and settles the pending check (#620): the alert only
     /// comes up when that is missing or older than `GVOAppConstants.policyVersion`,
     /// or when the request fails. Does nothing when no check is pending.
+    ///
+    /// The same response also catches the stored username up with a rename
+    /// made on another device (`syncUsername`).
     func checkPrivacyPolicyAcceptance(api: Networking) async {
-        guard isCheckingPrivacyPolicyAcceptance, let token = session?.sessionToken else { return }
+        guard isCheckingPrivacyPolicyAcceptance, let requested = session else { return }
         let generation = privacyPolicyCheckGeneration
         var acceptedVersion: String?
         do {
-            let data = try await api.getCurrentUser(sessionManagementToken: token)
-            acceptedVersion = try JSONDecoder().decode(CurrentUserFields.self, from: data).policiesAcceptedVersion
+            let data = try await api.getCurrentUser(sessionManagementToken: requested.sessionToken)
+            let fields = try JSONDecoder().decode(CurrentUserFields.self, from: data)
+            syncUsername(requested: requested, fields: fields)
+            acceptedVersion = fields.policiesAcceptedVersion
         } catch {
             acceptedVersion = nil
         }
         guard generation == privacyPolicyCheckGeneration, isCheckingPrivacyPolicyAcceptance else { return }
         isCheckingPrivacyPolicyAcceptance = false
         needsPrivacyPolicyAcceptance = !Self.isPolicyVersionCurrent(acceptedVersion)
+    }
+
+    /// Catches the stored session up with the username GET /me/ reports, when
+    /// the account was renamed on another device (issue #594). Every "is this
+    /// me?" check compares against the stored name, so without this a stale
+    /// name outlives app restarts and your own new posts lose their owner
+    /// controls.
+    ///
+    /// `requested` is the session the request was made with. Nothing changes if
+    /// the session has since been replaced (logout, another login) or renamed
+    /// here (a newer local rename wins over this older response). Returns
+    /// whether the session was updated.
+    @discardableResult
+    func syncUsername(requested: UserSession, fields: CurrentUserFields) -> Bool {
+        let serverUsername = fields.username
+        guard !serverUsername.isEmpty, serverUsername != requested.username,
+              session == requested else { return false }
+        let renamed = UserSession(sessionToken: requested.sessionToken,
+                                  username: serverUsername,
+                                  userId: requested.userId,
+                                  isIdentityVerified: requested.isIdentityVerified)
+        lock.lock()
+        do {
+            try keychainHelper.save(renamed, for: keychainService, account: sessionAccount)
+        } catch {
+            lock.unlock()
+            // Leave the old name in place; the next launch tries again.
+            NSLog("%@", "Could not save the synced username: \(error)")
+            return false
+        }
+        lock.unlock()
+        session = renamed
+        var userInfo: [String: Any] = [:]
+        if let formerUsername = fields.formerUsername,
+           let heldUntil = SettingsViewModel.parseChangeTime(fields.formerUsernameHeldUntil) {
+            userInfo["formerUsername"] = formerUsername
+            userInfo["formerUsernameHeldUntil"] = heldUntil
+        }
+        notificationCenter.post(name: .usernameChanged, object: serverUsername, userInfo: userInfo)
+        return true
     }
 
     /// Records, for this session, that the signed-in user accepted the privacy

@@ -541,6 +541,21 @@ class ProfileViewModelTest {
     }
 
     @Test
+    fun `a link to a name you gave up still opens as your own profile`() = runTest {
+        // The session user ("testuser") follows an old link to their pre-rename
+        // handle. The backend resolves it to their account under its current
+        // name, so owner controls must show (issue #594).
+        val mockProfile = ProfileDetailsResponse("testuser", 0, 0, 0, false)
+        whenever(api.getProfileDetails("token123", "old_handle")).thenReturn(Response.success(mockProfile))
+        whenever(api.getPostsForUser("token123", "old_handle", 0)).thenReturn(Response.success(emptyList()))
+
+        viewModel.fetchProfile("old_handle")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.isOwnProfile.value)
+    }
+
+    @Test
     fun `a delete while viewing another user's profile leaves the post count unchanged`() = runTest {
         // The session user ("testuser") is viewing someone else's profile
         // ("user1"). A user can only delete their own posts, so a delete event
