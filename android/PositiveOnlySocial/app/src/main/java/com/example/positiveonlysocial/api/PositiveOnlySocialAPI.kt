@@ -88,6 +88,27 @@ interface PositiveOnlySocialAPI {
         @Body request: ChangePasswordRequest
     ): Response<GenericResponse>
 
+    // Rename the account (issue #594). Checked like a registration name, once
+    // per cooldown; the old name stays reserved for this account for a while
+    // and still resolves to it.
+    @POST("me/username/")
+    suspend fun changeUsername(
+        @Header("Authorization") token: String,
+        @Body request: ChangeUsernameRequest
+    ): Response<ChangeUsernameResponse>
+
+    // Ask to move to a new email (issue #594); it applies once the link sent to
+    // the new address is followed (on the website).
+    @POST("me/email/")
+    suspend fun requestEmailChange(
+        @Header("Authorization") token: String,
+        @Body request: RequestEmailChangeRequest
+    ): Response<RequestEmailChangeResponse>
+
+    // Withdraw a pending email change; its link stops working.
+    @POST("me/email/cancel/")
+    suspend fun cancelEmailChange(@Header("Authorization") token: String): Response<GenericResponse>
+
     // ============================================================================================
     // EMAIL VERIFICATION
     // ============================================================================================
@@ -509,6 +530,14 @@ interface PositiveOnlySocialAPI {
         @Header("Authorization") token: String,
         @Body request: SetBioRequest
     ): Response<SetBioResponse>
+
+    // Sets (or clears, with an empty string) the signed-in user's mood (issue
+    // #628): one of Constants.MOOD_PRESETS, or free text moderated like a bio.
+    @POST("profile/mood/")
+    suspend fun setMood(
+        @Header("Authorization") token: String,
+        @Body request: SetMoodRequest
+    ): Response<SetMoodResponse>
 
     // =============================================================================
     // PUSH NOTIFICATIONS (issues #342/#343)

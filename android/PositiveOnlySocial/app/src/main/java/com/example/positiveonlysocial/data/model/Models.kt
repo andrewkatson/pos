@@ -136,9 +136,48 @@ data class CurrentUserResponse(
     // The private account setting (issue #96), shown as a Settings toggle.
     // Nullable so a response from an older backend still parses.
     @SerializedName("is_private") val isPrivate: Boolean? = null,
+    // Changing the username or email (issue #594): an address waiting on its
+    // confirmation link, whether the account has a password to re-enter (a
+    // Google-only account confirms with Google instead), and when the next
+    // rename is allowed (ISO time; null when it is now). All nullable so an
+    // older backend's response still parses; `hasPassword == null` is how the
+    // client tells the feature isn't there.
+    @SerializedName("pending_email") val pendingEmail: String? = null,
+    @SerializedName("has_password") val hasPassword: Boolean? = null,
+    @SerializedName("next_username_change_time") val nextUsernameChangeTime: String? = null,
     // The policy version the user last accepted (issue #620); null when
     // nothing is on record or the backend predates it.
     @SerializedName("policies_accepted_version") val policiesAcceptedVersion: String? = null
+)
+
+/** `POST me/username/` (issue #594). */
+data class ChangeUsernameRequest(
+    @SerializedName("username") val username: String
+)
+
+data class ChangeUsernameResponse(
+    @SerializedName("username") val username: String,
+    @SerializedName("next_username_change_time") val nextUsernameChangeTime: String? = null,
+    // The name this account gave up that is still reserved for it, and until
+    // when (ISO time). Content under exactly that name counts as the user's own
+    // only until then.
+    @SerializedName("former_username") val formerUsername: String? = null,
+    @SerializedName("former_username_held_until") val formerUsernameHeldUntil: String? = null
+)
+
+/**
+ * `POST me/email/` (issue #594): the new address plus proof that the owner is
+ * asking — the password, or for a Google-only account a fresh Google ID token.
+ * Gson omits a null field, so only the one in use is sent.
+ */
+data class RequestEmailChangeRequest(
+    @SerializedName("email") val email: String,
+    @SerializedName("password") val password: String? = null,
+    @SerializedName("id_token") val idToken: String? = null
+)
+
+data class RequestEmailChangeResponse(
+    @SerializedName("pending_email") val pendingEmail: String
 )
 
 /** POST policies/accept/: the user accepted the privacy policy re-accept prompt (issue #620). */
@@ -385,7 +424,10 @@ data class Post(
     // When the author last edited the caption (issue #462); null if never, and
     // absent on older responses. Appended last so positional constructions are
     // unaffected.
-    @SerializedName("edited_time") val editedTime: String? = null
+    @SerializedName("edited_time") val editedTime: String? = null,
+    // The author's mood (issue #628), shown beside their name. Nullable (Gson
+    // ignores Kotlin defaults for absent JSON) and appended last.
+    @SerializedName("author_mood") val authorMood: String? = null
 )
 
 // --- Editing (issue #462) ---
@@ -462,7 +504,10 @@ data class CommentDto(
     // appended last so positional constructions are unaffected.
     @SerializedName("author_profile_image_blurhash") val authorProfileImageBlurHash: String? = null,
     // When the author last edited it (issue #462); null if never. Appended last.
-    @SerializedName("edited_time") val editedTime: String? = null
+    @SerializedName("edited_time") val editedTime: String? = null,
+    // The author's mood (issue #628), shown beside their name. Nullable (Gson
+    // ignores Kotlin defaults for absent JSON) and appended last.
+    @SerializedName("author_mood") val authorMood: String? = null
 )
 
 // --- User/Profile DTOs ---
@@ -522,6 +567,10 @@ data class ProfileDetailsResponse(
     // leaves a missing field null rather than applying a default; callers treat
     // null and "" the same ("no bio set").
     @SerializedName("bio") val bio: String? = null,
+    // The user's mood (issue #628) — a preset or moderated free text, shown on
+    // their profile. Nullable for the same Gson reason as bio; null and "" both
+    // mean "no mood".
+    @SerializedName("mood") val mood: String? = null,
     // Private account (issue #96): only approved followers see its posts and
     // counts. The counts above are zeroed for anyone else, so the screen hides
     // them rather than show zeros. Null on older backends (treated as public).
@@ -579,6 +628,23 @@ data class RemoveProfilePhotoResponse(
 /** Sets (or clears, with an empty string) the signed-in user's bio. */
 data class SetBioRequest(
     @SerializedName("bio") val bio: String
+)
+
+// --- Mood DTOs (issue #628) ---
+
+/** Sets (or clears, with an empty string) the signed-in user's mood. */
+data class SetMoodRequest(
+    @SerializedName("mood") val mood: String
+)
+
+/**
+ * Response of `POST profile/mood/` (HTTP 200): the stored mood ("" when
+ * cleared). A free-form mood that is not positive is a 4xx and never stored.
+ * Nullable so a body without the field cannot NPE (Gson bypasses defaults).
+ */
+data class SetMoodResponse(
+    @SerializedName("mood") val mood: String? = null,
+    val message: String? = null
 )
 
 // Body of POST devices/register/ — registers this device's FCM token for push
@@ -950,7 +1016,9 @@ data class CommentViewData(
     val isEdited: Boolean = false,
     // When it was last edited, as the server sent it (issue #462) — what a
     // reload is compared against before it may replace an edit saved here.
-    val editedTime: String? = null
+    val editedTime: String? = null,
+    // The author's mood (issue #628), shown beside their name; "" when none.
+    val authorMood: String = ""
 )
 
 data class CommentThreadViewData(

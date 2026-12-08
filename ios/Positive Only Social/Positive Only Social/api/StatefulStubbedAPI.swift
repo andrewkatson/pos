@@ -46,6 +46,8 @@ struct MockUser {
     var profileImageReasonCode: String? = nil
     // Free-text bio (issue #380); "" when unset.
     var bio: String = ""
+    // Mood shown on the profile (issue #628); "" when unset.
+    var mood: String = ""
     // Private account (issue #96): only approved followers see its posts.
     var isPrivate: Bool = false
     // The policy version last accepted through the re-accept prompt (issue
@@ -60,6 +62,12 @@ struct MockUser {
     // Google's `sub` claim once this account is linked to a Google identity
     // (issue #10); nil for password-only accounts.
     var googleSub: String? = nil
+    // Changing the username or email (issue #594). The stub keeps no username
+    // holds; it renames, enforces the cooldown, and parks a requested address
+    // until confirmEmailChange.
+    var usernameChangedAt: Date? = nil
+    var pendingEmail: String? = nil
+    var pendingEmailToken: String? = nil
 
     init(username: String, email: String, passwordHash: String) {
         self.username = username
@@ -150,6 +158,8 @@ fileprivate struct PostListingFields: Codable {
     /// and original point at the same stub URL, mirroring the backend fields.
     let author_profile_image_url: String?
     let author_profile_image_original_url: String?
+    /// The author's mood (issue #628); "" when none.
+    let author_mood: String
     let post_likes: Int
     let is_liked: Bool
     /// Whether the viewer has saved this post (issue #193/#412).
@@ -410,6 +420,7 @@ final class StatefulStubbedAPI: Networking {
             author_username: users.first(where: { $0.id == post.authorId })?.username ?? "Unknown User",
             author_profile_image_url: authorAvatar,
             author_profile_image_original_url: authorAvatar,
+            author_mood: authorMood(forUserId: post.authorId),
             post_likes: post.likes.count,
             is_liked: post.likes.contains(viewer.username),
             is_saved: post.savers.contains(viewer.username),
@@ -542,6 +553,15 @@ final class StatefulStubbedAPI: Networking {
     private func approvedAvatarUrl(forUserId id: UUID) -> String? {
         guard let user = users.first(where: { $0.id == id }) else { return nil }
         return user.profileImageStatus == "approved" ? user.profileImageUrl : nil
+    }
+
+    /// The author's mood (issue #628) for post/comment payloads; "" when none.
+    private func authorMood(forUserId id: UUID) -> String {
+        users.first(where: { $0.id == id })?.mood ?? ""
+    }
+
+    private func authorMood(forUsername name: String) -> String {
+        users.first(where: { $0.username == name })?.mood ?? ""
     }
 
     private func approvedAvatarUrl(forUsername name: String) -> String? {
@@ -1054,14 +1074,95 @@ final class StatefulStubbedAPI: Networking {
     func getCurrentUser(sessionManagementToken: String) async throws -> Data {
         await simulateNetwork()
         guard let user = findUser(bySessionToken: sessionManagementToken) else { throw APIError.badServerResponse(statusCode: 401) }
-        struct Fields: Codable {
-            let username, email: String
-            let is_private: Bool
-            let policies_accepted_version: String?
+        return try createSerializedResponse(fields: CurrentUserFields(
+            username: user.username, email: user.email, isPrivate: user.isPrivate,
+            pendingEmail: user.pendingEmail, hasPassword: !user.passwordHash.hasPrefix("no-password-"),
+            nextUsernameChangeTime: nextUsernameChangeTime(for: user),
+            policiesAcceptedVersion: user.policiesAcceptedVersion))
+    }
+
+    /// Mirrors USERNAME_CHANGE_COOLDOWN_DAYS in backend/user_system/constants.py.
+    static let usernameChangeCooldown: TimeInterval = 30 * 24 * 60 * 60
+
+    private func nextUsernameChangeTime(for user: MockUser) -> String? {
+        guard let changedAt = user.usernameChangedAt else { return nil }
+        let allowedAt = changedAt.addingTimeInterval(Self.usernameChangeCooldown)
+        return allowedAt > Date() ? ISO8601DateFormatter().string(from: allowedAt) : nil
+    }
+
+    func changeUsername(sessionManagementToken: String, newUsername: String) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken),
+              let userIndex = users.firstIndex(where: { $0.id == user.id })
+        else { throw APIError.badServerResponse(statusCode: 401) }
+        // Patterns.username: 10–150 word characters.
+        guard newUsername.range(of: "^\\w{10,150}$", options: .regularExpression) != nil else {
+            throw APIError.serverError(statusCode: 400, serverMessage: "Invalid fields ['USERNAME']")
         }
-        return try createSerializedResponse(fields: Fields(
-            username: user.username, email: user.email, is_private: user.isPrivate,
-            policies_accepted_version: user.policiesAcceptedVersion))
+        guard newUsername != user.username else {
+            throw APIError.serverError(statusCode: 400, serverMessage: "New username must be different from the current one")
+        }
+        guard nextUsernameChangeTime(for: user) == nil else {
+            throw APIError.serverError(statusCode: 400, serverMessage: GVOAppConstants.usernameChangeTooSoonError)
+        }
+        guard !users.contains(where: { $0.username == newUsername }) else {
+            throw APIError.serverError(statusCode: 400, serverMessage: GVOAppConstants.usernameTakenError)
+        }
+        guard !newUsername.lowercased().contains("negative") else {
+            throw APIError.serverError(statusCode: 400, serverMessage: "Username is not positive because it is negative.")
+        }
+        users[userIndex].username = newUsername
+        users[userIndex].usernameChangedAt = Date()
+        // The hold on the given-up name is as long as the cooldown (both 30 days).
+        let heldUntil = nextUsernameChangeTime(for: users[userIndex])
+        return try createSerializedResponse(fields: ChangeUsernameFields(
+            username: newUsername, nextUsernameChangeTime: heldUntil,
+            formerUsername: user.username, formerUsernameHeldUntil: heldUntil))
+    }
+
+    func requestEmailChange(sessionManagementToken: String, email: String, password: String?, idToken: String?) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken),
+              let userIndex = users.firstIndex(where: { $0.id == user.id })
+        else { throw APIError.badServerResponse(statusCode: 401) }
+        guard email.range(of: "^[^@]+@[^@]+\\.[^@]+$", options: .regularExpression) != nil else {
+            throw APIError.serverError(statusCode: 400, serverMessage: "Invalid fields ['EMAIL']")
+        }
+        let hasPassword = !user.passwordHash.hasPrefix("no-password-")
+        let reauthenticated = hasPassword ? password == user.passwordHash : (idToken?.isEmpty == false)
+        guard reauthenticated else {
+            throw APIError.serverError(statusCode: 400, serverMessage: GVOAppConstants.reauthenticationRequiredError)
+        }
+        guard email.lowercased() != user.email.lowercased() else {
+            throw APIError.serverError(statusCode: 400, serverMessage: "New email must be different from the current one")
+        }
+        guard !users.contains(where: { $0.id != user.id && $0.email.lowercased() == email.lowercased() }) else {
+            throw APIError.serverError(statusCode: 400, serverMessage: GVOAppConstants.emailInUseError)
+        }
+        users[userIndex].pendingEmail = email
+        users[userIndex].pendingEmailToken = "stub_email_change_token_\(user.username)"
+        return try createSerializedResponse(fields: RequestEmailChangeFields(pendingEmail: email))
+    }
+
+    func cancelEmailChange(sessionManagementToken: String) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken),
+              let userIndex = users.firstIndex(where: { $0.id == user.id })
+        else { throw APIError.badServerResponse(statusCode: 401) }
+        users[userIndex].pendingEmail = nil
+        users[userIndex].pendingEmailToken = nil
+        return try createEmptySuccessResponse()
+    }
+
+    /// The emailed link's confirmation (issue #594). Not part of `Networking`:
+    /// the link opens the website, so only tests drive this.
+    func confirmEmailChange(token: String) throws {
+        guard let index = users.firstIndex(where: { $0.pendingEmailToken == token }),
+              let pending = users[index].pendingEmail
+        else { throw APIError.serverError(statusCode: 400, serverMessage: "Invalid or expired verification token") }
+        users[index].email = pending
+        users[index].pendingEmail = nil
+        users[index].pendingEmailToken = nil
     }
 
     func acceptPolicies(sessionManagementToken: String, policyVersion: String) async throws -> Data {
@@ -1735,6 +1836,7 @@ final class StatefulStubbedAPI: Networking {
             let tags: [String]
             let author_profile_image_url: String?
             let author_profile_image_original_url: String?
+            let author_mood: String
             let edited_time: String?
         }
         let userReport = post.reports.first(where: { $0.username == user.username })
@@ -1764,6 +1866,7 @@ final class StatefulStubbedAPI: Networking {
             tags: post.tags,
             author_profile_image_url: authorAvatar,
             author_profile_image_original_url: authorAvatar,
+            author_mood: authorMood(forUserId: post.authorId),
             edited_time: post.editedDate.map { ISO8601DateFormatter().string(from: $0) }
         )
         return try createSerializedResponse(fields: fields)
@@ -2083,6 +2186,7 @@ final class StatefulStubbedAPI: Networking {
             let comment_identifier, body, author_username: String
             let author_profile_image_url: String?
             let author_profile_image_original_url: String?
+            let author_mood: String
             let body_formatting: [CommentFormatSpan]?
             let audience: String
             let creation_time, updated_time: String
@@ -2100,6 +2204,7 @@ final class StatefulStubbedAPI: Networking {
             return Fields(comment_identifier: comment.commentIdentifier, body: comment.body, author_username: comment.authorUsername,
                    author_profile_image_url: authorAvatar,
                    author_profile_image_original_url: authorAvatar,
+                   author_mood: authorMood(forUsername: comment.authorUsername),
                    body_formatting: comment.bodyFormatting,
                    audience: comment.audience,
                    creation_time: dateFormatter.string(from: comment.createdDate),
@@ -2572,6 +2677,8 @@ final class StatefulStubbedAPI: Networking {
             let pending_profile_image_url: String?
             // Public bio (issue #380).
             let bio: String
+            // Public mood (issue #628).
+            let mood: String
             // Private accounts (issue #96); the count is owner-only.
             let is_private: Bool
             let follow_request_pending: Bool
@@ -2601,6 +2708,7 @@ final class StatefulStubbedAPI: Networking {
                 pending_profile_image_url: nil,
                 // Redacted for a blocked requester, like the stats/avatar above.
                 bio: "",
+                mood: "",
                 is_private: profileUser.isPrivate,
                 follow_request_pending: false,
                 follow_request_count: nil,
@@ -2627,6 +2735,7 @@ final class StatefulStubbedAPI: Networking {
             profile_image_reason_code: isOwnProfile ? profileUser.profileImageReasonCode : nil,
             pending_profile_image_url: isOwnProfile ? profileUser.pendingProfileImageUrl : nil,
             bio: profileUser.bio,
+            mood: profileUser.mood,
             is_private: profileUser.isPrivate,
             follow_request_pending: followRequestPending,
             // Counted like the list: cross-band requesters are hidden from both.
@@ -2719,6 +2828,42 @@ final class StatefulStubbedAPI: Networking {
         }
         users[userIndex].bio = bio
         return try createSerializedResponse(fields: Fields(bio: bio, message: "Your bio has been updated."))
+    }
+
+    // MARK: - Mood (issue #628)
+
+    /// Mirrors the backend set_mood: trimmed; blank clears; a preset is stored
+    /// as is; free text gets the length / single-line / semicolon checks and
+    /// the TESTING classifier rule (anything containing "negative" is rejected).
+    func setMood(sessionManagementToken: String, mood: String) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken),
+              let userIndex = users.firstIndex(where: { $0.id == user.id })
+        else { throw APIError.badServerResponse(statusCode: 401) }
+        struct Fields: Codable { let mood: String; let message: String }
+        let trimmed = mood.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty && !GVOAppConstants.moodPresets.contains(trimmed) {
+            if trimmed.unicodeScalars.count > GVOAppConstants.maxMoodLength {
+                throw APIError.serverError(statusCode: 400, serverMessage: "Mood exceeds maximum length of \(GVOAppConstants.maxMoodLength) characters")
+            }
+            // Control characters and the Unicode line/paragraph separators
+            // (U+2028/U+2029), as the backend refuses them; ZWJ stays allowed.
+            let lineBreaks: Set<Unicode.GeneralCategory> = [.control, .lineSeparator, .paragraphSeparator]
+            if trimmed.unicodeScalars.contains(where: { lineBreaks.contains($0.properties.generalCategory) }) {
+                throw APIError.serverError(statusCode: 400, serverMessage: "Your mood must be a single line of text.")
+            }
+            if trimmed.contains(";") {
+                throw APIError.serverError(statusCode: 400, serverMessage: "Your mood cannot contain a semicolon (;).")
+            }
+            if trimmed.lowercased().contains("negative") {
+                throw APIError.serverError(statusCode: 400, serverMessage: "Text is not positive because your mood did not meet our guidelines.")
+            }
+        }
+        users[userIndex].mood = trimmed
+        return try createSerializedResponse(fields: Fields(
+            mood: trimmed,
+            message: trimmed.isEmpty ? "Your mood has been cleared." : "Your mood has been updated."
+        ))
     }
 
     // MARK: - Positive interest tags (issues #446/#35)

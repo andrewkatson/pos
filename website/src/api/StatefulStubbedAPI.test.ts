@@ -1,8 +1,16 @@
 import { vi } from 'vitest'
-import { ApiError, INVALID_TWO_FACTOR_CHALLENGE } from './client'
+import {
+  ApiError,
+  EMAIL_IN_USE,
+  INVALID_TWO_FACTOR_CHALLENGE,
+  REAUTHENTICATION_REQUIRED,
+  USERNAME_CHANGE_TOO_SOON,
+  USERNAME_TAKEN,
+} from './client'
 import { STUB_TOTP_CODE, StatefulStubbedAPI } from './StatefulStubbedAPI'
 import { isTwoFactorRequired } from './types'
 import type { RegisterRequest } from './types'
+import { MAX_MOOD_LENGTH, MOOD_PRESETS } from '../auth/requirements'
 
 function register(api: StatefulStubbedAPI, username: string) {
   const body: RegisterRequest = {
@@ -317,8 +325,70 @@ test('getCurrentUser returns the signed-in account’s own username and email', 
     username: 'ada',
     email: 'ada@example.com',
     is_private: false,
+    pending_email: null,
+    has_password: true,
+    next_username_change_time: null,
+    former_username: null,
+    former_username_held_until: null,
     policies_accepted_version: null,
   })
+})
+
+test('changeUsername renames once, then enforces the cooldown (#594)', async () => {
+  const api = new StatefulStubbedAPI()
+  await register(api, 'grace')
+  await register(api, 'ada')
+
+  await expect(api.changeUsername({ username: 'short' })).rejects.toThrow("Invalid fields ['USERNAME']")
+  await expect(api.changeUsername({ username: 'negative_name' })).rejects.toThrow(/not positive/)
+
+  const result = await api.changeUsername({ username: 'ada_lovelace' })
+  expect(result.username).toBe('ada_lovelace')
+  expect(result.next_username_change_time).not.toBeNull()
+  expect((await api.getCurrentUser()).username).toBe('ada_lovelace')
+
+  await expect(api.changeUsername({ username: 'ada_lovelace_2' })).rejects.toThrow(USERNAME_CHANGE_TOO_SOON)
+})
+
+test('changeUsername refuses a name in use (#594)', async () => {
+  const api = new StatefulStubbedAPI()
+  await register(api, 'grace_hopper')
+  await register(api, 'ada')
+  await expect(api.changeUsername({ username: 'grace_hopper' })).rejects.toThrow(USERNAME_TAKEN)
+})
+
+test('an email change waits for its link, then swaps the address (#594)', async () => {
+  const api = new StatefulStubbedAPI()
+  await register(api, 'grace')
+  await register(api, 'ada')
+
+  await expect(
+    api.requestEmailChange({ email: 'new@example.com', password: 'wrong' }),
+  ).rejects.toThrow(REAUTHENTICATION_REQUIRED)
+  await expect(
+    api.requestEmailChange({ email: 'GRACE@example.com', password: 'password123' }),
+  ).rejects.toThrow(EMAIL_IN_USE)
+
+  await api.requestEmailChange({ email: 'new@example.com', password: 'password123' })
+  let me = await api.getCurrentUser()
+  expect(me.email).toBe('ada@example.com')
+  expect(me.pending_email).toBe('new@example.com')
+
+  await api.confirmEmailChange({ verification_token: 'stub_email_change_token_ada' })
+  me = await api.getCurrentUser()
+  expect(me.email).toBe('new@example.com')
+  expect(me.pending_email).toBeNull()
+})
+
+test('a cancelled email change can no longer be confirmed (#594)', async () => {
+  const api = new StatefulStubbedAPI()
+  await register(api, 'ada')
+  await api.requestEmailChange({ email: 'new@example.com', password: 'password123' })
+  await api.cancelEmailChange()
+  await expect(
+    api.confirmEmailChange({ verification_token: 'stub_email_change_token_ada' }),
+  ).rejects.toThrow('Invalid or expired verification token')
+  expect((await api.getCurrentUser()).email).toBe('ada@example.com')
 })
 
 test('acceptPolicies records the version getCurrentUser then reports (issue #620)', async () => {
@@ -1638,4 +1708,66 @@ test('linking Google to an existing password account needs no consent', async ()
   if (isTwoFactorRequired(linked)) throw new Error('unexpected two-factor challenge')
   expect(linked.user_id).toBe(registered.user_id)
   expect(linked.created_account).toBe(false)
+})
+
+describe('setMood (#628)', () => {
+  test('stores a preset or positive free text and shows it on the profile', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'moody')
+
+    expect((await api.setMood({ mood: MOOD_PRESETS[0] })).mood).toBe(MOOD_PRESETS[0])
+    expect((await api.getProfile('moody')).mood).toBe(MOOD_PRESETS[0])
+
+    expect((await api.setMood({ mood: '  🌈 Bright  ' })).mood).toBe('🌈 Bright')
+    expect((await api.getPublicProfile('moody')).mood).toBe('🌈 Bright')
+  })
+
+  test('rejects free text that breaks the text rules and keeps the old mood', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'moody')
+    await api.setMood({ mood: MOOD_PRESETS[1] })
+
+    for (const bad of ['negative', 'a;b', 'two\nlines', 'Hi there', 'Hi there', 'x'.repeat(MAX_MOOD_LENGTH + 1)]) {
+      await expect(api.setMood({ mood: bad })).rejects.toBeInstanceOf(ApiError)
+    }
+    expect((await api.getProfile('moody')).mood).toBe(MOOD_PRESETS[1])
+  })
+
+  test('getBlockedUsers hides the mood of an account that blocked the viewer back', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'calmone')
+    await api.setMood({ mood: MOOD_PRESETS[2] })
+    await register(api, 'sunnyone')
+    await api.setMood({ mood: MOOD_PRESETS[9] })
+    await api.toggleBlock('calmone')
+    await register(api, 'viewer')
+    await api.toggleBlock('calmone')
+    await api.toggleBlock('sunnyone')
+    await api.login({ username_or_email: 'sunnyone', password: 'password123' })
+    await api.toggleBlock('viewer')
+    await api.login({ username_or_email: 'viewer', password: 'password123' })
+
+    const moods = Object.fromEntries((await api.getBlockedUsers()).map((u) => [u.username, u.author_mood]))
+    expect(moods).toEqual({ calmone: MOOD_PRESETS[2], sunnyone: '' })
+  })
+
+  test('posts carry their author’s mood', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'moody')
+    await api.setMood({ mood: MOOD_PRESETS[0] })
+    await api.createPost({ caption: 'words only' })
+
+    const posts = await api.getPostsForUser('moody', 0)
+    expect(posts).toHaveLength(1)
+    expect(posts[0].author_mood).toBe(MOOD_PRESETS[0])
+  })
+
+  test('a blank mood clears it', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'moody')
+    await api.setMood({ mood: MOOD_PRESETS[2] })
+
+    expect((await api.setMood({ mood: '   ' })).mood).toBe('')
+    expect((await api.getProfile('moody')).mood).toBe('')
+  })
 })

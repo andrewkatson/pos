@@ -119,6 +119,27 @@ enum TextFormatting {
     }
 }
 
+/// An author's mood (issue #628) as a small pill beside their name on posts
+/// and comments. Renders nothing when they have none; moods are capped at
+/// `GVOAppConstants.maxMoodLength` (10), so it always fits on the name line.
+struct AuthorMoodPill: View {
+    let mood: String?
+
+    var body: some View {
+        if let mood, !mood.isEmpty {
+            Text(mood)
+                .font(.caption)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(Capsule().fill(Color.secondary.opacity(0.15)))
+                .accessibilityLabel("Mood: \(mood)")
+                .accessibilityIdentifier("AuthorMood")
+        }
+    }
+}
+
 struct CommentRowView: View {
     /// Owns which comment's action menu is open, so this row can anchor that
     /// menu to its own ⋯ button (issue #477). Injected by `PostDetailView`,
@@ -178,6 +199,7 @@ struct CommentRowView: View {
                         .accessibilityAddTraits(.isButton)
                         .accessibilityHint("Opens \(comment.authorUsername)'s profile")
                         .accessibilityIdentifier("CommentAuthor")
+                    AuthorMoodPill(mood: comment.authorMood)
                     // Marks a comment changed after it was posted (issue #462).
                     Text(RelativeTime.string(from: comment.createdDate) + (comment.isEdited ? " · edited" : ""))
                         .font(.caption)

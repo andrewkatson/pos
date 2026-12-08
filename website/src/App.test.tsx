@@ -8,5 +8,5 @@ test('renders the landing page at the root route', () => {
       <App />
     </MemoryRouter>,
   )
-  expect(screen.getByRole('heading', { name: 'Good Vibes Only' })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'Vibes' })).toBeInTheDocument()
 })

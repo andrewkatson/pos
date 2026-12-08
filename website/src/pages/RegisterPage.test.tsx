@@ -256,7 +256,7 @@ test('greets the new member with their join number, then navigates to check-emai
   await userEvent.click(screen.getByRole('button', { name: 'Ok' }))
 
   // The "You're member #n!" welcome greets them before they leave the page (#198).
-  const welcome = await screen.findByRole('dialog', { name: /Welcome to Good Vibes Only/ })
+  const welcome = await screen.findByRole('dialog', { name: /Welcome to Vibes/ })
   expect(welcome).toHaveTextContent("You're member #42!")
   // Nothing is navigated until they acknowledge the greeting.
   expect(screen.queryByText('Check Email')).not.toBeInTheDocument()
@@ -310,7 +310,7 @@ test('Escape dismisses the welcome modal and continues to check-email', async ()
   await userEvent.click(screen.getByRole('button', { name: 'Register' }))
   await userEvent.click(screen.getByRole('button', { name: 'Ok' }))
 
-  await screen.findByRole('dialog', { name: /Welcome to Good Vibes Only/ })
+  await screen.findByRole('dialog', { name: /Welcome to Vibes/ })
   await userEvent.keyboard('{Escape}')
   expect(await screen.findByText('Check Email')).toBeInTheDocument()
 })
@@ -327,7 +327,7 @@ test('welcome greeting still appears (without a number) when none was assigned',
   await userEvent.click(screen.getByRole('button', { name: 'Register' }))
   await userEvent.click(screen.getByRole('button', { name: 'Ok' }))
 
-  const welcome = await screen.findByRole('dialog', { name: /Welcome to Good Vibes Only/ })
+  const welcome = await screen.findByRole('dialog', { name: /Welcome to Vibes/ })
   expect(welcome).toHaveTextContent("You're all set!")
   expect(welcome).not.toHaveTextContent('member #')
 

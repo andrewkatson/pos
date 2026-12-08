@@ -411,6 +411,7 @@ class Params:
     totp_code = "TOTP_CODE"
     recovery_code = "RECOVERY_CODE"
     bio = "BIO"
+    mood = "MOOD"
     platform = "PLATFORM"
     token = "TOKEN"
     notification_type = "TYPE"
@@ -448,6 +449,9 @@ class Fields:
     author_profile_image_url = "author_profile_image_url"
     author_profile_image_original_url = "author_profile_image_original_url"
     author_profile_image_blurhash = "author_profile_image_blurhash"
+    # The author's mood (issue #628), shown beside their name on posts and
+    # comments; "" when they have none.
+    author_mood = "author_mood"
     caption = "caption"
     caption_font = "caption_font"
     background_color = "background_color"
@@ -468,6 +472,19 @@ class Fields:
     # viewer has a follow request pending on it, and (owner-only) how many
     # incoming requests are waiting for a decision.
     is_private = "is_private"
+    # Account settings for changing the username or email (issue #594): the
+    # address waiting on its confirmation link, whether the account has a
+    # password to re-enter (a Google-only account re-authenticates with Google
+    # instead), and when the next rename is allowed (null when it is now).
+    pending_email = "pending_email"
+    has_password = "has_password"
+    next_username_change_time = "next_username_change_time"
+    # The name this account gave up whose hold is still running, and until when
+    # (issue #594); both null when there is no such hold. Clients count that
+    # exact name — not whatever name they had cached — as the user's own only
+    # until then: after it, or for any other old name, someone else may hold it.
+    former_username = "former_username"
+    former_username_held_until = "former_username_held_until"
     follow_request_pending = "follow_request_pending"
     follow_request_count = "follow_request_count"
     # Each incoming follow request row's id, the keyset cursor for paging the
@@ -504,6 +521,7 @@ class Fields:
     identity_is_verified = "identity_is_verified"
     membership_number = "membership_number"
     bio = "bio"
+    mood = "mood"
     reset_token = "reset_token"
     verification_token = "verification_token"
     hidden = "hidden"
@@ -622,6 +640,32 @@ MAX_CAPTION_LENGTH = 125
 MAX_COMMENT_LENGTH = 500
 MAX_APPEAL_REASON_LENGTH = 1000
 MAX_BIO_LENGTH = 500
+
+# Profile "mood" (issue #628): a short line — usually an emoji and a word —
+# shown next to the username on a profile and beside the author's name on
+# every post and comment, which is why the cap is so tight. A user either picks one of
+# MOOD_PRESETS or writes their own. A preset is already known to be positive, so
+# it is stored without a classifier call; anything else is free text and is
+# moderated synchronously, exactly like a bio. Every client mirrors this list
+# and MAX_MOOD_LENGTH; a client whose list drifts only costs a classifier call,
+# since a string that is not an exact preset is simply treated as free text.
+# Each emoji is a single code point (no variation selectors or ZWJ sequences)
+# so the strings compare equal on every platform.
+MAX_MOOD_LENGTH = 10
+MOOD_PRESETS = (
+    "😊 Happy",
+    "🥰 Grateful",
+    "😌 Calm",
+    "🤩 Excited",
+    "💪 Driven",
+    "😎 Chill",
+    "🎉 Festive",
+    "🤗 Loved",
+    "🌱 Growing",
+    "🌞 Sunny",
+    "✨ Inspired",
+    "🧘 Peaceful",
+)
 
 # Hashtags (#tag) harvested from a caption. A tag is at most MAX_TAG_LENGTH
 # code points (matching Patterns.tag) and a single post keeps at most
@@ -781,3 +825,33 @@ MAX_COMMENT_FORMAT_SPANS = 100
 # verify_reset lockout: lock the account after this many consecutive failures
 VERIFY_RESET_MAX_ATTEMPTS = 5
 VERIFY_RESET_LOCKOUT_MINUTES = 15
+
+# Changing a username or email (issue #594).
+#
+# A username can be changed once per USERNAME_CHANGE_COOLDOWN_DAYS, so renaming
+# cannot be used to churn through names to dodge reports and blocks, or to
+# cycle impersonation names. The name given up stays reserved for its former
+# owner for USERNAME_HOLD_DAYS (see UsernameHold): nobody else can take it, and
+# profile routes still resolve it, so old links keep working.
+USERNAME_CHANGE_COOLDOWN_DAYS = 30
+USERNAME_HOLD_DAYS = 30
+
+# Returned when the requested username is in use or held for someone else. A
+# stable code (like ACCOUNT_BANNED) so clients can show their own copy.
+USERNAME_TAKEN = "username_taken"
+
+# Returned when the account renamed less than USERNAME_CHANGE_COOLDOWN_DAYS ago;
+# the response carries next_username_change_time.
+USERNAME_CHANGE_TOO_SOON = "username_change_too_soon"
+
+# Returned when another account already holds the requested email address
+# (compared case-insensitively — see request_email_change).
+EMAIL_IN_USE = "email_in_use"
+
+# Returned when changing the email cannot prove the caller is the owner: the
+# password (or, for a Google-only account, a fresh Google ID token for the
+# linked Google account) is missing or wrong.
+REAUTHENTICATION_REQUIRED = "reauthentication_required"
+
+# How long the link confirming a new email address stays valid.
+EMAIL_CHANGE_TOKEN_HOURS = 24

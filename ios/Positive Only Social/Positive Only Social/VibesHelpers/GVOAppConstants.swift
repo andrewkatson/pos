@@ -20,6 +20,25 @@ import Foundation
     static let maxCaptionLength = 125
     static let maxCommentLength = 500
     static let maxBioLength = 500
+    // Profile mood (issue #628), mirroring MAX_MOOD_LENGTH / MOOD_PRESETS in
+    // backend/user_system/constants.py. The server stores a preset without a
+    // classifier call and moderates anything else like a bio, so a drifted
+    // list only costs a classification.
+    static let maxMoodLength = 10
+    static let moodPresets: [String] = [
+        "😊 Happy",
+        "🥰 Grateful",
+        "😌 Calm",
+        "🤩 Excited",
+        "💪 Driven",
+        "😎 Chill",
+        "🎉 Festive",
+        "🤗 Loved",
+        "🌱 Growing",
+        "🌞 Sunny",
+        "✨ Inspired",
+        "🧘 Peaceful",
+    ]
     // Positive interest tags (issues #446/#35), mirroring
     // MAX_FREEFORM_INTEREST_LENGTH / MAX_FREEFORM_INTERESTS in the backend.
     static let maxFreeformInterestLength = 100
@@ -32,6 +51,19 @@ import Foundation
     static let bearer = "Bearer"
     static let decodingError = "Failed to decode the server response: "
     static let emailNotVerifiedError = "email_not_verified"
+
+    // Error codes from the username and email change endpoints (issue #594),
+    // and the copy each maps to (see APIError.userFacingMessage).
+    static let usernameTakenError = "username_taken"
+    static let usernameChangeTooSoonError = "username_change_too_soon"
+    static let emailInUseError = "email_in_use"
+    static let reauthenticationRequiredError = "reauthentication_required"
+    static let accountChangeMessages: [String: String] = [
+        usernameTakenError: "That username is already taken.",
+        usernameChangeTooSoonError: "You've changed your username recently. Please try again later.",
+        emailInUseError: "Another account already uses that email address.",
+        reauthenticationRequiredError: "That didn't confirm it's you. Please check your password and try again.",
+    ]
     // Returned by login/2fa/ when the challenge is expired, used, or invalid.
     // A stable code (like the two above) rather than prose, so the login screen
     // can branch on it without depending on backend wording.
@@ -53,7 +85,7 @@ import Foundation
     // policy and terms. LoginView asks, then retries with consent.
     static let policyAcceptanceRequiredError = "policy_acceptance_required"
     static let googleSignUpConsentTitle = "Create your account"
-    static let googleSignUpConsentIntro = "There's no Good Vibes Only account for that Google account yet. Signing in will create one. By creating an account you agree to our Terms of Service and this Privacy Policy:"
+    static let googleSignUpConsentIntro = "There's no Vibes account for that Google account yet. Signing in will create one. By creating an account you agree to our Terms of Service and this Privacy Policy:"
     static let encodingError = "Failed to encode the request body: "
     static let emptyString = ""
     static let get = "GET"
@@ -68,6 +100,7 @@ import Foundation
     static let pathSegmenSearch = "search"
     static let pathSegmentAppeals = "appeals"
     static let pathSegmentBio = "bio"
+    static let pathSegmentMood = "mood"
     static let pathSegmentBlock = "block"
     static let pathSegmentBlocked = "blocked"
     // POST /password/change/ — change the signed-in account's password (#197).
@@ -129,6 +162,10 @@ import Foundation
     static let pathSegmentLogout = "logout"
     // GET /me/ — the signed-in account's own username + email (#194/#197).
     static let pathSegmentMe = "me"
+    // POST me/username/, me/email/ and me/email/cancel/ — changing the
+    // username or email from Settings (issue #594).
+    static let pathSegmentUsername = "username"
+    static let pathSegmentEmail = "email"
     // POST policies/accept/ — record the privacy policy re-accept (#620).
     static let pathSegmentPolicies = "policies"
     static let pathSegmentAccept = "accept"
@@ -195,10 +232,10 @@ import Foundation
     static let termsOfServiceSections: [TermsSection] = [
         TermsSection(
             heading: "Agreeing to these terms",
-            body: "Good Vibes Only is a positivity-only social network. By creating an account, signing in — including with Google — or otherwise using the website or the mobile apps, you agree to these terms. If you do not agree to them, please do not use the service."
+            body: "Vibes is a positivity-only social network. By creating an account, signing in — including with Google — or otherwise using the website or the mobile apps, you agree to these terms. If you do not agree to them, please do not use the service."
         ),
         TermsSection(
-            heading: "Who can use Good Vibes Only",
+            heading: "Who can use Vibes",
             body: "You must be at least 16 years old. Accounts belonging to 16- and 17-year-olds are kept in a separate visibility band from adult accounts, and the two never see each other’s posts, comments, or profiles. Give us accurate information, keep one account per person, and keep your password and any second factor to yourself — anything done from your account is treated as done by you. Tell us if you think someone else has got in."
         ),
         TermsSection(
@@ -215,7 +252,7 @@ import Foundation
         ),
         TermsSection(
             heading: "Signing in with Google",
-            body: "If you sign in with Google, we receive the Google account’s verified email address and a permanent account identifier, and use them only to create or find your Good Vibes Only account. We never see your Google password and we ask for nothing else from your Google account. Your use of Google’s own services remains governed by Google’s terms and privacy policy; deleting your Good Vibes Only account ends the connection on our side."
+            body: "If you sign in with Google, we receive the Google account’s verified email address and a permanent account identifier, and use them only to create or find your Vibes account. We never see your Google password and we ask for nothing else from your Google account. Your use of Google’s own services remains governed by Google’s terms and privacy policy; deleting your Vibes account ends the connection on our side."
         ),
         TermsSection(
             heading: "Ending your account",
@@ -223,11 +260,11 @@ import Foundation
         ),
         TermsSection(
             heading: "The service is provided as is",
-            body: "Good Vibes Only is offered free of charge and as is, with no warranty of any kind. We may change, suspend, or discontinue any part of it, and to the fullest extent the law allows we are not liable for lost content or for any indirect or consequential loss. Nothing here takes away rights you have that cannot be given up under the law where you live."
+            body: "Vibes is offered free of charge and as is, with no warranty of any kind. We may change, suspend, or discontinue any part of it, and to the fullest extent the law allows we are not liable for lost content or for any indirect or consequential loss. Nothing here takes away rights you have that cannot be given up under the law where you live."
         ),
         TermsSection(
             heading: "Changes to these terms",
-            body: "These terms will change as the service does. The date above marks the current version, and continuing to use Good Vibes Only after an update means you accept the updated terms."
+            body: "These terms will change as the service does. The date above marks the current version, and continuing to use Vibes after an update means you accept the updated terms."
         ),
         TermsSection(
             heading: "Contact",
@@ -236,7 +273,7 @@ import Foundation
     ]
 
     /// Lead-in for the re-accept prompt shown on opening the app (issue #620).
-    static let privacyPolicyUpdatedIntro = "Please review our Privacy Policy. You need to accept it to keep using Good Vibes Only."
+    static let privacyPolicyUpdatedIntro = "Please review our Privacy Policy. You need to accept it to keep using Vibes."
     /// Version of `privacyPolicyText` *and* the terms of service, as the date
     /// of the last material change to either. Sent as `policy_version` whenever
     /// the user agrees to them, so the backend records the version this build
@@ -244,7 +281,7 @@ import Foundation
     /// together with POLICY_VERSION in backend/user_system/constants.py and the
     /// website and Android copies.
     static let policyVersion = "2026-12-08"
-    static let privacyPolicyText = "We collect your username, email address, and password for authentication; your password is stored as a salted hash, never in plain text. We do not store your date of birth itself, only whether you are an adult and whether your identity has been verified, derived from it at signup. We store your posts, comments, and related metadata such as like counts and reports. We also track follower/following relationships and blocked users to maintain the social environment, and the IP address of your login sessions and known devices so we can alert you to logins from a new device. To enforce our content guidelines, the content you submit (post captions and images, comments, and your username, bio, profile photo, and interests) is sent to third-party AI providers for automated moderation and topic categorization: Google (Gemma), OpenAI (ChatGPT), Anthropic (Claude), and Mistral AI (Mistral), reached through the OpenRouter gateway. Your email address, password, date of birth, and IP address are not attached to these requests, but the content is sent as written, so any personal information you include in it is sent too. If you sign up with Google, the username we generate from the part of your email address before the @ is checked the same way."
+    static let privacyPolicyText = "We collect your username, email address, and password for authentication; your password is stored as a salted hash, never in plain text. We do not store your date of birth itself, only whether you are an adult and whether your identity has been verified, derived from it at signup. We store your posts, comments, and related metadata such as like counts and reports. We also track follower/following relationships and blocked users to maintain the social environment, and the IP address of your login sessions and known devices so we can alert you to logins from a new device. To enforce our content guidelines, the content you submit (post captions and images, comments, and your username, bio, a mood you write yourself, profile photo, and interests) is sent to third-party AI providers for automated moderation and topic categorization: Google (Gemma), OpenAI (ChatGPT), Anthropic (Claude), and Mistral AI (Mistral), reached through the OpenRouter gateway. Your email address, password, date of birth, and IP address are not attached to these requests, but the content is sent as written, so any personal information you include in it is sent too. If you sign up with Google, the username we generate from the part of your email address before the @ is checked the same way."
     static let appIconName = "gvoiconnotransparency"
 }
 

@@ -522,6 +522,17 @@
   padding-bottom: 0;
 }
 
+/* An author's mood beside their name on posts and comments (issue #628). */
+.author-mood {
+  display: inline-block;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
 /* Scoreboard position on the Top feed (issue #558). */
 .feed-post__rank {
   min-width: 2.25rem;
@@ -554,6 +565,54 @@
 .profile-private-badge {
   margin-left: 0.35rem;
   font-size: 0.95rem;
+}
+
+/* Mood beside the name (issue #628): a quiet pill, so it reads as part of
+   the identity line rather than a control. */
+.profile-mood {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.6rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 0.9rem;
+  font-weight: 500;
+  vertical-align: middle;
+}
+
+.profile-mood__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.profile-mood__chip {
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: transparent;
+  color: inherit;
+  border-radius: 999px;
+  padding: 0.35rem 0.85rem;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.profile-mood__chip:hover {
+  border-color: #5ba4dc;
+}
+
+.profile-mood__chip--selected {
+  background: #5ba4dc;
+  border-color: #5ba4dc;
+  color: #ffffff;
+}
+
+.profile-mood__chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.profile-mood__input {
+  margin-bottom: 0;
 }
 
 /* The owner's "Follow requests (n)" entry on a private profile (issue #96). */
@@ -1098,6 +1157,18 @@
 .settings-row__value {
   color: #5ba4dc;
   font-weight: 600;
+}
+
+/* The left side of a label/value row whose label is user data (a username or
+   email, #594): long values wrap rather than push the value off the row. */
+.settings-row__label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-row:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 
 /* Explanatory line under a settings row (the Private account toggle, #96). */

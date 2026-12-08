@@ -74,3 +74,49 @@ appealable**. Bios are capped at `MAX_BIO_LENGTH` (500) characters, counted as
 unicode code points like captions and comments. A bio can also be removed after
 the account is reported — see
 [Reporting an account](reporting.md#reporting-an-account-issue-602).
+
+## Moods
+
+A user can set a **mood** shown next to their name — on their profile and
+beside their name on every post and comment they write (issue #628). It is a
+short line, usually an emoji and a word ("😊 Happy"). It is stored on
+the user (`mood`, empty string when unset) and returned in both profile-details
+payloads (signed-in and the shared/public one), redacted to empty for a
+requester the profile has blocked, exactly like the bio. `POST /profile/mood/`
+with `{"mood": "..."}` sets it; surrounding whitespace is trimmed and an empty
+value clears it. Only the owner can change it, from their own profile page.
+
+A mood is either:
+
+- **A preset** — one of `MOOD_PRESETS` in `backend/user_system/constants.py`
+  (twelve emoji + word pairs; each emoji is a single code point so the strings
+  compare equal on every platform). A preset is text we wrote, so it is stored
+  **without a classifier call**.
+- **Free text** — anything else. It follows the rules for user text: at most
+  `MAX_MOOD_LENGTH` (10) code points — tight on purpose, so it fits on the
+  author line of a post or comment — a single line (control characters such as
+  newlines are refused; emoji ZWJ sequences are fine), no semicolon, and a
+  **synchronous positivity check by the text classifier**, exactly like a bio.
+  A mood that fails is rejected with a `400` (carrying a `reason_code`), never
+  stored, and **not appealable** — the user picks or writes another.
+
+Post and comment payloads carry the author's mood as `author_mood` (empty
+string when none), alongside `author_username` and the avatar fields — it comes
+from the same `_author_identity_fields` helper, so every list that shows an
+author (feeds, grids, post details, comments, user lists) has it.
+
+Every client mirrors `MOOD_PRESETS` and `MAX_MOOD_LENGTH`. A drifted client list
+is harmless: a string that is not an exact server preset is simply treated as
+free text and classified. On a profile the website shows it as a pill beside
+the username; on iOS and Android, where the username is the screen title, it
+shows as a pill under the avatar. On posts and comments every client shows a
+small pill right after the author's name. The owner's editor offers the presets as chips plus
+a "write your own" field (picking a preset fills the field, so it can be
+tweaked).
+
+Free-form moods are named in the privacy policy as content sent to the
+moderation providers (policy version `2026-12-06`).
+
+A free-form mood is part of what the account shows everyone, so it is reviewed
+with the bio when the account is reported — see
+[Reporting an account](reporting.md#reporting-an-account-issue-602).

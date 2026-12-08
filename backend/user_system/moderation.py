@@ -262,8 +262,9 @@ def dismiss_reports(review, moderator=None, note=''):
 # once chosen, so a failing username goes to a moderator, who can ban.
 
 
-def strip_profile_content(user, bio=False, photo=False, reason_code=GENERIC_REASON_CODE):
-    """Clear the bio and/or the approved profile photo on a LOCKED user row.
+def strip_profile_content(user, bio=False, mood=False, photo=False, reason_code=GENERIC_REASON_CODE):
+    """Clear the bio, mood (issue #628) and/or the approved profile photo on a
+    LOCKED user row.
 
     Saves the row. The removed photo's S3 object is deliberately NOT deleted
     here: an upload key is only scoped to its owner, so the same object can
@@ -279,6 +280,9 @@ def strip_profile_content(user, bio=False, photo=False, reason_code=GENERIC_REAS
     if bio and user.bio:
         user.bio = ""
         fields.append('bio')
+    if mood and user.mood:
+        user.mood = ""
+        fields.append('mood')
     if photo and user.profile_image_url:
         user.profile_image_url = None
         user.profile_image_blurhash = None
@@ -297,7 +301,8 @@ def notify_owner_of_profile_removal(user, removed_parts):
     the account or how many did. Best-effort: a mail failure is logged."""
     if not removed_parts or not user.email:
         return
-    what = ' and '.join(removed_parts)
+    what = (removed_parts[0] if len(removed_parts) == 1
+            else ', '.join(removed_parts[:-1]) + ' and ' + removed_parts[-1])
     body = (
         f"Your {what} was re-checked against our content guidelines and did not "
         "pass, so it has been removed from your profile. You can set a new one "
@@ -315,17 +320,18 @@ def notify_owner_of_profile_removal(user, removed_parts):
 
 
 def _strip_reviewed_account(review, moderator, note):
-    """hide_reviewed_content for an account: remove its bio and photo."""
+    """hide_reviewed_content for an account: remove its bio, mood and photo."""
     with transaction.atomic():
         account = _lock_for_resolution(review)
         if account is None:
             return review
         removed_parts = [part for part, present in (('bio', bool(account.bio)),
+                                                    ('mood', bool(account.mood)),
                                                     ('profile photo', bool(account.profile_image_url)))
                          if present]
-        strip_profile_content(account, bio=True, photo=True)
+        strip_profile_content(account, bio=True, mood=True, photo=True)
         review.resolve(REVIEW_STATUS_HIDDEN, moderator,
-                       note or 'Bio and profile photo removed by a moderator after user reports')
+                       note or 'Bio, mood and profile photo removed by a moderator after user reports')
     logger.info("hide_reviewed_content: account review %s removed %s.",
                 review.review_identifier, ', '.join(removed_parts) or 'nothing (already empty)')
     notify_owner_of_profile_removal(account, removed_parts)

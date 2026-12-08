@@ -4,7 +4,7 @@ type LogoProps = {
 }
 
 /**
- * The Good Vibes Only smiley logo, mirroring the app icon used in iOS and
+ * The Vibes smiley logo, mirroring the app icon used in iOS and
  * Android (a blue rounded square with a white smiley face). Kept in sync with
  * public/favicon.svg.
  */
@@ -16,7 +16,7 @@ function Logo({ size = 96, className }: LogoProps) {
       viewBox="0 0 100 100"
       className={className}
       role="img"
-      aria-label="Good Vibes Only smiley logo"
+      aria-label="Vibes smiley logo"
     >
       <rect x="4" y="4" width="92" height="92" rx="22" fill="#5BA4DC" />
       <circle cx="50" cy="50" r="33" fill="none" stroke="#FFFFFF" strokeWidth="3" />

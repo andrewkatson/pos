@@ -68,6 +68,14 @@ class ProfileViewModel: ObservableObject {
     /// The user's bio, or "" when unset.
     var bio: String { profileDetails?.bio ?? "" }
 
+    // Own mood editing (issue #628): a preset, or free text moderated
+    // synchronously like the bio, so a rejection comes back inline.
+    @Published var isUpdatingMood = false
+    @Published var moodErrorMessage: String?
+
+    /// The user's mood, or "" when unset.
+    var mood: String { profileDetails?.mood ?? "" }
+
     /// Set by the options menu's Share Profile (issue #510); the view presents
     /// the native share sheet for it, the same way a post's Share works.
     @Published var profileShareItem: ShareURLItem?
@@ -477,6 +485,24 @@ class ProfileViewModel: ObservableObject {
     /// Bumped by each `refreshProfileDetails()` call; see there.
     private var detailsRefreshGeneration = 0
 
+    /// Bumped by a saved mood (issue #628). Unlike `detailsRefreshGeneration`
+    /// it doesn't drop an older details response — that may carry other news,
+    /// like a removed photo — it only keeps that response from restoring the
+    /// old mood (see `withSavedMood`).
+    private var moodGeneration = 0
+    /// The mood the last save stored. Kept apart from `profileDetails` so it
+    /// survives a save that lands before the first details load does.
+    private var savedMood: String?
+
+    /// A details response that started before a mood save predates the new
+    /// mood: take everything else from it but use the saved mood.
+    private func withSavedMood(_ details: ProfileDetailsResponse, since generation: Int) -> ProfileDetailsResponse {
+        guard generation != moodGeneration, let savedMood else { return details }
+        var merged = details
+        merged.mood = savedMood
+        return merged
+    }
+
     /// Pull-to-refresh companion to `refreshUserPosts()`: reloads the profile
     /// stats and follow/block status so they don't go stale on refresh. `async`
     /// so `.refreshable` keeps the spinner up until both posts and details load.
@@ -486,6 +512,7 @@ class ProfileViewModel: ObservableObject {
         // an older read can't overwrite the counts from a newer decision.
         detailsRefreshGeneration += 1
         let generation = detailsRefreshGeneration
+        let moodGen = moodGeneration
         do {
             guard let userSession = try keychainHelper.load(UserSession.self, from: keychainService, account: account) else {
                 NSLog("%@", "No active session — cannot refresh profile details")
@@ -496,7 +523,7 @@ class ProfileViewModel: ObservableObject {
             let details = try JSONDecoder().decode(ProfileDetailsResponse.self, from: responseData)
             guard generation == detailsRefreshGeneration else { return }
 
-            self.profileDetails = details
+            self.profileDetails = withSavedMood(details, since: moodGen)
             self.awaitingRevalidation = false
             self.isFollowing = details.isFollowing
             self.followCategory = details.followCategory.flatMap(FollowCategory.init(rawValue:)) ?? .following
@@ -517,6 +544,7 @@ class ProfileViewModel: ObservableObject {
         // privacy, request-count or follower state.
         detailsRefreshGeneration += 1
         let generation = detailsRefreshGeneration
+        let moodGen = moodGeneration
         
         Task {
             do {
@@ -533,7 +561,7 @@ class ProfileViewModel: ObservableObject {
                     return
                 }
                 
-                self.profileDetails = details
+                self.profileDetails = withSavedMood(details, since: moodGen)
                 self.awaitingRevalidation = false
                 self.isFollowing = details.isFollowing // Set initial follow state
                 self.followCategory = details.followCategory.flatMap(FollowCategory.init(rawValue:)) ?? .following
@@ -935,6 +963,51 @@ class ProfileViewModel: ObservableObject {
         } catch {
             NSLog("%@", "Error updating bio: \(error)")
             bioErrorMessage = "Could not update your bio. Please try again."
+            return false
+        }
+    }
+
+    /// Sets (or clears, with an empty string) the signed-in user's mood, then
+    /// writes the stored mood into `profileDetails` — the same no-reload
+    /// pattern as `updateBio`. A free-form mood the server rejects is surfaced
+    /// inline. Returns whether the update succeeded, so the caller can dismiss
+    /// the editor only on success.
+    @discardableResult
+    func updateMood(_ newMood: String) async -> Bool {
+        guard !isUpdatingMood else { return false }
+        isUpdatingMood = true
+        moodErrorMessage = nil
+        defer { isUpdatingMood = false }
+
+        do {
+            guard let userSession = try keychainHelper.load(UserSession.self, from: keychainService, account: account) else {
+                NSLog("%@", "No active session — cannot update mood")
+                moodErrorMessage = "You must be logged in to set your mood."
+                return false
+            }
+            let data = try await api.setMood(sessionManagementToken: userSession.sessionToken, mood: newMood)
+            struct MoodResponse: Decodable { let mood: String }
+            let storedMood = (try? JSONDecoder().decode(MoodResponse.self, from: data))?.mood
+                ?? newMood.trimmingCharacters(in: .whitespacesAndNewlines)
+            // A details load that started before the save predates the new
+            // mood; withSavedMood keeps it from putting the old one back while
+            // the rest of that response still applies.
+            moodGeneration += 1
+            savedMood = storedMood
+            if var details = profileDetails {
+                details.mood = storedMood
+                profileDetails = details
+            }
+            return true
+        } catch let APIError.serverError(_, serverMessage) {
+            moodErrorMessage = serverMessage
+            return false
+        } catch APIError.badServerResponse(let statusCode) where statusCode == 400 {
+            moodErrorMessage = "Your mood wasn't accepted. Please keep it positive and within \(GVOAppConstants.maxMoodLength) characters."
+            return false
+        } catch {
+            NSLog("%@", "Error updating mood: \(error)")
+            moodErrorMessage = "Could not update your mood. Please try again."
             return false
         }
     }

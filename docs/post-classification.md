@@ -57,9 +57,9 @@ Because ZDR excludes some hosts, a model may run on a host other than its
 vendor's own API. Claude, for example, runs on Google Vertex or Amazon Bedrock.
 
 **The privacy policy names these providers** (issue #617): it tells users that
-the content they submit — captions, images, comments, username, bio, profile
-photo and interests — goes to Google (Gemma), OpenAI (ChatGPT), Anthropic
-(Claude) and Mistral AI (Mistral) via OpenRouter. Each request carries only the content and
+the content they submit — captions, images, comments, username, bio, a mood
+they write themselves (issue #628), profile photo and interests — goes to Google (Gemma), OpenAI (ChatGPT),
+Anthropic (Claude) and Mistral AI (Mistral) via OpenRouter. Each request carries only the content and
 the prompt, so account fields (email, password, date of birth, IP address) are
 never attached — but the content goes unredacted, so the policy says any
 personal information a user writes into it is sent too, and that a Google

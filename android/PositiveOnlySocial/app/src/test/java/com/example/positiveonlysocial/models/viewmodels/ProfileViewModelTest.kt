@@ -8,6 +8,8 @@ import com.example.positiveonlysocial.data.model.PostStatusResponse
 import com.example.positiveonlysocial.data.model.ProfileDetailsResponse
 import com.example.positiveonlysocial.data.model.ReportRequest
 import com.example.positiveonlysocial.data.model.SetBioResponse
+import com.example.positiveonlysocial.data.model.SetMoodRequest
+import com.example.positiveonlysocial.data.model.SetMoodResponse
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
 import com.example.positiveonlysocial.util.PostEvents
@@ -377,6 +379,82 @@ class ProfileViewModelTest {
         assertFalse(succeeded)
         // The rejected edit never overwrote the loaded bio.
         assertEquals("Kindness matters.", viewModel.profileDetails.value!!.bio)
+    }
+
+    // --- Mood (issue #628) ---
+
+    @Test
+    fun `updateMood saves the mood and updates it from the response without reloading`() = runTest {
+        whenever(api.getProfileDetails("token123", "user1"))
+            .thenReturn(Response.success(ProfileDetailsResponse("user1", 0, 0, 0, false)))
+        whenever(api.getPostsForUser("token123", "user1", 0)).thenReturn(Response.success(emptyList()))
+        viewModel.fetchProfile("user1")
+
+        whenever(api.setMood(eq("token123"), any()))
+            .thenReturn(Response.success(SetMoodResponse("Calm", "Your mood has been updated.")))
+
+        var succeeded = false
+        viewModel.updateMood("Calm") { succeeded = true }
+        advanceUntilIdle()
+
+        verify(api).setMood(eq("token123"), eq(SetMoodRequest("Calm")))
+        verify(api, times(1)).getProfileDetails(any(), any())
+        assertEquals("Calm", viewModel.profileDetails.value!!.mood)
+        assertNull(viewModel.moodErrorMessage.value)
+        assertTrue(succeeded)
+    }
+
+    @Test
+    fun `a refresh in flight when the mood is saved cannot put the old mood back`() = runTest {
+        whenever(api.getProfileDetails("token123", "user1"))
+            .thenReturn(Response.success(ProfileDetailsResponse("user1", 0, 0, 0, false, mood = "Sunny")))
+        whenever(api.getPostsForUser("token123", "user1", 0)).thenReturn(Response.success(emptyList()))
+        viewModel.fetchProfile("user1")
+        advanceUntilIdle()
+
+        // A refresh whose profile response predates the save, parked on the wire.
+        val gate = CompletableDeferred<Unit>()
+        api.stub {
+            onBlocking { getProfileDetails("token123", "user1") } doSuspendableAnswer {
+                gate.await()
+                Response.success(ProfileDetailsResponse("user1", 0, 0, 0, false, mood = "Sunny"))
+            }
+        }
+        viewModel.refreshProfile("user1")
+
+        whenever(api.setMood(eq("token123"), any()))
+            .thenReturn(Response.success(SetMoodResponse("Calm", "Your mood has been updated.")))
+        viewModel.updateMood("Calm")
+        advanceUntilIdle()
+        assertEquals("Calm", viewModel.profileDetails.value!!.mood)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("Calm", viewModel.profileDetails.value!!.mood)
+        assertFalse(viewModel.isRefreshing.value)
+    }
+
+    @Test
+    fun `updateMood surfaces a rejection inline and does not call onSuccess`() = runTest {
+        whenever(api.getProfileDetails("token123", "user1"))
+            .thenReturn(Response.success(ProfileDetailsResponse("user1", 0, 0, 0, false, mood = "Sunny")))
+        whenever(api.getPostsForUser("token123", "user1", 0)).thenReturn(Response.success(emptyList()))
+        viewModel.fetchProfile("user1")
+
+        whenever(api.setMood(eq("token123"), any()))
+            .thenReturn(Response.error(400, "{\"error\":\"Text is not positive\"}".toResponseBody()))
+
+        var succeeded = false
+        viewModel.updateMood("negative") { succeeded = true }
+        advanceUntilIdle()
+
+        assertNotNull(viewModel.moodErrorMessage.value)
+        assertFalse(succeeded)
+        assertEquals("Sunny", viewModel.profileDetails.value!!.mood)
+
+        viewModel.clearMoodError()
+        assertNull(viewModel.moodErrorMessage.value)
     }
 
     // --- Posts stat backed by the backend post_count (issue #437) ---
