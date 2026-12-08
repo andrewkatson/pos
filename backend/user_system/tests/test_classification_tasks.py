@@ -7,7 +7,7 @@ from django.test import TestCase
 
 from .. import tasks
 from ..classifiers.classifier_utils import (
-    API_CLAUDE, API_GEMINI, API_GEMMA, API_OPENAI, CASCADE_ORDER, ClassificationResult,
+    API_CLAUDE, API_MISTRAL, API_GEMMA, API_OPENAI, CASCADE_ORDER, ClassificationResult,
 )
 from ..constants import (
     HIDDEN_REASON_CLASSIFIER, HIDDEN_REASON_CLASSIFIER_FINAL,
@@ -270,7 +270,7 @@ class ClassifyPostModelChainTests(TestCase):
             tasks.classify_post(str(self.post.post_identifier))
         self.post.refresh_from_db()
 
-    @patch(IMAGE, return_value=_judged([API_GEMMA, API_GEMINI], API_GEMINI))
+    @patch(IMAGE, return_value=_judged([API_GEMMA, API_MISTRAL], API_MISTRAL))
     @patch(TEXT, return_value=_judged([API_GEMMA], API_GEMMA))
     def test_first_round_uses_the_normal_order_for_both_cascades(self, mock_text, mock_image, _avail):
         self._run()
@@ -278,8 +278,8 @@ class ClassifyPostModelChainTests(TestCase):
         self.assertEqual(mock_text.call_args.kwargs['available_apis'], ALL_TIERS)
         self.assertEqual(mock_image.call_args.kwargs['available_apis'], ALL_TIERS)
         # Every tier consulted by either cascade, and both deciders, are on record.
-        self.assertEqual(self.post.classification_models_tried, [API_GEMMA, API_GEMINI])
-        self.assertEqual(self.post.classification_model_chain, [API_GEMMA, API_GEMINI])
+        self.assertEqual(self.post.classification_models_tried, [API_GEMMA, API_MISTRAL])
+        self.assertEqual(self.post.classification_model_chain, [API_GEMMA, API_MISTRAL])
 
     @patch('user_system.tasks.delete_image')
     @patch(IMAGE, return_value=_judged([API_GEMMA], API_GEMMA, allowed=False))
@@ -293,7 +293,7 @@ class ClassifyPostModelChainTests(TestCase):
     @patch(IMAGE, return_value=ClassificationResult(allowed=False, appealable=True, reason_code='hate_speech',
                                                     consulted=[API_OPENAI], decided_by=API_OPENAI))
     @patch(TEXT, return_value=ClassificationResult(allowed=False, appealable=False, reason_code='gore',
-                                                   consulted=[API_GEMINI], decided_by=API_GEMINI))
+                                                   consulted=[API_MISTRAL], decided_by=API_MISTRAL))
     def test_a_final_text_rejection_ends_the_chain_over_an_appealable_image_one(
             self, _text, _image, _delete, _avail):
         """Both halves reject; the final text rejection is what settled the post,
@@ -301,8 +301,8 @@ class ClassifyPostModelChainTests(TestCase):
         self._run()
         self.assertEqual(self.post.hidden_reason, HIDDEN_REASON_CLASSIFIER_FINAL)
         self.assertEqual(self.post.classification_reason_code, 'gore')
-        self.assertEqual(self.post.classification_models_tried, [API_GEMINI, API_OPENAI])
-        self.assertEqual(self.post.classification_model_chain, [API_OPENAI, API_GEMINI])
+        self.assertEqual(self.post.classification_models_tried, [API_MISTRAL, API_OPENAI])
+        self.assertEqual(self.post.classification_model_chain, [API_OPENAI, API_MISTRAL])
 
     @patch(IMAGE, return_value=_judged([API_GEMMA], API_GEMMA))
     @patch(TEXT, return_value=_judged([API_GEMMA], API_GEMMA))
@@ -322,7 +322,7 @@ class ClassifyPostModelChainTests(TestCase):
         mock_image.return_value = _judged([API_OPENAI], API_OPENAI)
         self._run()
         self.assertFalse(self.post.hidden)
-        expected = [API_OPENAI, API_CLAUDE, API_GEMINI, API_GEMMA]
+        expected = [API_OPENAI, API_CLAUDE, API_MISTRAL, API_GEMMA]
         self.assertEqual(mock_text.call_args.kwargs['available_apis'], expected)
         self.assertEqual(mock_image.call_args.kwargs['available_apis'], expected)
         self.assertEqual(self.post.classification_model_chain, [API_GEMMA, API_OPENAI])
@@ -335,7 +335,7 @@ class ClassifyPostModelChainTests(TestCase):
         with patch('user_system.classifiers.model_chain.random.randrange', return_value=2):
             self._run()
         self.assertEqual(mock_text.call_args.kwargs['available_apis'],
-                         [API_CLAUDE, API_GEMINI, API_GEMMA, API_OPENAI])
+                         [API_CLAUDE, API_MISTRAL, API_GEMMA, API_OPENAI])
         # The old cycle's lists are gone; only this round is on record.
         self.assertEqual(self.post.classification_models_tried, [API_CLAUDE])
         self.assertEqual(self.post.classification_model_chain, [API_CLAUDE])
@@ -369,7 +369,7 @@ class ClassifyPostModelChainTests(TestCase):
         mock_image.side_effect = cascade_then_record
         with patch('user_system.tasks._CLASSIFICATION_EXECUTOR', _InlineExecutor()):
             self._run(raises=True)
-        self.assertEqual(self.post.classification_models_tried, [API_CLAUDE, API_GEMMA, API_OPENAI, API_GEMINI])
+        self.assertEqual(self.post.classification_models_tried, [API_CLAUDE, API_GEMMA, API_OPENAI, API_MISTRAL])
         self.assertEqual(self.post.classification_model_chain, [API_CLAUDE, API_GEMMA])
 
     @patch(IMAGE, return_value=FINAL_REJECT)

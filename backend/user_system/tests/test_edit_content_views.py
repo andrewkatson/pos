@@ -31,7 +31,7 @@ def _allowed_by(tier):
     return classify
 
 
-ALL_TIERS = ['gemma', 'gemini', 'openai', 'claude']
+ALL_TIERS = ['gemma', 'mistral', 'openai', 'claude']
 
 
 class EditPostTests(PositiveOnlySocialTestCase):
@@ -226,13 +226,13 @@ class EditPostTests(PositiveOnlySocialTestCase):
         Post.objects.filter(pk=self.post.pk).update(
             classification_models_tried=['gemma'], classification_model_chain=['gemma'])
 
-        with patch.object(views.text_classifier_class, 'is_text_positive', side_effect=_allowed_by('gemini')), \
+        with patch.object(views.text_classifier_class, 'is_text_positive', side_effect=_allowed_by('mistral')), \
                 patch.object(views, 'get_available_apis', return_value=ALL_TIERS):
             self.assertEqual(self._edit(edited_text).status_code, 200)
 
         self.post.refresh_from_db()
-        self.assertEqual(self.post.classification_models_tried, ['gemma', 'gemini'])
-        self.assertEqual(self.post.classification_model_chain, ['gemma', 'gemini'])
+        self.assertEqual(self.post.classification_models_tried, ['gemma', 'mistral'])
+        self.assertEqual(self.post.classification_model_chain, ['gemma', 'mistral'])
 
     @patch.dict(os.environ, {"TESTING": "True"}, clear=True)
     def test_report_review_opened_during_classification_refuses_the_edit(self):
@@ -463,7 +463,7 @@ class EditCommentTests(PositiveOnlySocialTestCase):
     def test_edited_text_starts_a_fresh_model_chain(self):
         # The comment is text only, so new text is wholly new content.
         Comment.objects.filter(pk=self.comment.pk).update(
-            classification_models_tried=['gemma', 'gemini'], classification_model_chain=['gemma'])
+            classification_models_tried=['gemma', 'mistral'], classification_model_chain=['gemma'])
 
         with patch.object(views.text_classifier_class, 'is_text_positive', side_effect=_allowed_by('openai')):
             self.assertEqual(self._edit(edited_text).status_code, 200)

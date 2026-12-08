@@ -159,9 +159,9 @@ class ModerationReviewAdminTests(TestCase):
         looked (issue #511) — and that a fresh post has none on record."""
         self.assertEqual(self.admin.classifier_chain(self.review),
                          'decided by: —\nconsulted: —')
-        self.post.classification_models_tried = ['gemma', 'gemini']
-        self.post.classification_model_chain = ['gemini']
+        self.post.classification_models_tried = ['gemma', 'mistral']
+        self.post.classification_model_chain = ['mistral']
         self.post.save(update_fields=['classification_models_tried', 'classification_model_chain'])
         self.review.refresh_from_db()
         self.assertEqual(self.admin.classifier_chain(self.review),
-                         'decided by: gemini\nconsulted: gemma, gemini')
+                         'decided by: mistral\nconsulted: gemma, mistral')
