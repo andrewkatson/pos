@@ -97,7 +97,8 @@ _DEFAULT_MODELS = {
 # why the defaults above must not be one.
 #
 # `provider.zdr` (issue #636): route only to Zero Data Retention endpoints, so
-# providers don't keep the user content we send. Unless the account is set to
+# providers don't keep the user content we send. This is not strict
+# no-retention on its own. Unless the account is set to
 # strict "ZDR only", that includes Safety Retention endpoints, which may keep
 # requests briefly for abuse monitoring. OpenRouter's terms now reject
 # requests without it. The flag only ever narrows routing, and it is OR-ed with

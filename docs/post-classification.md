@@ -34,10 +34,11 @@ empty, unparseable reply and be skipped. That means any model you configure
 for a tier must allow reasoning to be turned off. In OpenRouter's model list,
 its `reasoning.mandatory` must not be true.
 
-Every call also enforces **Zero Data Retention** (issue #636) by sending
-`provider: {zdr: true}`. OpenRouter then routes only to endpoints that do not
-store the prompt or the reply, and its terms reject requests that don't ask for
-ZDR. The flag only narrows routing and is OR-ed with the OpenRouter account's
+Every call also requests **Zero Data Retention** (issue #636) by sending
+`provider: {zdr: true}`, and OpenRouter's terms reject requests that don't ask
+for ZDR. The flag alone is not strict no-retention: OpenRouter routes to ZDR
+endpoints, which include Safety Retention endpoints (see below). Only the
+account-level "ZDR only" privacy setting excludes those. The flag only narrows routing and is OR-ed with the OpenRouter account's
 privacy settings, so it can't weaken a stricter account policy. A model with no
 ZDR endpoint can't be served at all, so its tier would fail on every call. Any
 model you configure for a tier must appear in

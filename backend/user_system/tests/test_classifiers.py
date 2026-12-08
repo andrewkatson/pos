@@ -139,13 +139,14 @@ class TestClassifiers(PositiveOnlySocialTestCase):
             self.assertNotIn(':free', model)
 
     @patch.dict(os.environ, _OPENROUTER_KEY, clear=True)
-    def test_every_openrouter_call_disables_reasoning_and_enforces_zdr(self):
+    def test_every_openrouter_call_disables_reasoning_and_requests_zdr(self):
         # Reasoning tokens count against max_tokens, so a model that thinks by
         # default can spend our whole 16-token budget and return an empty
         # (unparseable) reply. Every call must ask OpenRouter for no reasoning.
-        # Every call must also enforce Zero Data Retention (issue #636): user
-        # content may only go to endpoints that keep none of it, and
-        # OpenRouter's terms reject requests that don't ask for it.
+        # Every call must also send the Zero Data Retention request flag
+        # (issue #636), which OpenRouter's terms require. This checks only the
+        # flag: it limits routing to ZDR endpoints, which still include Safety
+        # Retention ones unless the account is set to strict "ZDR only".
         image = Image.open(BytesIO(_make_fake_image_bytes()))
         calls = (
             lambda: call_text_openrouter('hi', TEXT_CLASSIFIER_PROMPT, 'vendor/m'),
