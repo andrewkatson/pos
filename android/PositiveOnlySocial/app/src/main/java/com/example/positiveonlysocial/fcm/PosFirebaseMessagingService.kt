@@ -48,7 +48,7 @@ class PosFirebaseMessagingService : FirebaseMessagingService() {
         // pieces of activity can never collide; a rejection keeps its one slot.
         val tag = PushNotificationKeys.tagFor(type, postId, username)
         val notificationId = if (tag != null) ACTIVITY_NOTIFICATION_ID else NOTIFICATION_ID
-        val title = message.notification?.title ?: "Good Vibes Only"
+        val title = message.notification?.title ?: "Vibes"
         val body = message.notification?.body ?: ""
 
         val intent = Intent(this, MainActivity::class.java).apply {

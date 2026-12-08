@@ -58,7 +58,7 @@ object Constants {
     const val POLICY_ACCEPTANCE_REQUIRED = "policy_acceptance_required"
     const val GOOGLE_SIGN_UP_CONSENT_TITLE = "Create your account"
     const val GOOGLE_SIGN_UP_CONSENT_INTRO =
-        "There's no Good Vibes Only account for that Google account yet. Signing in will create one. By creating an account you agree to our Terms of Service and this Privacy Policy:"
+        "There's no Vibes account for that Google account yet. Signing in will create one. By creating an account you agree to our Terms of Service and this Privacy Policy:"
 
     // Support address shown under "Contact Us" in Settings for feedback and help
     // (issue #194). Distinct from the user's own contact info, which is loaded
@@ -80,10 +80,10 @@ object Constants {
     val TERMS_OF_SERVICE_SECTIONS = listOf(
         TermsSection(
             "Agreeing to these terms",
-            "Good Vibes Only is a positivity-only social network. By creating an account, signing in — including with Google — or otherwise using the website or the mobile apps, you agree to these terms. If you do not agree to them, please do not use the service."
+            "Vibes is a positivity-only social network. By creating an account, signing in — including with Google — or otherwise using the website or the mobile apps, you agree to these terms. If you do not agree to them, please do not use the service."
         ),
         TermsSection(
-            "Who can use Good Vibes Only",
+            "Who can use Vibes",
             "You must be at least 16 years old. Accounts belonging to 16- and 17-year-olds are kept in a separate visibility band from adult accounts, and the two never see each other’s posts, comments, or profiles. Give us accurate information, keep one account per person, and keep your password and any second factor to yourself — anything done from your account is treated as done by you. Tell us if you think someone else has got in."
         ),
         TermsSection(
@@ -100,7 +100,7 @@ object Constants {
         ),
         TermsSection(
             "Signing in with Google",
-            "If you sign in with Google, we receive the Google account’s verified email address and a permanent account identifier, and use them only to create or find your Good Vibes Only account. We never see your Google password and we ask for nothing else from your Google account. Your use of Google’s own services remains governed by Google’s terms and privacy policy; deleting your Good Vibes Only account ends the connection on our side."
+            "If you sign in with Google, we receive the Google account’s verified email address and a permanent account identifier, and use them only to create or find your Vibes account. We never see your Google password and we ask for nothing else from your Google account. Your use of Google’s own services remains governed by Google’s terms and privacy policy; deleting your Vibes account ends the connection on our side."
         ),
         TermsSection(
             "Ending your account",
@@ -108,11 +108,11 @@ object Constants {
         ),
         TermsSection(
             "The service is provided as is",
-            "Good Vibes Only is offered free of charge and as is, with no warranty of any kind. We may change, suspend, or discontinue any part of it, and to the fullest extent the law allows we are not liable for lost content or for any indirect or consequential loss. Nothing here takes away rights you have that cannot be given up under the law where you live."
+            "Vibes is offered free of charge and as is, with no warranty of any kind. We may change, suspend, or discontinue any part of it, and to the fullest extent the law allows we are not liable for lost content or for any indirect or consequential loss. Nothing here takes away rights you have that cannot be given up under the law where you live."
         ),
         TermsSection(
             "Changes to these terms",
-            "These terms will change as the service does. The date above marks the current version, and continuing to use Good Vibes Only after an update means you accept the updated terms."
+            "These terms will change as the service does. The date above marks the current version, and continuing to use Vibes after an update means you accept the updated terms."
         ),
         TermsSection(
             "Contact",
@@ -122,7 +122,7 @@ object Constants {
 
     /** Lead-in for the re-accept prompt shown on opening the app (issue #620). */
     const val PRIVACY_POLICY_UPDATED_INTRO =
-        "Please review our Privacy Policy. You need to accept it to keep using Good Vibes Only."
+        "Please review our Privacy Policy. You need to accept it to keep using Vibes."
 
     // Version of PRIVACY_POLICY_TEXT *and* the terms of service, as the date of
     // the last material change to either. Sent as `policy_version` whenever the

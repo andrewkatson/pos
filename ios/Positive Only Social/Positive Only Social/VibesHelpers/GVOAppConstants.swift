@@ -66,7 +66,7 @@ import Foundation
     // policy and terms. LoginView asks, then retries with consent.
     static let policyAcceptanceRequiredError = "policy_acceptance_required"
     static let googleSignUpConsentTitle = "Create your account"
-    static let googleSignUpConsentIntro = "There's no Good Vibes Only account for that Google account yet. Signing in will create one. By creating an account you agree to our Terms of Service and this Privacy Policy:"
+    static let googleSignUpConsentIntro = "There's no Vibes account for that Google account yet. Signing in will create one. By creating an account you agree to our Terms of Service and this Privacy Policy:"
     static let encodingError = "Failed to encode the request body: "
     static let emptyString = ""
     static let get = "GET"
@@ -212,10 +212,10 @@ import Foundation
     static let termsOfServiceSections: [TermsSection] = [
         TermsSection(
             heading: "Agreeing to these terms",
-            body: "Good Vibes Only is a positivity-only social network. By creating an account, signing in — including with Google — or otherwise using the website or the mobile apps, you agree to these terms. If you do not agree to them, please do not use the service."
+            body: "Vibes is a positivity-only social network. By creating an account, signing in — including with Google — or otherwise using the website or the mobile apps, you agree to these terms. If you do not agree to them, please do not use the service."
         ),
         TermsSection(
-            heading: "Who can use Good Vibes Only",
+            heading: "Who can use Vibes",
             body: "You must be at least 16 years old. Accounts belonging to 16- and 17-year-olds are kept in a separate visibility band from adult accounts, and the two never see each other’s posts, comments, or profiles. Give us accurate information, keep one account per person, and keep your password and any second factor to yourself — anything done from your account is treated as done by you. Tell us if you think someone else has got in."
         ),
         TermsSection(
@@ -232,7 +232,7 @@ import Foundation
         ),
         TermsSection(
             heading: "Signing in with Google",
-            body: "If you sign in with Google, we receive the Google account’s verified email address and a permanent account identifier, and use them only to create or find your Good Vibes Only account. We never see your Google password and we ask for nothing else from your Google account. Your use of Google’s own services remains governed by Google’s terms and privacy policy; deleting your Good Vibes Only account ends the connection on our side."
+            body: "If you sign in with Google, we receive the Google account’s verified email address and a permanent account identifier, and use them only to create or find your Vibes account. We never see your Google password and we ask for nothing else from your Google account. Your use of Google’s own services remains governed by Google’s terms and privacy policy; deleting your Vibes account ends the connection on our side."
         ),
         TermsSection(
             heading: "Ending your account",
@@ -240,11 +240,11 @@ import Foundation
         ),
         TermsSection(
             heading: "The service is provided as is",
-            body: "Good Vibes Only is offered free of charge and as is, with no warranty of any kind. We may change, suspend, or discontinue any part of it, and to the fullest extent the law allows we are not liable for lost content or for any indirect or consequential loss. Nothing here takes away rights you have that cannot be given up under the law where you live."
+            body: "Vibes is offered free of charge and as is, with no warranty of any kind. We may change, suspend, or discontinue any part of it, and to the fullest extent the law allows we are not liable for lost content or for any indirect or consequential loss. Nothing here takes away rights you have that cannot be given up under the law where you live."
         ),
         TermsSection(
             heading: "Changes to these terms",
-            body: "These terms will change as the service does. The date above marks the current version, and continuing to use Good Vibes Only after an update means you accept the updated terms."
+            body: "These terms will change as the service does. The date above marks the current version, and continuing to use Vibes after an update means you accept the updated terms."
         ),
         TermsSection(
             heading: "Contact",
@@ -253,7 +253,7 @@ import Foundation
     ]
 
     /// Lead-in for the re-accept prompt shown on opening the app (issue #620).
-    static let privacyPolicyUpdatedIntro = "Please review our Privacy Policy. You need to accept it to keep using Good Vibes Only."
+    static let privacyPolicyUpdatedIntro = "Please review our Privacy Policy. You need to accept it to keep using Vibes."
     /// Version of `privacyPolicyText` *and* the terms of service, as the date
     /// of the last material change to either. Sent as `policy_version` whenever
     /// the user agrees to them, so the backend records the version this build

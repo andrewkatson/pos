@@ -245,7 +245,7 @@ function RegisterPage() {
             aria-describedby="welcome-body"
           >
             <h2 className="modal__title" id="welcome-title">
-              Welcome to Good Vibes Only! 🎉
+              Welcome to Vibes! 🎉
             </h2>
             <p className="modal__body" id="welcome-body">
               {signedUpWithGoogle

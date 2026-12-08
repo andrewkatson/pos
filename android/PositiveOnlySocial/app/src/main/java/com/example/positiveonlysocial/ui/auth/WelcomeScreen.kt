@@ -142,7 +142,7 @@ fun WelcomeScreen(
                 CenterAlignedTopAppBar(
                     title = {
                         Text(
-                            "Good Vibes Only",
+                            "Vibes",
                             fontWeight = FontWeight.Bold
                         )
                     },

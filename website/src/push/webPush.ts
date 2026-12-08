@@ -88,7 +88,7 @@ async function doRegister({ promptIfNeeded = false }: RegisterOptions): Promise<
     // repeated registerForPush calls can't stack duplicate handlers.
     foregroundUnsubscribe?.()
     foregroundUnsubscribe = onMessage(messaging, (payload) => {
-      const title = payload.notification?.title ?? 'Good Vibes Only'
+      const title = payload.notification?.title ?? 'Vibes'
       const body = payload.notification?.body ?? ''
       const deepLink = payload.data?.deep_link
       // showNotification returns a Promise; swallow a rejection explicitly (a

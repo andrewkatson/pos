@@ -40,7 +40,7 @@ function LandingPage() {
       <main className="landing__main">
         <div className="landing__card">
           <Logo size={120} />
-          <h1 className="landing__title">Good Vibes Only</h1>
+          <h1 className="landing__title">Vibes</h1>
           <p className="landing__subtitle">A positive-only social network.</p>
         </div>
       </main>
