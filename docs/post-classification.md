@@ -33,6 +33,20 @@ empty, unparseable reply and be skipped. That means any model you configure
 for a tier must allow reasoning to be turned off. In OpenRouter's model list,
 its `reasoning.mandatory` must not be true.
 
+Every call also enforces **Zero Data Retention** (issue #636) by sending
+`provider: {zdr: true}`. OpenRouter then routes only to endpoints that do not
+store the prompt or the reply, and its terms reject requests that don't ask for
+ZDR. The flag only narrows routing and is OR-ed with the OpenRouter account's
+privacy settings, so it can't weaken a stricter account policy. A model with no
+ZDR endpoint can't be served at all, so its tier would fail on every call. Any
+model you configure for a tier must appear in
+`https://openrouter.ai/api/v1/endpoints/zdr`. As of December 2026 all four
+defaults do. Gemini 3.1 Flash Lite is served only by Google Vertex endpoints
+marked `safety_retention` (kept briefly for abuse monitoring), so the `gemini`
+tier becomes unreachable if the account is switched to strict "ZDR only".
+Because ZDR excludes some hosts, a model may run on a host other than its
+vendor's own API. Claude, for example, runs on Google Vertex or Amazon Bedrock.
+
 **The privacy policy names these providers** (issue #617): it tells users that
 the content they submit — captions, images, comments, username, bio, profile
 photo and interests — goes to Google (Gemma, Gemini), OpenAI (ChatGPT) and

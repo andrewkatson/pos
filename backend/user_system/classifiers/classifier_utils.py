@@ -59,8 +59,17 @@ CASCADE_ORDER = (API_GEMMA, API_OPENAI, API_CLAUDE, API_GEMINI)
 #
 # When choosing a model, check its `reasoning` entry in
 # https://openrouter.ai/api/v1/models: it must not be `mandatory` (see
-# _NO_REASONING below). That rules out e.g. google/gemini-3.5-flash-lite, whose
+# _OPENROUTER_REQUEST_OPTIONS below). That rules out e.g. google/gemini-3.5-flash-lite, whose
 # reasoning cannot be turned off.
+#
+# It must also have at least one Zero Data Retention endpoint (see
+# _OPENROUTER_REQUEST_OPTIONS below): every call enforces ZDR, so a model with
+# none cannot be routed and its tier fails on every call. Check
+# https://openrouter.ai/api/v1/endpoints/zdr for the model's `model_id`. As of
+# December 2026 (issue #636) all four defaults have ZDR endpoints. Gemini 3.1
+# Flash Lite is served only through Google Vertex endpoints marked
+# `safety_retention`, so it becomes unreachable if the OpenRouter account is
+# switched to strict "ZDR only" (no Safety Retention).
 _DEFAULT_MODELS = {
     API_GEMMA:  'google/gemma-4-26b-a4b-it',
     API_GEMINI: 'google/gemini-3.1-flash-lite',
@@ -68,16 +77,28 @@ _DEFAULT_MODELS = {
     API_CLAUDE: 'anthropic/claude-haiku-5.5',
 }
 
-# Sent as OpenRouter's `reasoning` request field on every classifier call. Most
-# current models reason ("think") before answering, sometimes by default
-# (GPT-6 Luna defaults to medium effort). Reasoning tokens count against
-# max_tokens, so with our tiny budgets they can eat the whole allowance. The
-# reply then comes back empty with finish_reason "length": the tier is skipped
-# as unparseable, but we are still billed for the reasoning. A score or
+# OpenRouter-specific request fields sent (as extra_body) on every call, text
+# and image alike.
+#
+# `reasoning`: most current models reason ("think") before answering, sometimes
+# by default (GPT-6 Luna defaults to medium effort). Reasoning tokens count
+# against max_tokens, so with our tiny budgets they can eat the whole allowance.
+# The reply then comes back empty with finish_reason "length": the tier is
+# skipped as unparseable, but we are still billed for the reasoning. A score or
 # label list needs no deliberation, so ask for none. Models that cannot reason
 # ignore the field; a model whose reasoning is *mandatory* rejects it, which is
 # why the defaults above must not be one.
-_NO_REASONING = {'reasoning': {'effort': 'none'}}
+#
+# `provider.zdr` (issue #636): route only to Zero Data Retention endpoints, so
+# no provider stores the user content we send. OpenRouter's terms now reject
+# requests without it. The flag only ever narrows routing, and it is OR-ed with
+# the account's privacy settings, so it cannot weaken a stricter account-level
+# policy. A model with no ZDR endpoint cannot be served at all, which is why
+# the defaults above must each have one.
+_OPENROUTER_REQUEST_OPTIONS = {
+    'reasoning': {'effort': 'none'},
+    'provider': {'zdr': True},
+}
 
 ZONE_REJECT = 'reject'
 ZONE_MIDDLE = 'middle'
@@ -303,7 +324,7 @@ def call_text_openrouter(text, prompt_template, model):
     response = client.chat.completions.create(
         model=model,
         max_tokens=16,
-        extra_body=_NO_REASONING,
+        extra_body=_OPENROUTER_REQUEST_OPTIONS,
         messages=[{"role": "user", "content": prompt}]
     )
     return parse_probability_and_rule(response.choices[0].message.content)
@@ -321,7 +342,7 @@ def call_text_openrouter_raw(prompt, model, max_tokens=64):
     response = client.chat.completions.create(
         model=model,
         max_tokens=max_tokens,
-        extra_body=_NO_REASONING,
+        extra_body=_OPENROUTER_REQUEST_OPTIONS,
         messages=[{"role": "user", "content": prompt}]
     )
     return response.choices[0].message.content
@@ -339,7 +360,7 @@ def call_image_openrouter(image, prompt, model):
     response = client.chat.completions.create(
         model=model,
         max_tokens=16,
-        extra_body=_NO_REASONING,
+        extra_body=_OPENROUTER_REQUEST_OPTIONS,
         messages=[{
             "role": "user",
             "content": [
@@ -358,7 +379,7 @@ def call_image_openrouter_raw(image, prompt, model, max_tokens=64):
     response = client.chat.completions.create(
         model=model,
         max_tokens=max_tokens,
-        extra_body=_NO_REASONING,
+        extra_body=_OPENROUTER_REQUEST_OPTIONS,
         messages=[{
             "role": "user",
             "content": [

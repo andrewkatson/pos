@@ -139,10 +139,13 @@ class TestClassifiers(PositiveOnlySocialTestCase):
             self.assertNotIn(':free', model)
 
     @patch.dict(os.environ, _OPENROUTER_KEY, clear=True)
-    def test_every_openrouter_call_disables_reasoning(self):
+    def test_every_openrouter_call_disables_reasoning_and_enforces_zdr(self):
         # Reasoning tokens count against max_tokens, so a model that thinks by
         # default can spend our whole 16-token budget and return an empty
         # (unparseable) reply. Every call must ask OpenRouter for no reasoning.
+        # Every call must also enforce Zero Data Retention (issue #636): user
+        # content may only go to endpoints that keep none of it, and
+        # OpenRouter's terms reject requests that don't ask for it.
         image = Image.open(BytesIO(_make_fake_image_bytes()))
         calls = (
             lambda: call_text_openrouter('hi', TEXT_CLASSIFIER_PROMPT, 'vendor/m'),
@@ -156,7 +159,9 @@ class TestClassifiers(PositiveOnlySocialTestCase):
                 create.return_value.choices = [MagicMock(message=MagicMock(content='0.9,0'))]
                 call()
             create.assert_called_once()
-            self.assertEqual(create.call_args.kwargs['extra_body'], {'reasoning': {'effort': 'none'}})
+            extra_body = create.call_args.kwargs['extra_body']
+            self.assertEqual(extra_body['reasoning'], {'effort': 'none'})
+            self.assertIs(extra_body['provider']['zdr'], True)
             self.assertEqual(create.call_args.kwargs['model'], 'vendor/m')
 
     @patch.dict(os.environ, {"OPENROUTER_MODEL_GEMMA": "vendor/some-other-model"}, clear=True)
