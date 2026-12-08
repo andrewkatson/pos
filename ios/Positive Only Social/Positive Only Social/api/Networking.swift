@@ -324,6 +324,13 @@ protocol Networking {
     /// is rejected inline and never stored; there is no pending/approved state.
     func setBio(sessionManagementToken: String, bio: String) async throws -> Data
 
+    // MARK: - Mood (issue #628)
+
+    /// Sets (or clears, with an empty string) the signed-in user's mood: one of
+    /// `GVOAppConstants.moodPresets`, or free text moderated synchronously like
+    /// a bio (rejected inline, never stored, when it is not positive).
+    func setMood(sessionManagementToken: String, mood: String) async throws -> Data
+
     // MARK: - Positive interest tags (issues #446/#35)
 
     /// The curated preset interest-bucket vocabulary. Public (no session) so the

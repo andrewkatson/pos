@@ -10,6 +10,7 @@ import {
 import { STUB_TOTP_CODE, StatefulStubbedAPI } from './StatefulStubbedAPI'
 import { isTwoFactorRequired } from './types'
 import type { RegisterRequest } from './types'
+import { MAX_MOOD_LENGTH, MOOD_PRESETS } from '../auth/requirements'
 
 function register(api: StatefulStubbedAPI, username: string) {
   const body: RegisterRequest = {
@@ -1707,4 +1708,66 @@ test('linking Google to an existing password account needs no consent', async ()
   if (isTwoFactorRequired(linked)) throw new Error('unexpected two-factor challenge')
   expect(linked.user_id).toBe(registered.user_id)
   expect(linked.created_account).toBe(false)
+})
+
+describe('setMood (#628)', () => {
+  test('stores a preset or positive free text and shows it on the profile', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'moody')
+
+    expect((await api.setMood({ mood: MOOD_PRESETS[0] })).mood).toBe(MOOD_PRESETS[0])
+    expect((await api.getProfile('moody')).mood).toBe(MOOD_PRESETS[0])
+
+    expect((await api.setMood({ mood: '  🌈 Bright  ' })).mood).toBe('🌈 Bright')
+    expect((await api.getPublicProfile('moody')).mood).toBe('🌈 Bright')
+  })
+
+  test('rejects free text that breaks the text rules and keeps the old mood', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'moody')
+    await api.setMood({ mood: MOOD_PRESETS[1] })
+
+    for (const bad of ['negative', 'a;b', 'two\nlines', 'Hi there', 'Hi there', 'x'.repeat(MAX_MOOD_LENGTH + 1)]) {
+      await expect(api.setMood({ mood: bad })).rejects.toBeInstanceOf(ApiError)
+    }
+    expect((await api.getProfile('moody')).mood).toBe(MOOD_PRESETS[1])
+  })
+
+  test('getBlockedUsers hides the mood of an account that blocked the viewer back', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'calmone')
+    await api.setMood({ mood: MOOD_PRESETS[2] })
+    await register(api, 'sunnyone')
+    await api.setMood({ mood: MOOD_PRESETS[9] })
+    await api.toggleBlock('calmone')
+    await register(api, 'viewer')
+    await api.toggleBlock('calmone')
+    await api.toggleBlock('sunnyone')
+    await api.login({ username_or_email: 'sunnyone', password: 'password123' })
+    await api.toggleBlock('viewer')
+    await api.login({ username_or_email: 'viewer', password: 'password123' })
+
+    const moods = Object.fromEntries((await api.getBlockedUsers()).map((u) => [u.username, u.author_mood]))
+    expect(moods).toEqual({ calmone: MOOD_PRESETS[2], sunnyone: '' })
+  })
+
+  test('posts carry their author’s mood', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'moody')
+    await api.setMood({ mood: MOOD_PRESETS[0] })
+    await api.createPost({ caption: 'words only' })
+
+    const posts = await api.getPostsForUser('moody', 0)
+    expect(posts).toHaveLength(1)
+    expect(posts[0].author_mood).toBe(MOOD_PRESETS[0])
+  })
+
+  test('a blank mood clears it', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'moody')
+    await api.setMood({ mood: MOOD_PRESETS[2] })
+
+    expect((await api.setMood({ mood: '   ' })).mood).toBe('')
+    expect((await api.getProfile('moody')).mood).toBe('')
+  })
 })

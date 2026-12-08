@@ -241,6 +241,12 @@ class PositiveOnlySocialUser(AbstractUser):
     # check is simply rejected and never stored. Empty string means "no bio".
     bio = models.TextField(default="", blank=True)
 
+    # Profile mood (issue #628): a short line shown next to the username — one
+    # of MOOD_PRESETS or the user's own text. Free text is moderated on write
+    # exactly like the bio (rejected, never stored, when it is not positive).
+    # Empty string means "no mood".
+    mood = models.TextField(default="", blank=True)
+
     # Private account (issue #96). A private account's posts are visible only to
     # its approved followers (and itself), and following it takes a request the
     # owner approves. Comments are unaffected — each carries its own audience.

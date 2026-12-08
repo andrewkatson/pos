@@ -39,6 +39,7 @@ import com.example.positiveonlysocial.data.model.CommentThreadViewData
 import com.example.positiveonlysocial.data.model.FollowCategory
 import com.example.positiveonlysocial.data.model.PostAudience
 import com.example.positiveonlysocial.ui.components.AudienceBadge
+import com.example.positiveonlysocial.ui.components.AuthorMoodPill
 import com.example.positiveonlysocial.ui.components.CaptionTile
 import com.example.positiveonlysocial.ui.components.CharacterCounter
 import com.example.positiveonlysocial.ui.components.TaggedCaptionText
@@ -431,6 +432,10 @@ fun PostDetailScreen(
                                         navController.openProfileFor(post.authorUsername, currentUsername)
                                     }
                                 )
+                                if (!post.authorMood.isNullOrEmpty()) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    AuthorMoodPill(mood = post.authorMood)
+                                }
                                 Spacer(modifier = Modifier.width(4.dp))
                                 // #hashtags in the caption are tappable and open
                                 // the tag feed (issue #379); the author's chosen
@@ -746,6 +751,10 @@ fun CommentRow(
                         onClick = { onAuthorClick(comment.authorUsername) }
                     )
                 )
+                if (comment.authorMood.isNotEmpty()) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    AuthorMoodPill(mood = comment.authorMood)
+                }
                 Spacer(modifier = Modifier.width(8.dp))
                 // Marks a comment changed after it was posted (issue #462).
                 Text(

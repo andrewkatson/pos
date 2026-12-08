@@ -92,6 +92,22 @@ test('loads the For You feed by default and opens a post', async () => {
   expect(screen.getByText('Post page')).toBeInTheDocument()
 })
 
+test('shows the author’s mood beside their name on a feed post (#628)', async () => {
+  mockGetFeed.mockResolvedValue([
+    {
+      post_identifier: 'p1',
+      image_url: 'http://img/1.jpg',
+      author_username: 'ada',
+      author_mood: '🤗 Loved',
+      caption: 'hi',
+    },
+  ])
+  mockGetFollowed.mockResolvedValue([])
+  renderTab()
+
+  expect(await screen.findByTestId('author-mood')).toHaveTextContent('🤗 Loved')
+})
+
 test('renders a text-only post as a caption tile instead of an image (#307)', async () => {
   mockGetFeed.mockResolvedValue([
     { post_identifier: 'p1', image_url: null, author_username: 'ada', caption: 'words only' },

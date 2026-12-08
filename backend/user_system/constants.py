@@ -306,7 +306,7 @@ POLICY_ACCEPTANCE_REQUIRED = "policy_acceptance_required"
 # and the matching constant on each client (website/src/privacyPolicy.ts,
 # GVOAppConstants.policyVersion, Constants.POLICY_VERSION), with every material
 # change, so accounts that agreed to an older version can be told apart.
-POLICY_VERSION = "2026-11-22"
+POLICY_VERSION = "2026-12-06"
 
 # A Google account carries no username, so the first sign-in generates one from
 # the email local part. Generated names must still satisfy Patterns.username
@@ -411,6 +411,7 @@ class Params:
     totp_code = "TOTP_CODE"
     recovery_code = "RECOVERY_CODE"
     bio = "BIO"
+    mood = "MOOD"
     platform = "PLATFORM"
     token = "TOKEN"
     notification_type = "TYPE"
@@ -448,6 +449,9 @@ class Fields:
     author_profile_image_url = "author_profile_image_url"
     author_profile_image_original_url = "author_profile_image_original_url"
     author_profile_image_blurhash = "author_profile_image_blurhash"
+    # The author's mood (issue #628), shown beside their name on posts and
+    # comments; "" when they have none.
+    author_mood = "author_mood"
     caption = "caption"
     caption_font = "caption_font"
     background_color = "background_color"
@@ -517,6 +521,7 @@ class Fields:
     identity_is_verified = "identity_is_verified"
     membership_number = "membership_number"
     bio = "bio"
+    mood = "mood"
     reset_token = "reset_token"
     verification_token = "verification_token"
     hidden = "hidden"
@@ -635,6 +640,32 @@ MAX_CAPTION_LENGTH = 125
 MAX_COMMENT_LENGTH = 500
 MAX_APPEAL_REASON_LENGTH = 1000
 MAX_BIO_LENGTH = 500
+
+# Profile "mood" (issue #628): a short line — usually an emoji and a word —
+# shown next to the username on a profile and beside the author's name on
+# every post and comment, which is why the cap is so tight. A user either picks one of
+# MOOD_PRESETS or writes their own. A preset is already known to be positive, so
+# it is stored without a classifier call; anything else is free text and is
+# moderated synchronously, exactly like a bio. Every client mirrors this list
+# and MAX_MOOD_LENGTH; a client whose list drifts only costs a classifier call,
+# since a string that is not an exact preset is simply treated as free text.
+# Each emoji is a single code point (no variation selectors or ZWJ sequences)
+# so the strings compare equal on every platform.
+MAX_MOOD_LENGTH = 10
+MOOD_PRESETS = (
+    "😊 Happy",
+    "🥰 Grateful",
+    "😌 Calm",
+    "🤩 Excited",
+    "💪 Driven",
+    "😎 Chill",
+    "🎉 Festive",
+    "🤗 Loved",
+    "🌱 Growing",
+    "🌞 Sunny",
+    "✨ Inspired",
+    "🧘 Peaceful",
+)
 
 # Hashtags (#tag) harvested from a caption. A tag is at most MAX_TAG_LENGTH
 # code points (matching Patterns.tag) and a single post keeps at most

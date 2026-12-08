@@ -5,6 +5,7 @@ import logging
 import re
 import secrets
 import string
+import unicodedata
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, date, timedelta
@@ -31,7 +32,7 @@ from .classifiers.classifier_constants import REASON_PHRASES, GENERIC_REASON_COD
 from .classifiers.classifier_utils import get_available_apis
 from .classifiers.prefilter import prefilter_text
 from .constants import Patterns, Params, POST_BATCH_SIZE, \
-    MAX_CAPTION_LENGTH, MAX_COMMENT_LENGTH, MAX_BIO_LENGTH, \
+    MAX_CAPTION_LENGTH, MAX_COMMENT_LENGTH, MAX_BIO_LENGTH, MAX_MOOD_LENGTH, MOOD_PRESETS, \
     COMMENT_BATCH_SIZE, Fields, COMMENT_THREAD_BATCH_SIZE, LIKE_BATCH_SIZE, FOLLOW_REQUEST_BATCH_SIZE, \
     VERIFY_RESET_MAX_ATTEMPTS, VERIFY_RESET_LOCKOUT_MINUTES, \
     ACCOUNT_BANNED, EMAIL_NOT_VERIFIED, EMAIL_VERIFICATION_TOKEN_HOURS, BAN_TYPE_OUTRIGHT, \
@@ -3217,7 +3218,7 @@ def _liker_batch(likes, viewer, batch):
         {
             Fields.username: user.username,
             Fields.identity_is_verified: user.identity_is_verified,
-            **_author_avatar_fields(user),
+            **_author_identity_fields(user),
         }
         for user in get_queryset_batch(likers, batch, LIKE_BATCH_SIZE)
     ]
@@ -3369,7 +3370,7 @@ def get_saved_posts(request, batch):
                 Fields.original_image_url: sign_original_url(post.image_url),
                 Fields.image_blurhash: post.image_blurhash,
                 Fields.author_username: post.author.username,
-                **_author_avatar_fields(post.author),
+                **_author_identity_fields(post.author),
                 Fields.caption: post.caption,
                 Fields.comments_disabled: post.comments_disabled,
                 Fields.edited_time: post.edited_time,
@@ -3406,8 +3407,8 @@ def _classification_message(post):
     return None
 
 
-def _author_avatar_fields(user):
-    """The author's approved profile photo, merged into every list/detail
+def _author_identity_fields(user):
+    """The author's approved profile photo (and mood), merged into every list/detail
     payload alongside author_username. Only the approved, live photo is ever
     exposed to others; a pending or rejected one is never surfaced here. The
     compressed variant is primary with the full-resolution original as a
@@ -3420,12 +3421,17 @@ def _author_avatar_fields(user):
     blurred preview of the actual photo while it loads, exactly as they already do
     for post images. It is tied to the live URL — sent only when that photo is
     actually being served — so a stale hash can never blur in for an avatar the
-    viewer isn't allowed to see."""
+    viewer isn't allowed to see.
+
+    The author's mood (issue #628) rides along too, so every surface that shows
+    an author's name — posts, comments, user lists — can show it beside the
+    name. It is moderated on write, like the bio, so it is safe for anyone."""
     live_url = user.profile_image_url if user is not None else None
     return {
         Fields.author_profile_image_url: sign_compressed_url(live_url),
         Fields.author_profile_image_original_url: sign_original_url(live_url),
         Fields.author_profile_image_blurhash: user.profile_image_blurhash if live_url else None,
+        Fields.author_mood: user.mood if user is not None else "",
     }
 
 
@@ -3602,7 +3608,7 @@ def get_posts_in_feed(request, batch):
                 Fields.original_image_url: sign_original_url(post.image_url),
                 Fields.image_blurhash: post.image_blurhash,
                 Fields.author_username: post.author.username,
-                **_author_avatar_fields(post.author),
+                **_author_identity_fields(post.author),
                 Fields.caption: post.caption,
                 Fields.audience: post.audience,
                 Fields.comments_disabled: post.comments_disabled,
@@ -3671,7 +3677,7 @@ def get_posts_for_followed_users(request, batch):
             Fields.original_image_url: sign_original_url(post.image_url),
             Fields.image_blurhash: post.image_blurhash,
             Fields.author_username: post.author.username,
-            **_author_avatar_fields(post.author),
+            **_author_identity_fields(post.author),
             Fields.caption: post.caption,
             Fields.audience: post.audience,
             Fields.comments_disabled: post.comments_disabled,
@@ -3765,7 +3771,7 @@ def get_top_posts(request, batch):
             Fields.original_image_url: sign_original_url(post.image_url),
             Fields.image_blurhash: post.image_blurhash,
             Fields.author_username: post.author.username,
-            **_author_avatar_fields(post.author),
+            **_author_identity_fields(post.author),
             Fields.caption: post.caption,
             Fields.audience: post.audience,
             Fields.comments_disabled: post.comments_disabled,
@@ -3824,7 +3830,7 @@ def get_top_profiles(request, batch):
         {
             Fields.username: user.username,
             Fields.identity_is_verified: user.identity_is_verified,
-            **_author_avatar_fields(user),
+            **_author_identity_fields(user),
             Fields.follower_count: user.top_follower_count,
         }
         for user in ranked_users[starting_index:starting_index + batch_size]
@@ -3886,7 +3892,7 @@ def get_posts_for_user(request, username, batch):
                 Fields.audience: post.audience,
                 Fields.comments_disabled: post.comments_disabled,
                 Fields.edited_time: post.edited_time,
-                **_author_avatar_fields(target_user),
+                **_author_identity_fields(target_user),
                 **_post_tags(post),
                 **interaction_state(post),
                 # The author's own profile grid includes pending/hidden posts;
@@ -3933,7 +3939,7 @@ def get_post_details(request, post_identifier):
             Fields.author_username: post.author.username,
             Fields.audience: post.audience,
             Fields.comments_disabled: post.comments_disabled,
-            **_author_avatar_fields(post.author),
+            **_author_identity_fields(post.author),
             **_post_tags(post),
             **_author_status_fields(post, request.user),
         }
@@ -3993,7 +3999,7 @@ def get_posts_for_tag(request, tag, batch):
                 Fields.original_image_url: sign_original_url(post.image_url),
                 Fields.image_blurhash: post.image_blurhash,
                 Fields.author_username: post.author.username,
-                **_author_avatar_fields(post.author),
+                **_author_identity_fields(post.author),
                 Fields.caption: post.caption,
                 Fields.comments_disabled: post.comments_disabled,
                 Fields.edited_time: post.edited_time,
@@ -4836,7 +4842,7 @@ def get_comments_for_thread(request, comment_thread_identifier, batch):
             Fields.body_formatting: comment.body_formatting,
             Fields.audience: comment.audience,
             Fields.author_username: comment.author.username,
-            **_author_avatar_fields(comment.author),
+            **_author_identity_fields(comment.author),
             Fields.creation_time: comment.creation_time,
             Fields.updated_time: comment.updated_time,
             Fields.edited_time: comment.edited_time,
@@ -4907,7 +4913,7 @@ def _public_post_fields(post, post_likes=None):
         Fields.author_username: post.author.username,
         Fields.audience: post.audience,
         Fields.comments_disabled: post.comments_disabled,
-        **_author_avatar_fields(post.author),
+        **_author_identity_fields(post.author),
         **_post_tags(post),
     }
 
@@ -5021,7 +5027,7 @@ def get_public_comments_for_thread(request, comment_thread_identifier, batch):
             Fields.body_formatting: comment.body_formatting,
             Fields.audience: comment.audience,
             Fields.author_username: comment.author.username,
-            **_author_avatar_fields(comment.author),
+            **_author_identity_fields(comment.author),
             Fields.creation_time: comment.creation_time,
             Fields.updated_time: comment.updated_time,
             Fields.edited_time: comment.edited_time,
@@ -5161,6 +5167,7 @@ def get_public_profile_details(request, username):
         Fields.membership_number: profile_user.membership_number,
         # Moderated on write (issue #380), so safe for anyone to read.
         Fields.bio: profile_user.bio,
+        Fields.mood: profile_user.mood,
     }
     return log_and_return_json("get_public_profile_details", data)
 
@@ -5300,7 +5307,7 @@ def get_users_matching_fragment(request, username_fragment):
         {
             Fields.username: user.username,
             Fields.identity_is_verified: user.identity_is_verified,
-            **_author_avatar_fields(user),
+            **_author_identity_fields(user),
         }
         for user in users
     ]
@@ -5679,12 +5686,17 @@ def get_blocked_users(request):
     logger.info("Endpoint get_blocked_users invoked by IP or User")
     # user is on request.user
     blocked_users = request.user.blocked.order_by('username')
+    # An account that blocked the requester back stays listed (so it can be
+    # unblocked), but its mood is redacted exactly as get_profile_details
+    # redacts it (issue #628).
+    blocked_me = set(request.user.blocked_by.filter(pk__in=blocked_users).values_list('pk', flat=True))
 
     users_data = [
         {
             Fields.username: user.username,
             Fields.identity_is_verified: user.identity_is_verified,
-            **_author_avatar_fields(user),
+            **_author_identity_fields(user),
+            **({Fields.author_mood: ""} if user.pk in blocked_me else {}),
         }
         for user in blocked_users
     ]
@@ -5741,7 +5753,7 @@ def get_follow_requests(request):
             Fields.username: follow_request.user_from.username,
             Fields.identity_is_verified: follow_request.user_from.identity_is_verified,
             Fields.request_id: follow_request.pk,
-            **_author_avatar_fields(follow_request.user_from),
+            **_author_identity_fields(follow_request.user_from),
         }
         for follow_request in incoming[:FOLLOW_REQUEST_BATCH_SIZE]
     ]
@@ -6106,6 +6118,92 @@ def set_bio(request):
         'message': "Your bio has been updated.",
     })
 
+
+
+@csrf_exempt
+@api_login_required
+@ratelimit(key='user', rate='20/h', block=True)
+@require_POST
+def set_mood(request):
+    """Set (or clear) the caller's profile mood (issue #628).
+
+    A mood is a short line — usually an emoji and a word — shown next to the
+    username on a profile. It is either one of MOOD_PRESETS, which is stored as
+    is (a preset is already known to be positive, so no classifier call), or
+    the user's own text, which follows the rules for any user text: the length
+    cap, no semicolon, and a synchronous positivity check exactly like a bio. A
+    free-form mood that is not positive is rejected and never stored; the user
+    just picks or writes another, so the rejection is not appealable. A blank
+    mood clears it. Leading/trailing whitespace is dropped and a mood is one
+    line, so control characters (newlines, tabs) and the Unicode line and
+    paragraph separators are refused.
+    """
+    logger.info("Endpoint set_mood invoked by IP or User")
+    data = _get_json_body(request)
+    # Valid JSON can still be a list, string or number; only an object has
+    # fields to read.
+    if not isinstance(data, dict):
+        return log_and_return_json("set_mood", {'error': "Invalid JSON data"}, status=400)
+
+    mood = data.get(Fields.mood)
+    if not isinstance(mood, str):
+        return log_and_return_json("set_mood", {'error': f"Invalid fields ['{Params.mood}']"}, status=400)
+    mood = mood.strip()
+
+    user = request.user
+
+    if mood and mood not in MOOD_PRESETS:
+        if len(mood) > MAX_MOOD_LENGTH:
+            logger.warning(f"Set mood failed: mood too long ({len(mood)} chars) for user_id: {user.id}")
+            return log_and_return_json("set_mood", {
+                'error': f"Mood exceeds maximum length of {MAX_MOOD_LENGTH} characters"}, status=400)
+        # Cc covers newlines and tabs; Zl/Zp are U+2028/U+2029, line breaks
+        # that are not control characters. A zero-width joiner (Cf) stays
+        # allowed so composite emoji work.
+        if any(unicodedata.category(ch) in ('Cc', 'Zl', 'Zp') for ch in mood):
+            return log_and_return_json("set_mood", {
+                'error': "Your mood must be a single line of text."}, status=400)
+        # The semicolon is disallowed in user text, called out by name like the
+        # bio so the clients can show an actionable inline error.
+        if ";" in mood:
+            return log_and_return_json("set_mood", {
+                'error': "Your mood cannot contain a semicolon (;)."}, status=400)
+        text_result = text_classifier_class.is_text_positive(mood)
+        # Every provider failing is not a verdict on the mood: say so and let
+        # the user retry, as the edit endpoints do.
+        if text_result.provider_failure:
+            logger.warning(f"Set mood failed: classifier providers unavailable for user_id: {user.id}")
+            return log_and_return_json("set_mood", {
+                'error': "Your mood couldn't be reviewed right now. Please try again."}, status=503)
+        if not text_result:
+            logger.warning(f"Set mood failed: mood not positive for user_id: {user.id}")
+            return log_and_return_json("set_mood", {
+                'error': f"Text is not positive because your mood {text_result.public_reason()}.",
+                Fields.reason_code: text_result.public_reason_code(),
+                Fields.appealable: False,
+            }, status=400)
+
+    with transaction.atomic():
+        # A mood is part of what an account shows everyone, so it is reviewed
+        # with the bio when the account is reported (issue #602): lock the row
+        # first and release any decision about the old profile, as set_bio does.
+        locked = moderation.lock_reviewed_content(account=user)
+        # Only a mood that actually changes is a new profile. Re-saving the
+        # same mood (or clearing an empty one) must not reset a review's
+        # escalation count, or an owner could repeat it to keep the reports
+        # against an unchanged profile from ever adding up.
+        current = locked.mood if locked is not None else user.mood
+        if current != mood:
+            user.mood = mood
+            user.save(update_fields=['mood'])
+            moderation.profile_content_changed(user)
+        else:
+            user.mood = current
+    logger.info(f"Mood {'updated' if mood else 'cleared'} for user_id: {user.id}")
+    return log_and_return_json("set_mood", {
+        Fields.mood: user.mood,
+        'message': "Your mood has been updated." if mood else "Your mood has been cleared.",
+    })
 
 def _normalize_freeform_terms(raw_terms):
     """Clean an incoming freeform list into (terms, rejected).
@@ -6518,7 +6616,7 @@ def get_followers(request):
         {
             Fields.username: user.username,
             Fields.identity_is_verified: user.identity_is_verified,
-            **_author_avatar_fields(user),
+            **_author_identity_fields(user),
         }
         for user in followers
     ]
@@ -6551,7 +6649,7 @@ def get_following(request):
         {
             Fields.username: user.username,
             Fields.identity_is_verified: user.identity_is_verified,
-            **_author_avatar_fields(user),
+            **_author_identity_fields(user),
         }
         for user in following
     ]
@@ -6674,6 +6772,8 @@ def get_profile_details(request, username):
     # except a requester the profile has blocked, who is redacted the same way as
     # the stats and avatar above so they cannot read the blocker's bio by name.
     visible_bio = "" if is_blocked_by else profile_user.bio
+    # The mood (issue #628) is redacted the same way.
+    visible_mood = "" if is_blocked_by else profile_user.mood
 
     data = {
         Fields.username: profile_user.username,
@@ -6699,6 +6799,8 @@ def get_profile_details(request, username):
         # Empty string means the user has not set a bio (or the requester is
         # blocked; see visible_bio above).
         Fields.bio: visible_bio,
+        # Empty string means no mood (or a blocked requester; see visible_mood).
+        Fields.mood: visible_mood,
     }
 
     # The viewer's own standing report of this account (issue #602), so their

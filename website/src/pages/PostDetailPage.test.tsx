@@ -198,6 +198,27 @@ test('hides the like control on the current user’s own comment', async () => {
   expect(screen.queryByRole('button', { name: 'Like comment' })).not.toBeInTheDocument()
 })
 
+// ---- Author mood (issue #628) ----
+
+test('shows the post author’s and each commenter’s mood beside their names', async () => {
+  mockGetDetails.mockResolvedValue({ ...post, author_mood: '🌞 Sunny' })
+  mockGetThreadRefs.mockResolvedValue([{ comment_thread_identifier: 't1' }])
+  mockGetThreadComments.mockResolvedValue([{ ...comment, author_mood: '😌 Calm' }])
+  renderDetail()
+  await screen.findByText('love this')
+
+  const moods = screen.getAllByTestId('author-mood').map(el => el.textContent)
+  expect(moods).toEqual(['Mood: 🌞 Sunny', 'Mood: 😌 Calm'])
+})
+
+test('shows no mood pill when the author has none', async () => {
+  mockGetThreadRefs.mockResolvedValue([{ comment_thread_identifier: 't1' }])
+  mockGetThreadComments.mockResolvedValue([{ ...comment, author_mood: '' }])
+  renderDetail()
+  await screen.findByText('love this')
+  expect(screen.queryByTestId('author-mood')).not.toBeInTheDocument()
+})
+
 test('a post under a name the account gave up this session is still its own (#594)', async () => {
   // Renamed from "ada" to "ada_renamed": the old name is reserved for this
   // account until its hold ends, so content still carrying it keeps owner

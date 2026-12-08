@@ -307,6 +307,8 @@ urlpatterns = [
 
     # POST /profile/bio/ (Token in header) — set or clear the caller's bio
     path('profile/bio/', views.set_bio, name='set_bio'),
+    # POST /profile/mood/ (Token in header) — set or clear the caller's mood
+    path('profile/mood/', views.set_mood, name='set_mood'),
 
     # Positive interest tags (issues #446/#35).
     # GET /interests/options/ — public: the curated bucket vocabulary (registration needs it).

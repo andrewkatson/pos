@@ -60,6 +60,23 @@ class GetBlockedUsersViewTests(PositiveOnlySocialTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), [])
 
+    def test_mood_is_redacted_for_an_account_that_blocked_the_requester(self):
+        # Blocking back must not reveal the mood get_profile_details hides
+        # from a blocked requester (issue #628); the account stays listed so
+        # it can still be unblocked.
+        self.user_b.mood = '🌞 Sunny'
+        self.user_b.save(update_fields=['mood'])
+        self.user_c.mood = '😌 Calm'
+        self.user_c.save(update_fields=['mood'])
+        self.user_a.blocked.add(self.user_b, self.user_c)
+        self.user_b.blocked.add(self.user_a)
+
+        response = self.client.get(self.url, **self.user_a_header)
+
+        self.assertEqual(response.status_code, 200)
+        moods = {u[Fields.username]: u[Fields.author_mood] for u in response.json()}
+        self.assertEqual(moods, {self.user_b_username: '', self.user_c_username: '😌 Calm'})
+
     def test_unblocked_user_no_longer_listed(self):
         """
         Tests that unblocking via toggle_block removes the user from the list.

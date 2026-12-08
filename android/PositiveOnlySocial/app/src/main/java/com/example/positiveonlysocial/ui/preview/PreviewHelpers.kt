@@ -815,6 +815,10 @@ class MockPositiveOnlySocialAPI : PositiveOnlySocialAPI {
         return Response.success(SetBioResponse(bio = request.bio, message = "Your bio has been updated."))
     }
 
+    override suspend fun setMood(token: String, request: SetMoodRequest): Response<SetMoodResponse> {
+        return Response.success(SetMoodResponse(mood = request.mood.trim(), message = "Your mood has been updated."))
+    }
+
     override suspend fun getInterestOptions(): Response<InterestOptionsResponse> =
         Response.success(InterestOptionsResponse(options = InterestVocabulary.options))
 

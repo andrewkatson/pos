@@ -231,6 +231,10 @@ final class RealAPI: Networking {
         let bio: String
     }
 
+    private struct SetMoodBody: Encodable {
+        let mood: String
+    }
+
     private struct SetPrivacyBody: Encodable {
         let is_private: Bool
     }
@@ -1179,6 +1183,19 @@ final class RealAPI: Networking {
         let requestBody = try encode(body)
         return try await performRequest(
             pathSegments: [GVOAppConstants.pathSegmenProfile, GVOAppConstants.pathSegmentBio],
+            method: .post,
+            body: requestBody,
+            authToken: sessionManagementToken
+        )
+    }
+
+    // MARK: - Mood (issue #628)
+
+    /// Sets (or clears) the signed-in user's mood. Path: profile/mood/.
+    func setMood(sessionManagementToken: String, mood: String) async throws -> Data {
+        let requestBody = try encode(SetMoodBody(mood: mood))
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmenProfile, GVOAppConstants.pathSegmentMood],
             method: .post,
             body: requestBody,
             authToken: sessionManagementToken

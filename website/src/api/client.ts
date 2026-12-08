@@ -65,6 +65,8 @@ import type {
   SetProfilePhotoResponse,
   SetBioRequest,
   SetBioResponse,
+  SetMoodRequest,
+  SetMoodResponse,
   InterestOptionsResponse,
   InterestsResponse,
   SetInterestsRequest,
@@ -1030,6 +1032,10 @@ export class ApiClient implements PositiveOnlySocialAPI {
 
   setBio(body: SetBioRequest): Promise<SetBioResponse> {
     return this.request<SetBioResponse>('POST', '/profile/bio/', { auth: true, body })
+  }
+
+  setMood(body: SetMoodRequest): Promise<SetMoodResponse> {
+    return this.request<SetMoodResponse>('POST', '/profile/mood/', { auth: true, body })
   }
 
   // ===========================================================================

@@ -368,6 +368,32 @@ describe('setBio (#380)', () => {
   })
 })
 
+describe('setMood (#628)', () => {
+  test('posts the mood to /profile/mood/ with the bearer token and returns the stored mood', async () => {
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValue(jsonResponse(200, { mood: '😊 Happy', message: 'Your mood has been updated.' }))
+    const client = new ApiClient({ baseUrl: 'https://api.test', token: 'tok', fetchFn })
+
+    const result = await client.setMood({ mood: '😊 Happy' })
+
+    const [url, init] = fetchFn.mock.calls[0]
+    expect(url).toBe('https://api.test/profile/mood/')
+    expect((init as RequestInit).method).toBe('POST')
+    expect((init as RequestInit).headers).toMatchObject({ Authorization: 'Bearer tok' })
+    expect(JSON.parse((init as RequestInit).body as string)).toEqual({ mood: '😊 Happy' })
+    expect(result.mood).toBe('😊 Happy')
+  })
+
+  test('surfaces a moderation rejection as a 400 ApiError', async () => {
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValue(jsonResponse(400, { error: 'Text is not positive because your mood ...' }))
+    const client = new ApiClient({ baseUrl: 'https://api.test', token: 'tok', fetchFn })
+
+    await expect(client.setMood({ mood: 'negative' })).rejects.toThrow(ApiError)
+  })
+})
 
 describe('google sign-in (issue #10)', () => {
   test('loginWithGoogle posts the ID token to /login/google/ and stores the session', async () => {

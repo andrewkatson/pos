@@ -20,6 +20,25 @@ import Foundation
     static let maxCaptionLength = 125
     static let maxCommentLength = 500
     static let maxBioLength = 500
+    // Profile mood (issue #628), mirroring MAX_MOOD_LENGTH / MOOD_PRESETS in
+    // backend/user_system/constants.py. The server stores a preset without a
+    // classifier call and moderates anything else like a bio, so a drifted
+    // list only costs a classification.
+    static let maxMoodLength = 10
+    static let moodPresets: [String] = [
+        "😊 Happy",
+        "🥰 Grateful",
+        "😌 Calm",
+        "🤩 Excited",
+        "💪 Driven",
+        "😎 Chill",
+        "🎉 Festive",
+        "🤗 Loved",
+        "🌱 Growing",
+        "🌞 Sunny",
+        "✨ Inspired",
+        "🧘 Peaceful",
+    ]
     // Positive interest tags (issues #446/#35), mirroring
     // MAX_FREEFORM_INTEREST_LENGTH / MAX_FREEFORM_INTERESTS in the backend.
     static let maxFreeformInterestLength = 100
@@ -81,6 +100,7 @@ import Foundation
     static let pathSegmenSearch = "search"
     static let pathSegmentAppeals = "appeals"
     static let pathSegmentBio = "bio"
+    static let pathSegmentMood = "mood"
     static let pathSegmentBlock = "block"
     static let pathSegmentBlocked = "blocked"
     // POST /password/change/ — change the signed-in account's password (#197).
@@ -260,8 +280,8 @@ import Foundation
     /// actually showed. Bump it with any material change to either text,
     /// together with POLICY_VERSION in backend/user_system/constants.py and the
     /// website and Android copies.
-    static let policyVersion = "2026-11-22"
-    static let privacyPolicyText = "We collect your username, email address, and password for authentication; your password is stored as a salted hash, never in plain text. We do not store your date of birth itself, only whether you are an adult and whether your identity has been verified, derived from it at signup. We store your posts, comments, and related metadata such as like counts and reports. We also track follower/following relationships and blocked users to maintain the social environment, and the IP address of your login sessions and known devices so we can alert you to logins from a new device. To enforce our content guidelines, the content you submit (post captions and images, comments, and your username, bio, profile photo, and interests) is sent to third-party AI providers for automated moderation and topic categorization: Google (Gemma and Gemini), OpenAI (ChatGPT), and Anthropic (Claude), reached through the OpenRouter gateway. Your email address, password, date of birth, and IP address are not attached to these requests, but the content is sent as written, so any personal information you include in it is sent too. If you sign up with Google, the username we generate from the part of your email address before the @ is checked the same way."
+    static let policyVersion = "2026-12-06"
+    static let privacyPolicyText = "We collect your username, email address, and password for authentication; your password is stored as a salted hash, never in plain text. We do not store your date of birth itself, only whether you are an adult and whether your identity has been verified, derived from it at signup. We store your posts, comments, and related metadata such as like counts and reports. We also track follower/following relationships and blocked users to maintain the social environment, and the IP address of your login sessions and known devices so we can alert you to logins from a new device. To enforce our content guidelines, the content you submit (post captions and images, comments, and your username, bio, a mood you write yourself, profile photo, and interests) is sent to third-party AI providers for automated moderation and topic categorization: Google (Gemma and Gemini), OpenAI (ChatGPT), and Anthropic (Claude), reached through the OpenRouter gateway. Your email address, password, date of birth, and IP address are not attached to these requests, but the content is sent as written, so any personal information you include in it is sent too. If you sign up with Google, the username we generate from the part of your email address before the @ is checked the same way."
     static let appIconName = "gvoiconnotransparency"
 }
 

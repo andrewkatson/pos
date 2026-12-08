@@ -424,7 +424,10 @@ data class Post(
     // When the author last edited the caption (issue #462); null if never, and
     // absent on older responses. Appended last so positional constructions are
     // unaffected.
-    @SerializedName("edited_time") val editedTime: String? = null
+    @SerializedName("edited_time") val editedTime: String? = null,
+    // The author's mood (issue #628), shown beside their name. Nullable (Gson
+    // ignores Kotlin defaults for absent JSON) and appended last.
+    @SerializedName("author_mood") val authorMood: String? = null
 )
 
 // --- Editing (issue #462) ---
@@ -501,7 +504,10 @@ data class CommentDto(
     // appended last so positional constructions are unaffected.
     @SerializedName("author_profile_image_blurhash") val authorProfileImageBlurHash: String? = null,
     // When the author last edited it (issue #462); null if never. Appended last.
-    @SerializedName("edited_time") val editedTime: String? = null
+    @SerializedName("edited_time") val editedTime: String? = null,
+    // The author's mood (issue #628), shown beside their name. Nullable (Gson
+    // ignores Kotlin defaults for absent JSON) and appended last.
+    @SerializedName("author_mood") val authorMood: String? = null
 )
 
 // --- User/Profile DTOs ---
@@ -561,6 +567,10 @@ data class ProfileDetailsResponse(
     // leaves a missing field null rather than applying a default; callers treat
     // null and "" the same ("no bio set").
     @SerializedName("bio") val bio: String? = null,
+    // The user's mood (issue #628) — a preset or moderated free text, shown on
+    // their profile. Nullable for the same Gson reason as bio; null and "" both
+    // mean "no mood".
+    @SerializedName("mood") val mood: String? = null,
     // Private account (issue #96): only approved followers see its posts and
     // counts. The counts above are zeroed for anyone else, so the screen hides
     // them rather than show zeros. Null on older backends (treated as public).
@@ -618,6 +628,23 @@ data class RemoveProfilePhotoResponse(
 /** Sets (or clears, with an empty string) the signed-in user's bio. */
 data class SetBioRequest(
     @SerializedName("bio") val bio: String
+)
+
+// --- Mood DTOs (issue #628) ---
+
+/** Sets (or clears, with an empty string) the signed-in user's mood. */
+data class SetMoodRequest(
+    @SerializedName("mood") val mood: String
+)
+
+/**
+ * Response of `POST profile/mood/` (HTTP 200): the stored mood ("" when
+ * cleared). A free-form mood that is not positive is a 4xx and never stored.
+ * Nullable so a body without the field cannot NPE (Gson bypasses defaults).
+ */
+data class SetMoodResponse(
+    @SerializedName("mood") val mood: String? = null,
+    val message: String? = null
 )
 
 // Body of POST devices/register/ — registers this device's FCM token for push
@@ -989,7 +1016,9 @@ data class CommentViewData(
     val isEdited: Boolean = false,
     // When it was last edited, as the server sent it (issue #462) — what a
     // reload is compared against before it may replace an edit saved here.
-    val editedTime: String? = null
+    val editedTime: String? = null,
+    // The author's mood (issue #628), shown beside their name; "" when none.
+    val authorMood: String = ""
 )
 
 data class CommentThreadViewData(

@@ -128,6 +128,8 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         var profileImageReasonCode: String? = null,
         // Free-text bio (issue #380); "" when unset.
         var bio: String = "",
+        // Mood shown on the profile (issue #628); "" when unset.
+        var mood: String = "",
         // Private account (issue #96): only approved followers see its posts.
         var isPrivate: Boolean = false,
         // The policy version last accepted through the re-accept prompt (issue
@@ -1398,11 +1400,16 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             commentsDisabled = post.commentsDisabled,
             // Lists carry the edit time too, so PostListActions can tell a
             // refreshed row from an older one (issue #462).
-            editedTime = post.editedTime?.toString()
+            editedTime = post.editedTime?.toString(),
+            authorMood = authorMoodFor(post.authorId)
         )
     }
 
     /** The author's approved profile photo URL, or null when they have none (#7). */
+    // The author's mood (issue #628) for post/comment payloads; "" when none.
+    private fun authorMoodFor(authorId: String): String =
+        users.find { it.id == authorId }?.mood ?: ""
+
     private fun approvedAvatarFor(authorId: String): String? =
         users.find { it.id == authorId }
             ?.takeIf { it.profileImageStatus == "approved" }
@@ -1445,7 +1452,8 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             tags = post.tags,
             audience = post.audience,
             commentsDisabled = post.commentsDisabled,
-            editedTime = post.editedTime?.toString()
+            editedTime = post.editedTime?.toString(),
+            authorMood = author.mood
         ))
     }
 
@@ -1702,7 +1710,8 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
                 authorProfileImageOriginalUrl = avatar,
                 bodyFormatting = c.bodyFormatting,
                 audience = c.audience,
-                editedTime = c.editedTime?.toString()
+                editedTime = c.editedTime?.toString(),
+                authorMood = author.mood
             )
         }
         return Response.success(dtos)
@@ -1982,6 +1991,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
                 membershipNumber = target.membershipNumber,
                 // Redacted for a blocked requester, like the stats/avatar above.
                 bio = "",
+                mood = "",
                 isPrivate = target.isPrivate,
                 followRequestPending = false,
                 isReported = user?.let { target.accountReports.containsKey(it.id) },
@@ -2010,6 +2020,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             profileImageReasonCode = if (isOwnProfile) target.profileImageReasonCode else null,
             pendingProfileImageUrl = if (isOwnProfile) target.pendingProfileImageUrl else null,
             bio = target.bio,
+            mood = target.mood,
             isPrivate = target.isPrivate,
             followRequestPending = user != null && target.followRequests.containsKey(user.id),
             // Counted like the list: cross-band requesters are hidden from both.
@@ -2082,6 +2093,40 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         }
         user.bio = bio
         return Response.success(SetBioResponse(bio = bio, message = "Your bio has been updated."))
+    }
+
+    // Mirrors the backend set_mood (issue #628): trimmed; blank clears; a preset
+    // is stored as is; free text gets the length / single-line / semicolon
+    // checks and the TESTING classifier rule ("negative" is rejected).
+    override suspend fun setMood(token: String, request: SetMoodRequest): Response<SetMoodResponse> {
+        val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Unauthorized")
+        val mood = request.mood.trim()
+        if (mood.isNotEmpty() && mood !in Constants.MOOD_PRESETS) {
+            if (mood.codePointCount(0, mood.length) > Constants.MAX_MOOD_LENGTH) {
+                return errorGeneric(400, "Mood exceeds maximum length of ${Constants.MAX_MOOD_LENGTH} characters")
+            }
+            // Control characters and the Unicode line/paragraph separators
+            // (U+2028/U+2029), as the backend refuses them; ZWJ stays allowed.
+            val lineBreakTypes = setOf(
+                Character.CONTROL.toInt(),
+                Character.LINE_SEPARATOR.toInt(),
+                Character.PARAGRAPH_SEPARATOR.toInt()
+            )
+            if (mood.any { Character.getType(it) in lineBreakTypes }) {
+                return errorGeneric(400, "Your mood must be a single line of text.")
+            }
+            if (mood.contains(";")) {
+                return errorGeneric(400, "Your mood cannot contain a semicolon (;).")
+            }
+            if (mood.lowercase().contains("negative")) {
+                return errorGeneric(400, "Text is not positive because your mood did not meet our guidelines.")
+            }
+        }
+        user.mood = mood
+        return Response.success(SetMoodResponse(
+            mood = mood,
+            message = if (mood.isEmpty()) "Your mood has been cleared." else "Your mood has been updated."
+        ))
     }
 
     // ============================================================================================

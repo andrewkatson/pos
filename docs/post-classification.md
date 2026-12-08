@@ -34,8 +34,8 @@ for a tier must allow reasoning to be turned off. In OpenRouter's model list,
 its `reasoning.mandatory` must not be true.
 
 **The privacy policy names these providers** (issue #617): it tells users that
-the content they submit — captions, images, comments, username, bio, profile
-photo and interests — goes to Google (Gemma, Gemini), OpenAI (ChatGPT) and
+the content they submit — captions, images, comments, username, bio, a mood
+they write themselves (issue #628), profile photo and interests — goes to Google (Gemma, Gemini), OpenAI (ChatGPT) and
 Anthropic (Claude) via OpenRouter. Each request carries only the content and
 the prompt, so account fields (email, password, date of birth, IP address) are
 never attached — but the content goes unredacted, so the policy says any
