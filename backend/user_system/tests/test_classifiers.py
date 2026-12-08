@@ -10,7 +10,7 @@ from ..classifiers.classifier_constants import (
 )
 from ..classifiers.classifier_constants import GENERIC_REASON_CODE, REASON_PHRASES
 from ..classifiers.classifier_utils import (
-    API_GEMMA, API_GEMINI, API_OPENAI, API_CLAUDE, CASCADE_ORDER,
+    API_GEMMA, API_MISTRAL, API_OPENAI, API_CLAUDE, CASCADE_ORDER,
     get_available_apis, model_for, parse_probability, parse_probability_and_rule,
     call_text_openrouter, call_text_openrouter_raw, call_image_openrouter, call_image_openrouter_raw,
 )
@@ -119,12 +119,12 @@ class TestClassifiers(PositiveOnlySocialTestCase):
     def test_get_available_apis_is_full_priority_order_with_key(self):
         # Cheapest model first, priciest last (issues #393, #618).
         self.assertEqual(get_available_apis(), list(CASCADE_ORDER))
-        self.assertEqual(get_available_apis(), [API_GEMMA, API_OPENAI, API_CLAUDE, API_GEMINI])
+        self.assertEqual(get_available_apis(), [API_GEMMA, API_OPENAI, API_CLAUDE, API_MISTRAL])
 
     @patch.dict(os.environ, {}, clear=True)
     def test_model_for_uses_defaults(self):
         self.assertEqual(model_for(API_GEMMA), 'google/gemma-4-26b-a4b-it')
-        self.assertEqual(model_for(API_GEMINI), 'google/gemini-3.1-flash-lite')
+        self.assertEqual(model_for(API_MISTRAL), 'mistralai/mistral-small-2603')
         self.assertEqual(model_for(API_OPENAI), 'openai/gpt-6-luna')
         self.assertEqual(model_for(API_CLAUDE), 'anthropic/claude-haiku-5.5')
 
@@ -168,7 +168,7 @@ class TestClassifiers(PositiveOnlySocialTestCase):
     def test_model_for_env_override(self):
         # Swapping a model behind a tier is a config change, not a code change.
         self.assertEqual(model_for(API_GEMMA), 'vendor/some-other-model')
-        self.assertEqual(model_for(API_GEMINI), 'google/gemini-3.1-flash-lite')
+        self.assertEqual(model_for(API_MISTRAL), 'mistralai/mistral-small-2603')
 
     # ------------------------------------------------------------------ #
     # Text classifier – testing mode                                       #
@@ -258,90 +258,90 @@ class TestClassifiers(PositiveOnlySocialTestCase):
     # ------------------------------------------------------------------ #
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI, API_OPENAI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL, API_OPENAI])
     def test_text_cascade_first_allows_no_escalation(self, _avail):
         # The cheap/free tier settling it means the pricier tiers are never
         # called — the cost win of the priority order.
         mock_gemma = MagicMock(return_value=ALLOW_SCORE)
-        mock_gemini = MagicMock(return_value=ALLOW_SCORE)
+        mock_mistral = MagicMock(return_value=ALLOW_SCORE)
         mock_openai = MagicMock(return_value=ALLOW_SCORE)
-        with patch.dict(_TEXT_DISPATCH, {API_GEMMA: mock_gemma, API_GEMINI: mock_gemini, API_OPENAI: mock_openai}):
+        with patch.dict(_TEXT_DISPATCH, {API_GEMMA: mock_gemma, API_MISTRAL: mock_mistral, API_OPENAI: mock_openai}):
             self.assertTrue(is_text_positive("nice text"))
         mock_gemma.assert_called_once()
-        mock_gemini.assert_not_called()
+        mock_mistral.assert_not_called()
         mock_openai.assert_not_called()
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI, API_OPENAI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL, API_OPENAI])
     def test_text_cascade_first_rejects_no_escalation_not_appealable(self, _avail):
         mock_gemma = MagicMock(return_value=REJECT_SCORE)
-        mock_gemini = MagicMock(return_value=ALLOW_SCORE)
+        mock_mistral = MagicMock(return_value=ALLOW_SCORE)
         mock_openai = MagicMock(return_value=ALLOW_SCORE)
-        with patch.dict(_TEXT_DISPATCH, {API_GEMMA: mock_gemma, API_GEMINI: mock_gemini, API_OPENAI: mock_openai}):
+        with patch.dict(_TEXT_DISPATCH, {API_GEMMA: mock_gemma, API_MISTRAL: mock_mistral, API_OPENAI: mock_openai}):
             result = is_text_positive("bad text")
         self.assertFalse(result)
         self.assertFalse(result.appealable)
-        mock_gemini.assert_not_called()
+        mock_mistral.assert_not_called()
         mock_openai.assert_not_called()
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI, API_OPENAI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL, API_OPENAI])
     def test_text_cascade_middle_then_second_allows(self, _avail):
         mock_gemma = MagicMock(return_value=MIDDLE_SCORE)
-        mock_gemini = MagicMock(return_value=ALLOW_SCORE)
+        mock_mistral = MagicMock(return_value=ALLOW_SCORE)
         mock_openai = MagicMock(return_value=REJECT_SCORE)
-        with patch.dict(_TEXT_DISPATCH, {API_GEMMA: mock_gemma, API_GEMINI: mock_gemini, API_OPENAI: mock_openai}):
+        with patch.dict(_TEXT_DISPATCH, {API_GEMMA: mock_gemma, API_MISTRAL: mock_mistral, API_OPENAI: mock_openai}):
             self.assertTrue(is_text_positive("some text"))
         mock_openai.assert_not_called()
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI, API_OPENAI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL, API_OPENAI])
     def test_text_cascade_middle_then_reject_then_third_allows(self, _avail):
         mock_gemma = MagicMock(return_value=MIDDLE_SCORE)
-        mock_gemini = MagicMock(return_value=REJECT_SCORE)
+        mock_mistral = MagicMock(return_value=REJECT_SCORE)
         mock_openai = MagicMock(return_value=ALLOW_SCORE)
-        with patch.dict(_TEXT_DISPATCH, {API_GEMMA: mock_gemma, API_GEMINI: mock_gemini, API_OPENAI: mock_openai}):
+        with patch.dict(_TEXT_DISPATCH, {API_GEMMA: mock_gemma, API_MISTRAL: mock_mistral, API_OPENAI: mock_openai}):
             self.assertTrue(is_text_positive("some text"))
         mock_openai.assert_called_once()
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI, API_OPENAI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL, API_OPENAI])
     def test_text_cascade_third_middle_rejected_but_appealable(self, _avail):
         mock_gemma = MagicMock(return_value=MIDDLE_SCORE)
-        mock_gemini = MagicMock(return_value=MIDDLE_SCORE)
+        mock_mistral = MagicMock(return_value=MIDDLE_SCORE)
         mock_openai = MagicMock(return_value=MIDDLE_SCORE)
-        with patch.dict(_TEXT_DISPATCH, {API_GEMMA: mock_gemma, API_GEMINI: mock_gemini, API_OPENAI: mock_openai}):
+        with patch.dict(_TEXT_DISPATCH, {API_GEMMA: mock_gemma, API_MISTRAL: mock_mistral, API_OPENAI: mock_openai}):
             result = is_text_positive("some text")
         self.assertFalse(result)
         self.assertTrue(result.appealable)
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI, API_OPENAI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL, API_OPENAI])
     def test_text_cascade_third_reject_not_appealable(self, _avail):
         mock_gemma = MagicMock(return_value=MIDDLE_SCORE)
-        mock_gemini = MagicMock(return_value=REJECT_SCORE)
+        mock_mistral = MagicMock(return_value=REJECT_SCORE)
         mock_openai = MagicMock(return_value=REJECT_SCORE)
-        with patch.dict(_TEXT_DISPATCH, {API_GEMMA: mock_gemma, API_GEMINI: mock_gemini, API_OPENAI: mock_openai}):
+        with patch.dict(_TEXT_DISPATCH, {API_GEMMA: mock_gemma, API_MISTRAL: mock_mistral, API_OPENAI: mock_openai}):
             result = is_text_positive("some text")
         self.assertFalse(result)
         self.assertFalse(result.appealable)
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL])
     def test_text_cascade_two_tiers_second_middle_no_third_rejected_appealable(self, _avail):
         mock_gemma = MagicMock(return_value=MIDDLE_SCORE)
-        mock_gemini = MagicMock(return_value=MIDDLE_SCORE)
-        with patch.dict(_TEXT_DISPATCH, {API_GEMMA: mock_gemma, API_GEMINI: mock_gemini}):
+        mock_mistral = MagicMock(return_value=MIDDLE_SCORE)
+        with patch.dict(_TEXT_DISPATCH, {API_GEMMA: mock_gemma, API_MISTRAL: mock_mistral}):
             result = is_text_positive("some text")
         self.assertFalse(result)
         self.assertTrue(result.appealable)
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL])
     def test_text_cascade_two_tiers_second_reject_no_third_rejected_not_appealable(self, _avail):
         mock_gemma = MagicMock(return_value=MIDDLE_SCORE)
-        mock_gemini = MagicMock(return_value=REJECT_SCORE)
-        with patch.dict(_TEXT_DISPATCH, {API_GEMMA: mock_gemma, API_GEMINI: mock_gemini}):
+        mock_mistral = MagicMock(return_value=REJECT_SCORE)
+        with patch.dict(_TEXT_DISPATCH, {API_GEMMA: mock_gemma, API_MISTRAL: mock_mistral}):
             result = is_text_positive("some text")
         self.assertFalse(result)
         self.assertFalse(result.appealable)
@@ -399,11 +399,11 @@ class TestClassifiers(PositiveOnlySocialTestCase):
         self.assertIsNone(result.reason_code)
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI, API_OPENAI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL, API_OPENAI])
     def test_rejection_reason_majority_wins(self, _avail):
         mocks = {
             API_GEMMA: MagicMock(return_value=(MIDDLE_SCORE, 2)),
-            API_GEMINI: MagicMock(return_value=(REJECT_SCORE, 5)),
+            API_MISTRAL: MagicMock(return_value=(REJECT_SCORE, 5)),
             API_OPENAI: MagicMock(return_value=(REJECT_SCORE, 5)),
         }
         with patch.dict(_TEXT_DISPATCH, mocks):
@@ -412,11 +412,11 @@ class TestClassifiers(PositiveOnlySocialTestCase):
         self.assertEqual(result.reason_code, 'hate_speech')
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI, API_OPENAI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL, API_OPENAI])
     def test_rejection_reason_tie_broken_by_decisive_ai(self, _avail):
         mocks = {
             API_GEMMA: MagicMock(return_value=(MIDDLE_SCORE, 2)),
-            API_GEMINI: MagicMock(return_value=(MIDDLE_SCORE, 6)),
+            API_MISTRAL: MagicMock(return_value=(MIDDLE_SCORE, 6)),
             API_OPENAI: MagicMock(return_value=(MIDDLE_SCORE, 6)),
         }
         with patch.dict(_TEXT_DISPATCH, mocks):
@@ -426,13 +426,13 @@ class TestClassifiers(PositiveOnlySocialTestCase):
         self.assertEqual(result.reason_code, 'harassment')
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI, API_OPENAI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL, API_OPENAI])
     def test_rejection_reason_single_citation_wins(self, _avail):
         # When only one AI cites a rule, that rule is the reason even though
         # the others scored without citing anything.
         mocks = {
             API_GEMMA: MagicMock(return_value=(MIDDLE_SCORE, None)),
-            API_GEMINI: MagicMock(return_value=(MIDDLE_SCORE, 7)),
+            API_MISTRAL: MagicMock(return_value=(MIDDLE_SCORE, 7)),
             API_OPENAI: MagicMock(return_value=(MIDDLE_SCORE, None)),
         }
         with patch.dict(_TEXT_DISPATCH, mocks):
@@ -451,13 +451,13 @@ class TestClassifiers(PositiveOnlySocialTestCase):
     # ------------------------------------------------------------------ #
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL])
     def test_text_cascade_errored_api_is_skipped(self, _avail):
         mock_gemma = MagicMock(side_effect=Exception("boom"))
-        mock_gemini = MagicMock(return_value=ALLOW_SCORE)
-        with patch.dict(_TEXT_DISPATCH, {API_GEMMA: mock_gemma, API_GEMINI: mock_gemini}):
+        mock_mistral = MagicMock(return_value=ALLOW_SCORE)
+        with patch.dict(_TEXT_DISPATCH, {API_GEMMA: mock_gemma, API_MISTRAL: mock_mistral}):
             self.assertTrue(is_text_positive("some text"))
-        mock_gemini.assert_called_once()
+        mock_mistral.assert_called_once()
 
     @patch.dict(os.environ, {}, clear=True)
     @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA])
@@ -482,7 +482,7 @@ class TestClassifiers(PositiveOnlySocialTestCase):
     # ------------------------------------------------------------------ #
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL])
     def test_result_names_the_deciding_tier(self, _avail):
         with patch.dict(_TEXT_DISPATCH, {API_GEMMA: MagicMock(return_value=ALLOW_SCORE)}):
             result = is_text_positive("I am happy")
@@ -490,40 +490,40 @@ class TestClassifiers(PositiveOnlySocialTestCase):
         self.assertEqual(result.decided_by, API_GEMMA)
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI, API_OPENAI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL, API_OPENAI])
     def test_escalation_records_every_consulted_tier_and_the_last_as_decider(self, _avail):
         with patch.dict(_TEXT_DISPATCH, {API_GEMMA: MagicMock(return_value=MIDDLE_SCORE),
-                                         API_GEMINI: MagicMock(return_value=ALLOW_SCORE)}):
+                                         API_MISTRAL: MagicMock(return_value=ALLOW_SCORE)}):
             result = is_text_positive("some text")
-        self.assertEqual(result.consulted, [API_GEMMA, API_GEMINI])
-        self.assertEqual(result.decided_by, API_GEMINI)
+        self.assertEqual(result.consulted, [API_GEMMA, API_MISTRAL])
+        self.assertEqual(result.decided_by, API_MISTRAL)
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL])
     def test_an_errored_tier_counts_as_consulted_but_never_decides(self, _avail):
         with patch.dict(_TEXT_DISPATCH, {API_GEMMA: MagicMock(side_effect=Exception("boom")),
-                                         API_GEMINI: MagicMock(return_value=REJECT_SCORE)}):
+                                         API_MISTRAL: MagicMock(return_value=REJECT_SCORE)}):
             result = is_text_positive("some text")
-        self.assertEqual(result.consulted, [API_GEMMA, API_GEMINI])
-        self.assertEqual(result.decided_by, API_GEMINI)
+        self.assertEqual(result.consulted, [API_GEMMA, API_MISTRAL])
+        self.assertEqual(result.decided_by, API_MISTRAL)
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL])
     def test_an_exhausted_cascade_is_decided_by_its_last_scorer(self, _avail):
         with patch.dict(_TEXT_DISPATCH, {API_GEMMA: MagicMock(return_value=MIDDLE_SCORE),
-                                         API_GEMINI: MagicMock(return_value=MIDDLE_SCORE)}):
+                                         API_MISTRAL: MagicMock(return_value=MIDDLE_SCORE)}):
             result = is_text_positive("some text")
         self.assertFalse(result)
-        self.assertEqual(result.decided_by, API_GEMINI)
+        self.assertEqual(result.decided_by, API_MISTRAL)
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL])
     def test_a_provider_failure_has_no_decider(self, _avail):
         with patch.dict(_TEXT_DISPATCH, {API_GEMMA: MagicMock(side_effect=Exception("boom")),
-                                         API_GEMINI: MagicMock(side_effect=Exception("boom"))}):
+                                         API_MISTRAL: MagicMock(side_effect=Exception("boom"))}):
             result = is_text_positive("some text")
         self.assertTrue(result.provider_failure)
-        self.assertEqual(result.consulted, [API_GEMMA, API_GEMINI])
+        self.assertEqual(result.consulted, [API_GEMMA, API_MISTRAL])
         self.assertIsNone(result.decided_by)
 
     @patch.dict(os.environ, {"TESTING": "True"}, clear=True)
@@ -533,7 +533,7 @@ class TestClassifiers(PositiveOnlySocialTestCase):
         self.assertIsNone(result.decided_by)
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL])
     def test_text_classifier_honors_a_caller_supplied_order(self, mock_avail):
         """A round of re-review passes its own order; the default order is
         not consulted at all, and the first tier in the given order leads."""
@@ -555,20 +555,20 @@ class TestClassifiers(PositiveOnlySocialTestCase):
         self.assertTrue(result.provider_failure)
 
     @patch.dict(os.environ, _AWS_KEYS, clear=True)
-    @patch(_IMAGE_AVAILABLE, return_value=[API_GEMMA, API_GEMINI])
+    @patch(_IMAGE_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL])
     @patch('user_system.classifiers.image_classifier.boto3')
     def test_image_classifier_honors_a_caller_supplied_order(self, mock_boto3, mock_avail):
         mock_s3 = MagicMock()
         mock_s3.get_object.return_value = {'Body': BytesIO(_make_fake_image_bytes())}
         mock_boto3.client.return_value = mock_s3
         mock_gemma = MagicMock(return_value=ALLOW_SCORE)
-        mock_gemini = MagicMock(return_value=ALLOW_SCORE)
-        with patch.dict(_IMAGE_DISPATCH, {API_GEMMA: mock_gemma, API_GEMINI: mock_gemini}):
+        mock_mistral = MagicMock(return_value=ALLOW_SCORE)
+        with patch.dict(_IMAGE_DISPATCH, {API_GEMMA: mock_gemma, API_MISTRAL: mock_mistral}):
             result = is_image_positive("https://fake_bucket.s3.amazonaws.com/image.png",
-                                       available_apis=[API_GEMINI, API_GEMMA])
+                                       available_apis=[API_MISTRAL, API_GEMMA])
         self.assertTrue(result)
-        self.assertEqual(result.consulted, [API_GEMINI])
-        self.assertEqual(result.decided_by, API_GEMINI)
+        self.assertEqual(result.consulted, [API_MISTRAL])
+        self.assertEqual(result.decided_by, API_MISTRAL)
         mock_gemma.assert_not_called()
         mock_avail.assert_not_called()
 
@@ -661,7 +661,7 @@ class TestClassifiers(PositiveOnlySocialTestCase):
     # ------------------------------------------------------------------ #
 
     @patch.dict(os.environ, _AWS_KEYS, clear=True)
-    @patch(_IMAGE_AVAILABLE, return_value=[API_GEMMA, API_GEMINI, API_OPENAI])
+    @patch(_IMAGE_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL, API_OPENAI])
     @patch("user_system.classifiers.image_classifier.boto3")
     def test_image_cascade_first_allows_no_escalation(self, mock_boto3, _avail):
         mock_s3 = MagicMock()
@@ -671,16 +671,16 @@ class TestClassifiers(PositiveOnlySocialTestCase):
         mock_s3.get_object.return_value = {'Body': mock_body}
 
         mock_gemma = MagicMock(return_value=ALLOW_SCORE)
-        mock_gemini = MagicMock(return_value=ALLOW_SCORE)
+        mock_mistral = MagicMock(return_value=ALLOW_SCORE)
         mock_openai = MagicMock(return_value=ALLOW_SCORE)
-        with patch.dict(_IMAGE_DISPATCH, {API_GEMMA: mock_gemma, API_GEMINI: mock_gemini, API_OPENAI: mock_openai}):
+        with patch.dict(_IMAGE_DISPATCH, {API_GEMMA: mock_gemma, API_MISTRAL: mock_mistral, API_OPENAI: mock_openai}):
             self.assertTrue(is_image_positive("img.png"))
         mock_gemma.assert_called_once()
-        mock_gemini.assert_not_called()
+        mock_mistral.assert_not_called()
         mock_openai.assert_not_called()
 
     @patch.dict(os.environ, _AWS_KEYS, clear=True)
-    @patch(_IMAGE_AVAILABLE, return_value=[API_GEMMA, API_GEMINI, API_OPENAI])
+    @patch(_IMAGE_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL, API_OPENAI])
     @patch("user_system.classifiers.image_classifier.boto3")
     def test_image_cascade_middle_then_reject_then_reject_not_appealable(self, mock_boto3, _avail):
         mock_s3 = MagicMock()
@@ -690,9 +690,9 @@ class TestClassifiers(PositiveOnlySocialTestCase):
         mock_s3.get_object.return_value = {'Body': mock_body}
 
         mock_gemma = MagicMock(return_value=MIDDLE_SCORE)
-        mock_gemini = MagicMock(return_value=REJECT_SCORE)
+        mock_mistral = MagicMock(return_value=REJECT_SCORE)
         mock_openai = MagicMock(return_value=REJECT_SCORE)
-        with patch.dict(_IMAGE_DISPATCH, {API_GEMMA: mock_gemma, API_GEMINI: mock_gemini, API_OPENAI: mock_openai}):
+        with patch.dict(_IMAGE_DISPATCH, {API_GEMMA: mock_gemma, API_MISTRAL: mock_mistral, API_OPENAI: mock_openai}):
             result = is_image_positive("img.png")
         self.assertFalse(result)
         self.assertFalse(result.appealable)
@@ -870,44 +870,44 @@ class TestClassifiers(PositiveOnlySocialTestCase):
         self.assertIn('"hello"', formatted)
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI, API_OPENAI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL, API_OPENAI])
     def test_each_text_tier_is_told_which_line_of_defense_it_is(self, _avail):
         mocks = {api: MagicMock(return_value=MIDDLE_SCORE)
-                 for api in (API_GEMMA, API_GEMINI, API_OPENAI)}
+                 for api in (API_GEMMA, API_MISTRAL, API_OPENAI)}
         with patch.dict(_TEXT_DISPATCH, mocks):
             is_text_positive("ambiguous text")
-        for stage, api in enumerate((API_GEMMA, API_GEMINI, API_OPENAI), start=1):
+        for stage, api in enumerate((API_GEMMA, API_MISTRAL, API_OPENAI), start=1):
             mocks[api].assert_called_once_with(
                 "ambiguous text", classifier_prompt(TEXT_CLASSIFIER_PROMPT, stage))
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL])
     def test_a_skipped_tier_does_not_consume_a_stage(self, _avail):
         # Stage is the reviewer's position among the scores that *counted*, not
         # its index in the cascade order: the decision rules key on that same
         # number, so a tier that errors must leave the next one as stage 1.
-        mock_gemini = MagicMock(return_value=ALLOW_SCORE)
+        mock_mistral = MagicMock(return_value=ALLOW_SCORE)
         with patch.dict(_TEXT_DISPATCH, {API_GEMMA: MagicMock(side_effect=Exception("boom")),
-                                         API_GEMINI: mock_gemini}):
+                                         API_MISTRAL: mock_mistral}):
             self.assertTrue(is_text_positive("I am happy"))
-        mock_gemini.assert_called_once_with(
+        mock_mistral.assert_called_once_with(
             "I am happy", classifier_prompt(TEXT_CLASSIFIER_PROMPT, 1))
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI, API_OPENAI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL, API_OPENAI])
     def test_an_unparseable_tier_does_not_consume_a_stage(self, _avail):
         # Same rule for a tier that answers but unusably (None score): the next
         # tier inherits the stage it failed to fill.
         mock_openai = MagicMock(return_value=ALLOW_SCORE)
         with patch.dict(_TEXT_DISPATCH, {API_GEMMA: MagicMock(return_value=MIDDLE_SCORE),
-                                         API_GEMINI: MagicMock(return_value=None),
+                                         API_MISTRAL: MagicMock(return_value=None),
                                          API_OPENAI: mock_openai}):
             self.assertTrue(is_text_positive("ambiguous text"))
         mock_openai.assert_called_once_with(
             "ambiguous text", classifier_prompt(TEXT_CLASSIFIER_PROMPT, 2))
 
     @patch.dict(os.environ, _AWS_KEYS, clear=True)
-    @patch(_IMAGE_AVAILABLE, return_value=[API_GEMMA, API_GEMINI])
+    @patch(_IMAGE_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL])
     @patch("user_system.classifiers.image_classifier.boto3")
     def test_each_image_tier_is_told_which_line_of_defense_it_is(self, mock_boto3, _avail):
         mock_s3 = MagicMock()
@@ -916,10 +916,10 @@ class TestClassifiers(PositiveOnlySocialTestCase):
         mock_body.read.return_value = _make_fake_image_bytes()
         mock_s3.get_object.return_value = {'Body': mock_body}
 
-        mocks = {api: MagicMock(return_value=MIDDLE_SCORE) for api in (API_GEMMA, API_GEMINI)}
+        mocks = {api: MagicMock(return_value=MIDDLE_SCORE) for api in (API_GEMMA, API_MISTRAL)}
         with patch.dict(_IMAGE_DISPATCH, mocks):
             is_image_positive("some_image.png")
-        for stage, api in enumerate((API_GEMMA, API_GEMINI), start=1):
+        for stage, api in enumerate((API_GEMMA, API_MISTRAL), start=1):
             self.assertEqual(mocks[api].call_args[0][1],
                              classifier_prompt(IMAGE_CLASSIFIER_PROMPT, stage))
 
@@ -989,14 +989,14 @@ class TestClassifiers(PositiveOnlySocialTestCase):
                              msg=f"Stage 3 flattens the appealability distinction: {claim!r}")
 
     @patch.dict(os.environ, {}, clear=True)
-    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_GEMINI, API_OPENAI])
+    @patch(_TEXT_AVAILABLE, return_value=[API_GEMMA, API_MISTRAL, API_OPENAI])
     def test_stage_three_middle_is_appealable_but_reject_zone_is_not(self, _avail):
         # The behaviour the stage-3 wording has to stay honest about.
         for third_score, expected_appealable in ((MIDDLE_SCORE, True), (REJECT_SCORE, False)):
             with self.subTest(third_score=third_score):
                 with patch.dict(_TEXT_DISPATCH, {
                     API_GEMMA: MagicMock(return_value=MIDDLE_SCORE),
-                    API_GEMINI: MagicMock(return_value=MIDDLE_SCORE),
+                    API_MISTRAL: MagicMock(return_value=MIDDLE_SCORE),
                     API_OPENAI: MagicMock(return_value=third_score),
                 }):
                     result = is_text_positive("borderline text")

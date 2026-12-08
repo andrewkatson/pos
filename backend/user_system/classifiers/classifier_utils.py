@@ -20,36 +20,41 @@ logger = logging.getLogger(__name__)
 # swapped via env without a code change. All four defaults are vision-capable,
 # so the same tiers serve both the text and image cascades.
 API_GEMMA = 'gemma'
-API_GEMINI = 'gemini'
 API_OPENAI = 'openai'
 API_CLAUDE = 'claude'
+# Until issue #636 the 4th tier was `gemini` (google/gemini-3.1-flash-lite). Old
+# content rows can still list 'gemini' in their model-chain fields; model_chain
+# only ever orders the tiers that exist now, so those stale entries are ignored.
+API_MISTRAL = 'mistral'
 
 # Priority order: cheapest first, most expensive last, by OpenRouter's
 # per-token price for each tier's default model (see _DEFAULT_MODELS). Re-check
-# this whenever the defaults change. As of November 2026 (issue #618):
-#   gemma  (Gemma 4 26B)           ~$0.07 in / $0.23 out per million tokens
-#   openai (GPT-6 Luna)            ~$0.10 / $0.50
-#   claude (Claude Haiku 5.5)      ~$0.10 / $0.50
-#   gemini (Gemini 3.1 Flash Lite) ~$0.25 / $1.50
+# this whenever the defaults change. As of December 2026 (issues #618, #636):
+#   gemma   (Gemma 4 26B)           ~$0.07 in / $0.23 out per million tokens
+#   openai  (GPT-6 Luna)            ~$0.10 / $0.50
+#   claude  (Claude Haiku 5.5)      ~$0.10 / $0.50
+#   mistral (Mistral Small 4)       ~$0.15 / $0.60
 # GPT-6 Luna and Haiku 5.5 cost the same, so they keep their old relative order.
 # Until #618 the order was gemma, gemini, openai, claude, back when Claude was
-# by far the priciest tier.
+# by far the priciest tier. Issue #636 replaced the Gemini tier with Mistral
+# (see the ZDR note above _DEFAULT_MODELS); it is still the priciest, so it
+# kept the last slot.
 #
 # NOTE: classify_with_thresholds consults at most THREE tiers (it decides by the
 # 3rd usable score), so on the normal path where the first three tiers all
-# return a usable score, the 4th tier (now Gemini) is never called. That makes
+# return a usable score, the 4th tier (now Mistral) is never called. That makes
 # the 4th tier a genuine *last resort*, reached only when one of the cheaper
 # tiers yields no usable score (an error or an unparseable response) and is
 # skipped — never adding a 4th vote on top of three good ones. Reorder this
 # tuple to change which tier is the fallback.
-CASCADE_ORDER = (API_GEMMA, API_OPENAI, API_CLAUDE, API_GEMINI)
+CASCADE_ORDER = (API_GEMMA, API_OPENAI, API_CLAUDE, API_MISTRAL)
 
 # Default OpenRouter model ID per tier. Override any one of them with the env
 # var OPENROUTER_MODEL_<TIER> (e.g. OPENROUTER_MODEL_GEMMA) to switch models
 # without touching code.
 #
-# Defaults last refreshed against OpenRouter's model catalog in November 2026
-# (issue #618). Every default is vision-capable, so the same tiers serve both
+# Defaults last refreshed against OpenRouter's model catalog in December 2026
+# (issues #618, #636). Every default is vision-capable, so the same tiers serve both
 # the text and image cascades.
 #
 # Don't use `:free` slugs here: OpenRouter rate-limits free variants and pulls
@@ -66,15 +71,17 @@ CASCADE_ORDER = (API_GEMMA, API_OPENAI, API_CLAUDE, API_GEMINI)
 # _OPENROUTER_REQUEST_OPTIONS below): every call enforces ZDR, so a model with
 # none cannot be routed and its tier fails on every call. Check
 # https://openrouter.ai/api/v1/endpoints/zdr for the model's `model_id`. As of
-# December 2026 (issue #636) all four defaults have ZDR endpoints. Gemini 3.1
-# Flash Lite is served only through Google Vertex endpoints marked
-# `safety_retention`, so it becomes unreachable if the OpenRouter account is
-# switched to strict "ZDR only" (no Safety Retention).
+# December 2026 (issue #636) all four defaults have ZDR endpoints, and each has
+# at least one with `safety_retention: false`, so the cascade keeps working if
+# the OpenRouter account is switched to strict "ZDR only". Prefer models that
+# keep that property. No Gemini model qualifies: every Gemini runs only on
+# Google Vertex, whose endpoints all require Safety Retention. That is why the
+# old `gemini` tier was replaced with Mistral Small 4 (served by Mistral itself).
 _DEFAULT_MODELS = {
-    API_GEMMA:  'google/gemma-4-26b-a4b-it',
-    API_GEMINI: 'google/gemini-3.1-flash-lite',
-    API_OPENAI: 'openai/gpt-6-luna',
-    API_CLAUDE: 'anthropic/claude-haiku-5.5',
+    API_GEMMA:   'google/gemma-4-26b-a4b-it',
+    API_OPENAI:  'openai/gpt-6-luna',
+    API_CLAUDE:  'anthropic/claude-haiku-5.5',
+    API_MISTRAL: 'mistralai/mistral-small-2603',
 }
 
 # OpenRouter-specific request fields sent (as extra_body) on every call, text
@@ -90,7 +97,9 @@ _DEFAULT_MODELS = {
 # why the defaults above must not be one.
 #
 # `provider.zdr` (issue #636): route only to Zero Data Retention endpoints, so
-# no provider stores the user content we send. OpenRouter's terms now reject
+# providers don't keep the user content we send. Unless the account is set to
+# strict "ZDR only", that includes Safety Retention endpoints, which may keep
+# requests briefly for abuse monitoring. OpenRouter's terms now reject
 # requests without it. The flag only ever narrows routing, and it is OR-ed with
 # the account's privacy settings, so it cannot weaken a stricter account-level
 # policy. A model with no ZDR endpoint cannot be served at all, which is why

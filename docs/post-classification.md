@@ -10,22 +10,23 @@ All non-prefilter classifier calls go through **OpenRouter** (issue #393), an
 OpenAI-compatible gateway reached with a single `OPENROUTER_API_KEY`. The
 cascade consults models in a fixed priority order, cheapest first by
 OpenRouter's per-token price: `gemma`, then `openai` (ChatGPT), then `claude`,
-with `gemini` (now the priciest default) only as a last resort. Clear content is
+with `mistral` (Mistral Small 4, the priciest default) only as a last resort. Clear content is
 usually settled by the cheapest tier and only ambiguous content escalates to
 the others. The cascade decides by the third usable score, so on the normal path
 only the first three tiers are consulted. The fourth tier is a genuine last
 resort, reached only when a cheaper tier returns no usable score (an error or
 unparseable response). Until issue #618 the order was `gemma`, `gemini`,
 `openai`, `claude`. It changed because the new defaults' prices changed, so
-re-check it whenever the defaults change. The model behind
-each tier is overridable per deploy via `OPENROUTER_MODEL_GEMMA` / `_GEMINI` /
-`_OPENAI` / `_CLAUDE` (see
+re-check it whenever the defaults change. Issue #636 replaced the `gemini` tier
+with `mistral` (see Zero Data Retention below). The model behind
+each tier is overridable per deploy via `OPENROUTER_MODEL_GEMMA` / `_OPENAI` /
+`_CLAUDE` / `_MISTRAL` (see
 `backend/user_system/classifiers/classifier_utils.py`), so swapping models is a
 config change, not a code change.
 
-The defaults (refreshed in issue #618) are `google/gemma-4-26b-a4b-it`,
-`google/gemini-3.1-flash-lite`, `openai/gpt-6-luna` and
-`anthropic/claude-haiku-5.5`. All four accept images, so the text and image
+The defaults (refreshed in issues #618 and #636) are
+`google/gemma-4-26b-a4b-it`, `openai/gpt-6-luna`,
+`anthropic/claude-haiku-5.5` and `mistralai/mistral-small-2603`. All four accept images, so the text and image
 cascades use the same tiers. Every call asks OpenRouter to turn reasoning off
 (`reasoning: {effort: "none"}`). Reasoning tokens count against the
 16-token reply budget, so a model that thinks by default would often return an
@@ -41,16 +42,23 @@ privacy settings, so it can't weaken a stricter account policy. A model with no
 ZDR endpoint can't be served at all, so its tier would fail on every call. Any
 model you configure for a tier must appear in
 `https://openrouter.ai/api/v1/endpoints/zdr`. As of December 2026 all four
-defaults do. Gemini 3.1 Flash Lite is served only by Google Vertex endpoints
-marked `safety_retention` (kept briefly for abuse monitoring), so the `gemini`
-tier becomes unreachable if the account is switched to strict "ZDR only".
+defaults do, and each has at least one endpoint with `safety_retention: false`.
+Safety Retention endpoints may keep requests briefly for abuse monitoring, and
+OpenRouter skips them if the account is set to strict "ZDR only", so the
+cascade keeps all four tiers even then. Prefer models that keep this property.
+No Gemini model has it, because every Gemini runs only on Google Vertex and
+Vertex requires Safety Retention. That is why the old `gemini` tier
+(`google/gemini-3.1-flash-lite`) was replaced with `mistral`. Content rows
+classified before the swap can still list `gemini` in their
+model chain fields (described below). The chain ignores tiers that no longer
+exist, so the new `mistral` tier counts as fresh for that content.
 Because ZDR excludes some hosts, a model may run on a host other than its
 vendor's own API. Claude, for example, runs on Google Vertex or Amazon Bedrock.
 
 **The privacy policy names these providers** (issue #617): it tells users that
 the content they submit — captions, images, comments, username, bio, profile
-photo and interests — goes to Google (Gemma, Gemini), OpenAI (ChatGPT) and
-Anthropic (Claude) via OpenRouter. Each request carries only the content and
+photo and interests — goes to Google (Gemma), OpenAI (ChatGPT), Anthropic
+(Claude) and Mistral AI (Mistral) via OpenRouter. Each request carries only the content and
 the prompt, so account fields (email, password, date of birth, IP address) are
 never attached — but the content goes unredacted, so the policy says any
 personal information a user writes into it is sent too, and that a Google
@@ -58,7 +66,9 @@ sign-up's generated username (built from the email local part, see
 [Authentication](authentication.md#signing-in-with-google)) is classified the
 same way. Pointing a tier at a model from a different provider, or sending a new
 kind of user data to the cascade, means updating the policy text in all three
-clients (see [Accounts](accounts.md#terms-of-service-issue-493)).
+clients and bumping `POLICY_VERSION` on every surface, so members are asked to
+accept the new text (see [Accounts](accounts.md#terms-of-service-issue-493)).
+Issue #636 did this when Mistral replaced Gemini (version `2026-12-08`).
 
 Each model is also told **which line of defense it is** (issue #491), because
 the three stages do not carry equal weight: a clear rejection from the *first*
