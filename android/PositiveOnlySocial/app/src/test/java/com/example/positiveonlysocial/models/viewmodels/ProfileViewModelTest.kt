@@ -617,6 +617,29 @@ class ProfileViewModelTest {
     }
 
     @Test
+    fun `a missed rename does not claim a profile under the stale name`() = runTest {
+        // This device missed A -> B -> C: it still holds "testuser" (A), which
+        // now belongs to someone else, and loads their profile as if it were
+        // its own. The launch sync then reports C, with B as the held name.
+        whenever(api.getPostsForUser(any(), any(), any())).thenReturn(Response.success(emptyList()))
+        whenever(api.getProfileDetails("token123", "testuser")).thenReturn(
+            Response.success(ProfileDetailsResponse("testuser", 0, 0, 0, false))
+        )
+        viewModel.fetchProfile("testuser")
+        advanceUntilIdle()
+
+        whenever(keychainHelper.load(any<Class<UserSession>>(), any(), any()))
+            .thenReturn(mockUserSession.copy(username = "name_c_now"))
+        com.example.positiveonlysocial.util.SessionEvents.usernameChanged(
+            "name_c_now", "name_b_held", System.currentTimeMillis() + 86_400_000L
+        )
+        advanceUntilIdle()
+
+        assertFalse(viewModel.isOwnProfile.value)
+        assertEquals("testuser", viewModel.profileDetails.value?.username)
+    }
+
+    @Test
     fun `a former name past its hold no longer counts as yours`() = runTest {
         whenever(api.getPostsForUser(any(), any(), any())).thenReturn(Response.success(emptyList()))
         whenever(api.getProfileDetails("token123", "testuser")).thenReturn(

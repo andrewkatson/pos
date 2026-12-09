@@ -225,7 +225,12 @@ class ProfileViewModel: ObservableObject {
             heldFormerUsernames[formerUsername] = formerUsernameHeldUntil
         }
         heldFormerUsernames[username] = nil
-        if profileDetails?.username == previous {
+        // Relabel only when the server confirms the name this device had is the
+        // one still held for the account. After renames missed here (A -> B -> C)
+        // the held name is B, and A — and a profile loaded under it — may
+        // belong to someone else by now.
+        if formerUsername == previous, let formerUsernameHeldUntil, formerUsernameHeldUntil > Date(),
+           profileDetails?.username == previous {
             profileDetails?.username = username
         }
         currentLoggedInUsername = username

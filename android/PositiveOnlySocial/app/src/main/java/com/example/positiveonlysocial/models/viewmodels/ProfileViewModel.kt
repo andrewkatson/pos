@@ -246,9 +246,16 @@ class ProfileViewModel(
             heldFormerUsernames[held] = heldUntil
         }
         heldFormerUsernames.remove(change.username)
-        if (loadedUsername == previous) loadedUsername = change.username
-        _profileDetails.update { details ->
-            if (details != null && details.username == previous) details.copy(username = change.username) else details
+        // Relabel only when the server confirms the name this device had is the
+        // one still held for the account. After renames missed here (A -> B -> C)
+        // the held name is B, and A — and a profile loaded under it — may
+        // belong to someone else by now.
+        val previousStillHeld = held == previous && heldUntil != null && heldUntil > System.currentTimeMillis()
+        if (previousStillHeld) {
+            if (loadedUsername == previous) loadedUsername = change.username
+            _profileDetails.update { details ->
+                if (details != null && details.username == previous) details.copy(username = change.username) else details
+            }
         }
         recomputeOwnership(loadedUsername)
     }
