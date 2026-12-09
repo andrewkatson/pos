@@ -177,8 +177,12 @@ class ProfileViewModel: ObservableObject {
     private let statusPollMaxPosts = 3
 
     let user: User // The user this profile is for
-    // The logged-in user's username, loaded once at init for own-profile detection.
-    private let currentLoggedInUsername: String?
+    // The logged-in user's username, for own-profile detection. Loaded at init
+    // and kept up to date with renames (`.usernameChanged`, issue #594), so a
+    // retained profile never compares against a name the account gave up.
+    @Published private(set) var currentLoggedInUsername: String?
+    // Listens for `.usernameChanged` to keep `currentLoggedInUsername` current.
+    private var usernameChangedCancellable: AnyCancellable?
 
     // Listens for `.postDeleted` so a post deleted from this grid (or from its
     // detail view) also disappears here, without reloading the whole list.
@@ -264,6 +268,16 @@ class ProfileViewModel: ObservableObject {
         self.keychainHelper = keychainHelper
         self.account = account
         self.currentLoggedInUsername = try? keychainHelper.load(UserSession.self, from: GVOAppConstants.keychainService, account: account)?.username
+
+        // A rename synced at launch or made in Settings while this profile is
+        // alive: `isOwnProfile` reads this, so ownership follows at once.
+        usernameChangedCancellable = notificationCenter.publisher(for: .usernameChanged)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] notification in
+                guard let self, let username = notification.object as? String,
+                      self.currentLoggedInUsername != nil else { return }
+                self.currentLoggedInUsername = username
+            }
 
         // Drop a deleted post from the grid rather than reloading it — the list
         // the user is looking at shouldn't reshuffle because of one deletion.

@@ -556,6 +556,25 @@ class ProfileViewModelTest {
     }
 
     @Test
+    fun `ownership follows a rename that lands after the profile loaded`() = runTest {
+        // The account was renamed elsewhere; the profile already reports the new
+        // name, but the stored session still holds "testuser" until the launch
+        // sync catches up and announces the rename (issue #594).
+        val mockProfile = ProfileDetailsResponse("renamed_user", 0, 0, 0, false)
+        whenever(api.getProfileDetails("token123", "testuser")).thenReturn(Response.success(mockProfile))
+        whenever(api.getPostsForUser("token123", "testuser", 0)).thenReturn(Response.success(emptyList()))
+
+        viewModel.fetchProfile("testuser")
+        advanceUntilIdle()
+        assertFalse(viewModel.isOwnProfile.value)
+
+        com.example.positiveonlysocial.util.SessionEvents.usernameChanged("renamed_user")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.isOwnProfile.value)
+    }
+
+    @Test
     fun `a delete while viewing another user's profile leaves the post count unchanged`() = runTest {
         // The session user ("testuser") is viewing someone else's profile
         // ("user1"). A user can only delete their own posts, so a delete event

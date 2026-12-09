@@ -17,6 +17,7 @@ import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
 import com.example.positiveonlysocial.data.uploader.ImageUploader
 import com.example.positiveonlysocial.util.PostEvents
+import com.example.positiveonlysocial.util.SessionEvents
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -207,6 +208,20 @@ class ProfileViewModel(
     // (follow request decisions, issue #96) knows which profile to reload.
     private var loadedUsername: String? = null
 
+    // The signed-in account's current name. Kept up to date with renames
+    // (issue #594), so ownership never compares against a name the account
+    // has since given up — whether the rename lands before, during or after a
+    // load.
+    private var sessionUsername: String? = null
+
+    /** Ownership from the current session name and, once loaded, the
+     * profile's own name (a link to a former handle resolves to the account
+     * under its current name). */
+    private fun recomputeOwnership(requestedUsername: String?) {
+        val profileUsername = _profileDetails.value?.username ?: requestedUsername ?: return
+        _isOwnProfile.value = isOwnUsername(sessionUsername.orEmpty(), profileUsername)
+    }
+
     // Bumped by every profile load and by the fail-closed privacy update (issue
     // #96). Each load remembers the generation it started in and drops its
     // results if a newer one has begun since, so a slow, older response can't
@@ -228,6 +243,14 @@ class ProfileViewModel(
     init {
         // Approving or denying follow requests changes the owner's request badge
         // and follower count; refresh their own profile when it happens.
+        // A rename synced or made while this profile is alive (issue #594).
+        viewModelScope.launch {
+            SessionEvents.usernameChanges.collect { change ->
+                if (sessionUsername == null) return@collect
+                sessionUsername = change.username
+                recomputeOwnership(loadedUsername)
+            }
+        }
         viewModelScope.launch {
             FollowRequestEvents.decisions.collect {
                 val username = loadedUsername
@@ -259,6 +282,7 @@ class ProfileViewModel(
                     return@launch
                 }
 
+                sessionUsername = userSession.username
                 _isOwnProfile.value = isOwnUsername(userSession.username, username)
                 loadedUsername = username
 
@@ -269,10 +293,10 @@ class ProfileViewModel(
                 if (generation != loadGeneration) return@launch
                 if (profileResponse.isSuccessful) {
                     val profile = profileResponse.body()
-                    // A link to a name you've since given up still resolves to
-                    // your account, under its current name (issue #594).
-                    _isOwnProfile.value = isOwnUsername(userSession.username, profile?.username ?: username)
                     _profileDetails.value = withSavedMood(profile, moodGen)
+                    // Against the current session name, not the one read when
+                    // this request started: a rename may have landed meanwhile.
+                    recomputeOwnership(username)
                     _awaitingRevalidation.value = false
                     _isFollowing.value = profile?.isFollowing ?: false
                     _followCategory.value = FollowCategory.from(profile?.followCategory)
@@ -337,6 +361,7 @@ class ProfileViewModel(
                     Log.e(TAG, "No active session found — cannot refresh profile")
                     return@launch
                 }
+                sessionUsername = userSession.username
 
                 val reportGen = reportStateGeneration
                 val moodGen = moodGeneration
@@ -345,10 +370,10 @@ class ProfileViewModel(
                 if (generation != loadGeneration) return@launch
                 if (profileResponse.isSuccessful) {
                     val profile = profileResponse.body()
-                    // A link to a name you've since given up still resolves to
-                    // your account, under its current name (issue #594).
-                    _isOwnProfile.value = isOwnUsername(userSession.username, profile?.username ?: username)
                     _profileDetails.value = withSavedMood(profile, moodGen)
+                    // Against the current session name, not the one read when
+                    // this request started: a rename may have landed meanwhile.
+                    recomputeOwnership(username)
                     _awaitingRevalidation.value = false
                     _isFollowing.value = profile?.isFollowing ?: false
                     _followCategory.value = FollowCategory.from(profile?.followCategory)
