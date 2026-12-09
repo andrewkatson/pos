@@ -302,7 +302,9 @@ function ProfileTab() {
           )}
         </div>
       ) : username ? (
-        <ProfileView username={username} isOwnProfile currentUsername={username} />
+        // Keyed so a startup username change remounts the view and discards
+        // requests still in flight for the old name, as ProfilePage does.
+        <ProfileView key={username} username={username} isOwnProfile currentUsername={username} />
       ) : (
         // No session username cached (the shell already bounces to login); render
         // a message rather than requesting a profile for an empty username.
