@@ -96,7 +96,13 @@ view models kept alive across tabs listen to. The website also refreshes the
 cache from `GET /me/` on startup and when Settings opens, so a rename made on
 another device catches up, and a view that rendered with the old name updates
 when the refresh lands (a startup response is dropped if the session or the
-cached name changed while it was in flight).
+cached name changed while it was in flight). iOS and Android do the same from
+the `GET /me/` they already make at launch for the privacy-policy check
+(`AuthenticationManager.syncUsername`): they rewrite the stored session and
+send the same rename event, under the same in-flight guard. A profile opened
+through a link to a name the account gave up resolves to the account under its
+current name, so every client decides "is this my profile?" from the loaded
+profile's username, not the handle in the link.
 
 Rows already on screen — and loads that started before the rename — still
 carry the old author name. Rather than refetch, each client remembers the names

@@ -603,7 +603,8 @@
 .profile-mood__chip--selected {
   background: #5ba4dc;
   border-color: #5ba4dc;
-  color: #ffffff;
+  /* Dark text: white on #5ba4dc is only 2.7:1; #111827 is 6.6:1 (WCAG AA). */
+  color: #111827;
 }
 
 .profile-mood__chip:disabled {

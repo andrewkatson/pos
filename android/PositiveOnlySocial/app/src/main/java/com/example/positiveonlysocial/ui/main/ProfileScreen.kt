@@ -315,6 +315,14 @@ fun ProfileBody(
     }
 
     LaunchedEffect(username) {
+        // Only the Profile tab's name ever changes under a live model: it follows
+        // the signed-in account's renames (issue #594). Unless the model already
+        // moved onto the new name (a confirmed rename), what it holds may be the
+        // old name's new owner's, so load afresh.
+        if (viewModel.hasLoadedOtherThan(username)) {
+            viewModel.retarget(username)
+            return@LaunchedEffect
+        }
         if (userPosts.isEmpty()) {
             viewModel.fetchUserPosts(username)
         }

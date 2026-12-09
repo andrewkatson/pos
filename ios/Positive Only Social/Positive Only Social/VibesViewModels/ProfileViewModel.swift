@@ -176,9 +176,24 @@ class ProfileViewModel: ObservableObject {
     /// on refresh.
     private let statusPollMaxPosts = 3
 
-    let user: User // The user this profile is for
-    // The logged-in user's username, loaded once at init for own-profile detection.
-    private let currentLoggedInUsername: String?
+    // The user this profile is for. Fixed, except on the Profile tab
+    // (`followsSignedInUser`), which follows the signed-in account's renames.
+    private(set) var user: User
+    // True for the Profile tab's model (`forCurrentUser`): it always shows the
+    // signed-in account, so a rename retargets it (issue #594). A profile
+    // pushed for a given name never changes whose it is.
+    private(set) var followsSignedInUser = false
+    // The logged-in user's username, for own-profile detection. Loaded at init
+    // and kept up to date with renames (`.usernameChanged`, issue #594), so a
+    // retained profile never compares against a name the account gave up.
+    @Published private(set) var currentLoggedInUsername: String?
+    // Listens for `.usernameChanged` to keep `currentLoggedInUsername` current.
+    private var usernameChangedCancellable: AnyCancellable?
+    // Names the account gave up while this profile was alive, with when the
+    // server says their hold ends. A response requested before a rename still
+    // carries the old name; it counts as yours only while the server holds
+    // that name for you, never after (someone else may take it).
+    private var heldFormerUsernames: [String: Date] = [:]
 
     // Listens for `.postDeleted` so a post deleted from this grid (or from its
     // detail view) also disappears here, without reloading the whole list.
@@ -196,9 +211,54 @@ class ProfileViewModel: ObservableObject {
     /// A missing session must never count as "own": `forCurrentUser` builds a
     /// `User(username: "")` when it can't load one, and an empty-to-empty
     /// comparison would otherwise silently claim an unknown profile as yours.
+    ///
+    /// Once the profile has loaded, its own username decides: a link to a name
+    /// you've since given up still resolves to your account, under its current
+    /// name (issue #594).
     var isOwnProfile: Bool {
         guard let currentLoggedInUsername, !currentLoggedInUsername.isEmpty else { return false }
-        return user.username == currentLoggedInUsername
+        let profileUsername = profileDetails?.username ?? user.username
+        if profileUsername == currentLoggedInUsername { return true }
+        guard let heldUntil = heldFormerUsernames[profileUsername] else { return false }
+        return heldUntil > Date()
+    }
+
+    /// Follows a rename of the signed-in account (issue #594): a profile
+    /// already loaded as yours is renamed in place, so it stays yours.
+    func applyRename(to username: String, formerUsername: String?, formerUsernameHeldUntil: Date?) {
+        guard let previous = currentLoggedInUsername else { return }
+        if let formerUsername, let formerUsernameHeldUntil, formerUsername != username {
+            heldFormerUsernames[formerUsername] = formerUsernameHeldUntil
+        }
+        heldFormerUsernames[username] = nil
+        // Relabel only when the server confirms the name this device had is the
+        // one still held for the account. After renames missed here (A -> B -> C)
+        // the held name is B, and A — and a profile loaded under it — may
+        // belong to someone else by now.
+        var previousStillHeld = false
+        if formerUsername == previous, let formerUsernameHeldUntil, formerUsernameHeldUntil > Date() {
+            previousStillHeld = true
+        }
+        if previousStillHeld, profileDetails?.username == previous {
+            profileDetails?.username = username
+        }
+        currentLoggedInUsername = username
+
+        // The Profile tab shows the signed-in account, so it now asks for the
+        // new name. If the old name isn't confirmed as still held for the
+        // account, what it loaded may be someone else's: drop it and reload.
+        guard followsSignedInUser, user.username != username else { return }
+        user = User(username: username, identityIsVerified: user.identityIsVerified)
+        if !previousStillHeld {
+            postsGeneration += 1
+            detailsRefreshGeneration += 1
+            profileDetails = nil
+            userPosts = []
+            Task { @MainActor in
+                await self.refreshProfileDetails()
+                await self.refreshUserPosts()
+            }
+        }
     }
 
     /// The compressed URL for the large header avatar (issue #7). The owner
@@ -247,10 +307,14 @@ class ProfileViewModel: ObservableObject {
     /// (issue #347), so it needs the username from the stored session.
     static func forCurrentUser(api: Networking,
                                keychainHelper: KeychainHelperProtocol,
-                               account: String = "userSessionToken") -> ProfileViewModel {
+                               account: String = "userSessionToken",
+                               notificationCenter: NotificationCenter = .default) -> ProfileViewModel {
         let session = try? keychainHelper.load(UserSession.self, from: GVOAppConstants.keychainService, account: account)
         let user = User(username: session?.username ?? "", identityIsVerified: session?.isIdentityVerified ?? false)
-        return ProfileViewModel(user: user, api: api, keychainHelper: keychainHelper, account: account)
+        let model = ProfileViewModel(user: user, api: api, keychainHelper: keychainHelper, account: account,
+                                     notificationCenter: notificationCenter)
+        model.followsSignedInUser = true
+        return model
     }
 
     init(user: User, api: Networking, keychainHelper: KeychainHelperProtocol, account: String,
@@ -260,6 +324,19 @@ class ProfileViewModel: ObservableObject {
         self.keychainHelper = keychainHelper
         self.account = account
         self.currentLoggedInUsername = try? keychainHelper.load(UserSession.self, from: GVOAppConstants.keychainService, account: account)?.username
+
+        // A rename synced at launch or made in Settings while this profile is
+        // alive: `isOwnProfile` reads this, so ownership follows at once.
+        usernameChangedCancellable = notificationCenter.publisher(for: .usernameChanged)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] notification in
+                guard let self, let username = notification.object as? String else { return }
+                self.applyRename(
+                    to: username,
+                    formerUsername: notification.userInfo?["formerUsername"] as? String,
+                    formerUsernameHeldUntil: notification.userInfo?["formerUsernameHeldUntil"] as? Date
+                )
+            }
 
         // Drop a deleted post from the grid rather than reloading it — the list
         // the user is looking at shouldn't reshuffle because of one deletion.

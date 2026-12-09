@@ -647,6 +647,103 @@ struct Positive_Only_SocialTests_ProfileViewModel {
         #expect(sut.profileDetails?.postCount == 1, "A delete on another user's profile must not move the count")
     }
 
+    @Test func testRenameNotification_KeepsLoadedOwnProfileOwn() async throws {
+        // Loaded under the old name, then renamed in Settings: the cached
+        // details are renamed in place, so the profile stays yours (#594).
+        let (token, user) = try await registerUser(username: "ownRenameKeeps")
+        let account = "ownRenameKeeps_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+        let center = NotificationCenter()
+        let sut = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account,
+                                   notificationCenter: center)
+        sut.fetchProfileDetails()
+        await yield()
+        #expect(sut.isOwnProfile == true)
+
+        center.post(name: .usernameChanged, object: "ownRenameKeepsNew",
+                    userInfo: ["formerUsername": "ownRenameKeeps",
+                               "formerUsernameHeldUntil": Date().addingTimeInterval(86_400)])
+        await yield()
+
+        #expect(sut.isOwnProfile == true, "Follow/Block stay hidden after renaming yourself")
+        #expect(sut.profileDetails?.username == "ownRenameKeepsNew")
+    }
+
+    @Test func testMissedRename_DoesNotClaimProfileUnderStaleName() async throws {
+        // This device missed A -> B -> C: it still holds A, which now belongs to
+        // someone else, and has their profile loaded. The launch sync reports C
+        // with B as the held name, so the A profile must not become yours (#594).
+        let (token, user) = try await registerUser(username: "staleNameAaa")
+        let account = "staleNameAaa_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+        let sut = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account,
+                                   notificationCenter: NotificationCenter())
+        sut.fetchProfileDetails()
+        await yield()
+        #expect(sut.profileDetails?.username == "staleNameAaa")
+
+        sut.applyRename(to: "staleNameCcc", formerUsername: "staleNameBbb",
+                        formerUsernameHeldUntil: Date().addingTimeInterval(86_400))
+
+        #expect(sut.isOwnProfile == false)
+        #expect(sut.profileDetails?.username == "staleNameAaa")
+    }
+
+    @Test func testProfileTab_RetargetsAndReloadsAfterUnconfirmedRename() async throws {
+        // The Profile tab was built under a stale name; the account is really
+        // called something else now, and the old name isn't confirmed as held
+        // for it, so the tab must reload under the new name (#594).
+        let (token, user) = try await registerUser(username: "tabStaleOwner")
+        let account = "tabStaleOwner_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+        _ = try await stubAPI.changeUsername(sessionManagementToken: token, newUsername: "tabCurrentOwner")
+        let center = NotificationCenter()
+        let sut = ProfileViewModel.forCurrentUser(api: stubAPI, keychainHelper: keychainHelper, account: account,
+                                                  notificationCenter: center)
+
+        // The launch sync rewrites the stored session, then announces it.
+        let renamed = User(username: "tabCurrentOwner", identityIsVerified: false)
+        try await setupLoggedInUser(user: renamed, token: token, account: account)
+        center.post(name: .usernameChanged, object: "tabCurrentOwner", userInfo: [:])
+        await yield()
+
+        #expect(sut.user.username == "tabCurrentOwner")
+        #expect(sut.profileDetails?.username == "tabCurrentOwner")
+        #expect(sut.isOwnProfile == true)
+    }
+
+    @Test func testPushedProfile_DoesNotRetargetOnRename() async throws {
+        let (token, user) = try await registerUser(username: "pushedProfileOwner")
+        let account = "pushedProfileOwner_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+        let sut = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account,
+                                   notificationCenter: NotificationCenter())
+
+        sut.applyRename(to: "pushedProfileRenamed", formerUsername: nil, formerUsernameHeldUntil: nil)
+
+        #expect(sut.user.username == "pushedProfileOwner", "A pushed profile is always the name it was opened for")
+    }
+
+    @Test func testHeldFormerName_CountsAsOwnOnlyWhileHeld() async throws {
+        // A response requested before a rename still carries the old name; it
+        // is yours only while the server holds that name for you (#594).
+        let (token, user) = try await registerUser(username: "heldFormerName")
+        let account = "heldFormerName_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+
+        let held = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account,
+                                    notificationCenter: NotificationCenter())
+        held.applyRename(to: "heldFormerNameNew", formerUsername: "heldFormerName",
+                         formerUsernameHeldUntil: Date().addingTimeInterval(86_400))
+        #expect(held.isOwnProfile == true)
+
+        let expired = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account,
+                                       notificationCenter: NotificationCenter())
+        expired.applyRename(to: "heldFormerNameNew", formerUsername: "heldFormerName",
+                            formerUsernameHeldUntil: Date().addingTimeInterval(-1))
+        #expect(expired.isOwnProfile == false, "Past its hold, the old name may be someone else's")
+    }
+
     @Test func testPostDeletedNotification_OwnPostOffPage_ReloadsCountFromBackend() async throws {
         // On your own profile, deleting one of your posts from another screen —
         // one that isn't on the loaded page — doesn't change userPosts here, but

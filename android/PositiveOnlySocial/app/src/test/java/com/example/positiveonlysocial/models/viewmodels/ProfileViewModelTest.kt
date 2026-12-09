@@ -541,6 +541,188 @@ class ProfileViewModelTest {
     }
 
     @Test
+    fun `a link to a name you gave up still opens as your own profile`() = runTest {
+        // The session user ("testuser") follows an old link to their pre-rename
+        // handle. The backend resolves it to their account under its current
+        // name, so owner controls must show (issue #594).
+        val mockProfile = ProfileDetailsResponse("testuser", 0, 0, 0, false)
+        whenever(api.getProfileDetails("token123", "old_handle")).thenReturn(Response.success(mockProfile))
+        whenever(api.getPostsForUser("token123", "old_handle", 0)).thenReturn(Response.success(emptyList()))
+
+        viewModel.fetchProfile("old_handle")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.isOwnProfile.value)
+    }
+
+    @Test
+    fun `ownership follows a rename that lands after the profile loaded`() = runTest {
+        // The account was renamed elsewhere; the profile already reports the new
+        // name, but the stored session still holds "testuser" until the launch
+        // sync catches up and announces the rename (issue #594).
+        val mockProfile = ProfileDetailsResponse("renamed_user", 0, 0, 0, false)
+        whenever(api.getProfileDetails("token123", "testuser")).thenReturn(Response.success(mockProfile))
+        whenever(api.getPostsForUser("token123", "testuser", 0)).thenReturn(Response.success(emptyList()))
+
+        viewModel.fetchProfile("testuser")
+        advanceUntilIdle()
+        assertFalse(viewModel.isOwnProfile.value)
+
+        com.example.positiveonlysocial.util.SessionEvents.usernameChanged("renamed_user")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.isOwnProfile.value)
+    }
+
+    @Test
+    fun `your loaded profile stays yours after a rename in Settings`() = runTest {
+        // Loaded under the old name, then renamed here: the cached details
+        // still say "testuser" until renamed in place (issue #594).
+        val mockProfile = ProfileDetailsResponse("testuser", 0, 0, 0, false)
+        whenever(api.getProfileDetails("token123", "testuser")).thenReturn(Response.success(mockProfile))
+        whenever(api.getPostsForUser("token123", "testuser", 0)).thenReturn(Response.success(emptyList()))
+        viewModel.fetchProfile("testuser")
+        advanceUntilIdle()
+        assertTrue(viewModel.isOwnProfile.value)
+
+        com.example.positiveonlysocial.util.SessionEvents.usernameChanged(
+            "renamed_user", "testuser", System.currentTimeMillis() + 86_400_000L
+        )
+        advanceUntilIdle()
+
+        assertTrue(viewModel.isOwnProfile.value)
+        assertEquals("renamed_user", viewModel.profileDetails.value?.username)
+    }
+
+    @Test
+    fun `a response requested before a rename still counts as yours while the old name is held`() = runTest {
+        // Your profile's request goes out as "testuser"; the rename lands while
+        // it is in flight, so the response still carries the old name.
+        whenever(api.getPostsForUser("token123", "testuser", 0)).thenReturn(Response.success(emptyList()))
+        api.stub {
+            onBlocking { getProfileDetails("token123", "testuser") } doSuspendableAnswer {
+                com.example.positiveonlysocial.util.SessionEvents.usernameChanged(
+                    "renamed_user", "testuser", System.currentTimeMillis() + 86_400_000L
+                )
+                // Let the rename be handled before this response is applied.
+                kotlinx.coroutines.delay(1)
+                Response.success(ProfileDetailsResponse("testuser", 0, 0, 0, false))
+            }
+        }
+
+        viewModel.fetchProfile("testuser")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.isOwnProfile.value)
+    }
+
+    @Test
+    fun `a missed rename does not claim a profile under the stale name`() = runTest {
+        // This device missed A -> B -> C: it still holds "testuser" (A), which
+        // now belongs to someone else, and loads their profile as if it were
+        // its own. The launch sync then reports C, with B as the held name.
+        whenever(api.getPostsForUser(any(), any(), any())).thenReturn(Response.success(emptyList()))
+        whenever(api.getProfileDetails("token123", "testuser")).thenReturn(
+            Response.success(ProfileDetailsResponse("testuser", 0, 0, 0, false))
+        )
+        viewModel.fetchProfile("testuser")
+        advanceUntilIdle()
+
+        whenever(keychainHelper.load(any<Class<UserSession>>(), any(), any()))
+            .thenReturn(mockUserSession.copy(username = "name_c_now"))
+        com.example.positiveonlysocial.util.SessionEvents.usernameChanged(
+            "name_c_now", "name_b_held", System.currentTimeMillis() + 86_400_000L
+        )
+        advanceUntilIdle()
+
+        assertFalse(viewModel.isOwnProfile.value)
+        assertEquals("testuser", viewModel.profileDetails.value?.username)
+    }
+
+    @Test
+    fun `retargeting drops the old name's data and loads the new name`() = runTest {
+        // The Profile tab loaded "testuser" (a stale name now someone else's),
+        // then the launch sync moved the session to "name_c_now".
+        whenever(api.getPostsForUser(any(), any(), any())).thenReturn(Response.success(emptyList()))
+        whenever(api.getProfileDetails("token123", "testuser")).thenReturn(
+            Response.success(ProfileDetailsResponse("testuser", 7, 0, 0, false))
+        )
+        whenever(api.getProfileDetails("token123", "name_c_now")).thenReturn(
+            Response.success(ProfileDetailsResponse("name_c_now", 1, 0, 0, false))
+        )
+        viewModel.fetchProfile("testuser")
+        advanceUntilIdle()
+        assertFalse(viewModel.hasLoadedOtherThan("testuser"))
+        assertTrue(viewModel.hasLoadedOtherThan("name_c_now"))
+
+        whenever(keychainHelper.load(any<Class<UserSession>>(), any(), any()))
+            .thenReturn(mockUserSession.copy(username = "name_c_now"))
+        viewModel.retarget("name_c_now")
+        advanceUntilIdle()
+
+        assertEquals("name_c_now", viewModel.profileDetails.value?.username)
+        assertTrue(viewModel.isOwnProfile.value)
+        assertFalse(viewModel.hasLoadedOtherThan("name_c_now"))
+    }
+
+    @Test
+    fun `retargeting drops a refresh queued for the old name`() = runTest {
+        // A load for the old name is in flight and a refresh for it is queued
+        // behind that load when the tab retargets to the new name.
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        whenever(api.getPostsForUser(any(), any(), any())).thenReturn(Response.success(emptyList()))
+        api.stub {
+            onBlocking { getProfileDetails("token123", "testuser") } doSuspendableAnswer {
+                gate.await()
+                Response.success(ProfileDetailsResponse("testuser", 7, 0, 0, false))
+            }
+        }
+        whenever(api.getProfileDetails("token123", "name_c_now")).thenReturn(
+            Response.success(ProfileDetailsResponse("name_c_now", 1, 0, 0, false))
+        )
+        viewModel.fetchProfile("testuser")
+        advanceUntilIdle()
+        viewModel.refreshProfile("testuser")
+
+        whenever(keychainHelper.load(any<Class<UserSession>>(), any(), any()))
+            .thenReturn(mockUserSession.copy(username = "name_c_now"))
+        viewModel.retarget("name_c_now")
+        advanceUntilIdle()
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("name_c_now", viewModel.profileDetails.value?.username)
+        verify(api, times(1)).getProfileDetails("token123", "testuser")
+    }
+
+    @Test
+    fun `a former name past its hold no longer counts as yours`() = runTest {
+        whenever(api.getPostsForUser(any(), any(), any())).thenReturn(Response.success(emptyList()))
+        whenever(api.getProfileDetails("token123", "testuser")).thenReturn(
+            Response.success(ProfileDetailsResponse("testuser", 0, 0, 0, false))
+        )
+        viewModel.fetchProfile("testuser")
+        advanceUntilIdle()
+        // Renamed, but the server reports the old name's hold already over. The
+        // stored session is rewritten before the event goes out, as in the app.
+        whenever(keychainHelper.load(any<Class<UserSession>>(), any(), any()))
+            .thenReturn(mockUserSession.copy(username = "renamed_user"))
+        com.example.positiveonlysocial.util.SessionEvents.usernameChanged(
+            "renamed_user", "testuser", System.currentTimeMillis() - 1_000L
+        )
+        advanceUntilIdle()
+
+        // Someone else now holds "testuser"; their profile is not yours.
+        whenever(api.getProfileDetails("token123", "testuser")).thenReturn(
+            Response.success(ProfileDetailsResponse("testuser", 0, 0, 0, false))
+        )
+        viewModel.fetchProfile("testuser")
+        advanceUntilIdle()
+
+        assertFalse(viewModel.isOwnProfile.value)
+    }
+
+    @Test
     fun `a delete while viewing another user's profile leaves the post count unchanged`() = runTest {
         // The session user ("testuser") is viewing someone else's profile
         // ("user1"). A user can only delete their own posts, so a delete event
