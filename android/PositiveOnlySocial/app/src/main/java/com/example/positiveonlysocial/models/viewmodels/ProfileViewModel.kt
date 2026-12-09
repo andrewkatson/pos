@@ -235,6 +235,20 @@ class ProfileViewModel(
         _isOwnProfile.value = isOwn(profileUsername)
     }
 
+    /** Whether this model holds data loaded for a name other than [username]. */
+    fun hasLoadedOtherThan(username: String): Boolean {
+        val loaded = loadedUsername
+        return loaded != null && loaded != username
+    }
+
+    /** Drops what was loaded and loads [username] instead. Used by the Profile
+     * tab when the signed-in account's name changes underneath it (issue #594)
+     * and the data it has may belong to whoever holds the old name now. */
+    fun retarget(username: String) {
+        _profileDetails.value = null
+        fetchProfile(username)
+    }
+
     /** Follows a rename of the signed-in account (issue #594): a profile
      * already loaded as yours is renamed in place, so it stays yours. */
     private fun applyRename(change: UsernameChange) {

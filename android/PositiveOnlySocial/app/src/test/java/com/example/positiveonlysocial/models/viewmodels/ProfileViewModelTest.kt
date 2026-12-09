@@ -640,6 +640,32 @@ class ProfileViewModelTest {
     }
 
     @Test
+    fun `retargeting drops the old name's data and loads the new name`() = runTest {
+        // The Profile tab loaded "testuser" (a stale name now someone else's),
+        // then the launch sync moved the session to "name_c_now".
+        whenever(api.getPostsForUser(any(), any(), any())).thenReturn(Response.success(emptyList()))
+        whenever(api.getProfileDetails("token123", "testuser")).thenReturn(
+            Response.success(ProfileDetailsResponse("testuser", 7, 0, 0, false))
+        )
+        whenever(api.getProfileDetails("token123", "name_c_now")).thenReturn(
+            Response.success(ProfileDetailsResponse("name_c_now", 1, 0, 0, false))
+        )
+        viewModel.fetchProfile("testuser")
+        advanceUntilIdle()
+        assertFalse(viewModel.hasLoadedOtherThan("testuser"))
+        assertTrue(viewModel.hasLoadedOtherThan("name_c_now"))
+
+        whenever(keychainHelper.load(any<Class<UserSession>>(), any(), any()))
+            .thenReturn(mockUserSession.copy(username = "name_c_now"))
+        viewModel.retarget("name_c_now")
+        advanceUntilIdle()
+
+        assertEquals("name_c_now", viewModel.profileDetails.value?.username)
+        assertTrue(viewModel.isOwnProfile.value)
+        assertFalse(viewModel.hasLoadedOtherThan("name_c_now"))
+    }
+
+    @Test
     fun `a former name past its hold no longer counts as yours`() = runTest {
         whenever(api.getPostsForUser(any(), any(), any())).thenReturn(Response.success(emptyList()))
         whenever(api.getProfileDetails("token123", "testuser")).thenReturn(

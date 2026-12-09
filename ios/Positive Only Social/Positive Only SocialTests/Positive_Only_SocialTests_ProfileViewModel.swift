@@ -689,6 +689,41 @@ struct Positive_Only_SocialTests_ProfileViewModel {
         #expect(sut.profileDetails?.username == "staleNameAaa")
     }
 
+    @Test func testProfileTab_RetargetsAndReloadsAfterUnconfirmedRename() async throws {
+        // The Profile tab was built under a stale name; the account is really
+        // called something else now, and the old name isn't confirmed as held
+        // for it, so the tab must reload under the new name (#594).
+        let (token, user) = try await registerUser(username: "tabStaleOwner")
+        let account = "tabStaleOwner_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+        _ = try await stubAPI.changeUsername(sessionManagementToken: token, newUsername: "tabCurrentOwner")
+        let center = NotificationCenter()
+        let sut = ProfileViewModel.forCurrentUser(api: stubAPI, keychainHelper: keychainHelper, account: account,
+                                                  notificationCenter: center)
+
+        // The launch sync rewrites the stored session, then announces it.
+        let renamed = User(username: "tabCurrentOwner", identityIsVerified: false)
+        try await setupLoggedInUser(user: renamed, token: token, account: account)
+        center.post(name: .usernameChanged, object: "tabCurrentOwner", userInfo: [:])
+        await yield()
+
+        #expect(sut.user.username == "tabCurrentOwner")
+        #expect(sut.profileDetails?.username == "tabCurrentOwner")
+        #expect(sut.isOwnProfile == true)
+    }
+
+    @Test func testPushedProfile_DoesNotRetargetOnRename() async throws {
+        let (token, user) = try await registerUser(username: "pushedProfileOwner")
+        let account = "pushedProfileOwner_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+        let sut = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account,
+                                   notificationCenter: NotificationCenter())
+
+        sut.applyRename(to: "pushedProfileRenamed", formerUsername: nil, formerUsernameHeldUntil: nil)
+
+        #expect(sut.user.username == "pushedProfileOwner", "A pushed profile is always the name it was opened for")
+    }
+
     @Test func testHeldFormerName_CountsAsOwnOnlyWhileHeld() async throws {
         // A response requested before a rename still carries the old name; it
         // is yours only while the server holds that name for you (#594).

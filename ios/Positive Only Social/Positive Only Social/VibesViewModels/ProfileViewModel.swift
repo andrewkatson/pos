@@ -176,7 +176,13 @@ class ProfileViewModel: ObservableObject {
     /// on refresh.
     private let statusPollMaxPosts = 3
 
-    let user: User // The user this profile is for
+    // The user this profile is for. Fixed, except on the Profile tab
+    // (`followsSignedInUser`), which follows the signed-in account's renames.
+    private(set) var user: User
+    // True for the Profile tab's model (`forCurrentUser`): it always shows the
+    // signed-in account, so a rename retargets it (issue #594). A profile
+    // pushed for a given name never changes whose it is.
+    private(set) var followsSignedInUser = false
     // The logged-in user's username, for own-profile detection. Loaded at init
     // and kept up to date with renames (`.usernameChanged`, issue #594), so a
     // retained profile never compares against a name the account gave up.
@@ -229,11 +235,30 @@ class ProfileViewModel: ObservableObject {
         // one still held for the account. After renames missed here (A -> B -> C)
         // the held name is B, and A — and a profile loaded under it — may
         // belong to someone else by now.
-        if formerUsername == previous, let formerUsernameHeldUntil, formerUsernameHeldUntil > Date(),
-           profileDetails?.username == previous {
+        var previousStillHeld = false
+        if formerUsername == previous, let formerUsernameHeldUntil, formerUsernameHeldUntil > Date() {
+            previousStillHeld = true
+        }
+        if previousStillHeld, profileDetails?.username == previous {
             profileDetails?.username = username
         }
         currentLoggedInUsername = username
+
+        // The Profile tab shows the signed-in account, so it now asks for the
+        // new name. If the old name isn't confirmed as still held for the
+        // account, what it loaded may be someone else's: drop it and reload.
+        guard followsSignedInUser, user.username != username else { return }
+        user = User(username: username, identityIsVerified: user.identityIsVerified)
+        if !previousStillHeld {
+            postsGeneration += 1
+            detailsRefreshGeneration += 1
+            profileDetails = nil
+            userPosts = []
+            Task { @MainActor in
+                await self.refreshProfileDetails()
+                await self.refreshUserPosts()
+            }
+        }
     }
 
     /// The compressed URL for the large header avatar (issue #7). The owner
@@ -282,10 +307,14 @@ class ProfileViewModel: ObservableObject {
     /// (issue #347), so it needs the username from the stored session.
     static func forCurrentUser(api: Networking,
                                keychainHelper: KeychainHelperProtocol,
-                               account: String = "userSessionToken") -> ProfileViewModel {
+                               account: String = "userSessionToken",
+                               notificationCenter: NotificationCenter = .default) -> ProfileViewModel {
         let session = try? keychainHelper.load(UserSession.self, from: GVOAppConstants.keychainService, account: account)
         let user = User(username: session?.username ?? "", identityIsVerified: session?.isIdentityVerified ?? false)
-        return ProfileViewModel(user: user, api: api, keychainHelper: keychainHelper, account: account)
+        let model = ProfileViewModel(user: user, api: api, keychainHelper: keychainHelper, account: account,
+                                     notificationCenter: notificationCenter)
+        model.followsSignedInUser = true
+        return model
     }
 
     init(user: User, api: Networking, keychainHelper: KeychainHelperProtocol, account: String,
