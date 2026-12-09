@@ -245,6 +245,9 @@ class ProfileViewModel(
      * tab when the signed-in account's name changes underneath it (issue #594)
      * and the data it has may belong to whoever holds the old name now. */
     fun retarget(username: String) {
+        // A refresh queued for the old name would otherwise run when the load in
+        // flight finishes and bring the old name's profile back.
+        queuedRefreshUsername = null
         _profileDetails.value = null
         fetchProfile(username)
     }

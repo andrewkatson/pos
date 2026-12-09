@@ -666,6 +666,36 @@ class ProfileViewModelTest {
     }
 
     @Test
+    fun `retargeting drops a refresh queued for the old name`() = runTest {
+        // A load for the old name is in flight and a refresh for it is queued
+        // behind that load when the tab retargets to the new name.
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        whenever(api.getPostsForUser(any(), any(), any())).thenReturn(Response.success(emptyList()))
+        api.stub {
+            onBlocking { getProfileDetails("token123", "testuser") } doSuspendableAnswer {
+                gate.await()
+                Response.success(ProfileDetailsResponse("testuser", 7, 0, 0, false))
+            }
+        }
+        whenever(api.getProfileDetails("token123", "name_c_now")).thenReturn(
+            Response.success(ProfileDetailsResponse("name_c_now", 1, 0, 0, false))
+        )
+        viewModel.fetchProfile("testuser")
+        advanceUntilIdle()
+        viewModel.refreshProfile("testuser")
+
+        whenever(keychainHelper.load(any<Class<UserSession>>(), any(), any()))
+            .thenReturn(mockUserSession.copy(username = "name_c_now"))
+        viewModel.retarget("name_c_now")
+        advanceUntilIdle()
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("name_c_now", viewModel.profileDetails.value?.username)
+        verify(api, times(1)).getProfileDetails("token123", "testuser")
+    }
+
+    @Test
     fun `a former name past its hold no longer counts as yours`() = runTest {
         whenever(api.getPostsForUser(any(), any(), any())).thenReturn(Response.success(emptyList()))
         whenever(api.getProfileDetails("token123", "testuser")).thenReturn(
