@@ -172,6 +172,9 @@ final class PostActionsViewModel: ObservableObject {
             reportReason: post.reportReason,
             commentsDisabled: post.commentsDisabled
         )
+        // Ownership follows the signed-in name even over an override: one
+        // cached before a rename arrived would otherwise keep a stale isOwn.
+        state.isOwn = isOwnUsername(post.authorUsername)
         if let disabled = commentsDisabledOverrides[post.id] { state.commentsDisabled = disabled }
         return state
     }

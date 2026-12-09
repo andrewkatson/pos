@@ -291,6 +291,31 @@ struct Positive_Only_SocialTests_PostActionsViewModel {
         #expect(refreshedPost.isSaved == true)
     }
 
+    @Test func testToggleSave_BeforeStartupRenameSync_OwnershipFollowsTheRename() async throws {
+        // Saving your own post under its new author name before the launch-time
+        // username sync lands caches isOwn: false; the rename must still win.
+        let account = "saveBeforeSync_account"
+        let token = try await setupLoggedInUser(username: "syncedName", account: account)
+        _ = try await stubAPI.makePost(sessionManagementToken: token, imageURL: "img/1", caption: "Mine")
+        let data = try await stubAPI.getPostsForUser(sessionManagementToken: token, username: "syncedName", batch: 0)
+        let post = try unwrap(try JSONDecoder().decode([Post].self, from: data).first, "the user's own post")
+        // The stored session still carries the name from before a rename made elsewhere.
+        try keychainHelper.save(UserSession(sessionToken: token, username: "staleName", userId: "1", isIdentityVerified: false),
+                                for: GVOAppConstants.keychainService, account: account)
+
+        let center = NotificationCenter()
+        let sut = PostActionsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: account, notificationCenter: center)
+        sut.toggleSave(post)
+        await yield()
+        #expect(sut.state(for: post).isOwn == false)
+
+        center.post(name: .usernameChanged, object: "syncedName")
+        await yield()
+
+        #expect(sut.state(for: post).isOwn == true)
+        #expect(sut.state(for: post).isSaved == true)
+    }
+
     @Test func testToggleSave_WhenRequestFails_RevertsAndAlerts() async throws {
         let account = "saveFails_account"
         let viewerToken = try await setupLoggedInUser(username: "failSaver", account: account)
