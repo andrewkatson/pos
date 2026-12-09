@@ -25,6 +25,24 @@ test('a view that already rendered follows a rename (#594)', () => {
   expect(screen.getByText('after_rename')).toBeInTheDocument()
 })
 
+test('a reply for a session another tab replaced does not rename the new account', () => {
+  // The request went out as "token"; meanwhile another tab signed in as a
+  // different account, so the stored session now uses another token.
+  sessionStorage.setItem('session_token', 'other_account_token')
+  sessionStorage.setItem('username', 'other_account')
+  render(<ShowUsername />)
+
+  act(() => updateStoredUsername('after_rename', undefined, 'token'))
+
+  expect(screen.getByText('other_account')).toBeInTheDocument()
+})
+
+test('a reply for the session still stored applies its rename', () => {
+  render(<ShowUsername />)
+  act(() => updateStoredUsername('after_rename', undefined, 'token'))
+  expect(screen.getByText('after_rename')).toBeInTheDocument()
+})
+
 function ShowOwnNames() {
   return <span>{useOwnUsernames().join(',') || 'none'}</span>
 }

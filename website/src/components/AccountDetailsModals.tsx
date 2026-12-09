@@ -43,8 +43,10 @@ export function ChangeUsernameModal({ currentUsername, onClose, onChanged }: Cha
     setIsBusy(true)
     setErrorMessage(null)
     try {
+      // The client's token is the one the rename is sent with (see SettingsTab).
+      const requestedToken = apiClient.getToken()
       const result = await apiClient.changeUsername({ username: trimmed })
-      updateStoredUsername(result.username, result)
+      updateStoredUsername(result.username, result, requestedToken)
       onChanged(result.username, result.next_username_change_time)
     } catch (err) {
       setErrorMessage(accountChangeMessage(err, 'Could not change your username.'))

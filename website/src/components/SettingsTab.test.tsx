@@ -11,6 +11,7 @@ vi.mock('../api/client', () => ({
     deleteAccount: vi.fn(),
     verifyIdentity: vi.fn(),
     setToken: vi.fn(),
+    getToken: vi.fn(),
     setupTotp: vi.fn(),
     confirmTotp: vi.fn(),
     disableTotp: vi.fn(),
@@ -44,6 +45,7 @@ const mockSetPrivacy = vi.mocked(apiClient.setAccountPrivacy)
 const mockChangeUsername = vi.mocked(apiClient.changeUsername)
 const mockRequestEmailChange = vi.mocked(apiClient.requestEmailChange)
 const mockCancelEmailChange = vi.mocked(apiClient.cancelEmailChange)
+const mockGetToken = vi.mocked(apiClient.getToken)
 
 /** /me/ from a backend that supports changing the username and email (#594). */
 const ACCOUNT_FIELDS = { pending_email: null, has_password: true, next_username_change_time: null }
@@ -88,6 +90,7 @@ beforeEach(() => {
   // for the existing tests; the toggle test overrides this.
   mockGetNotifPrefs.mockReset().mockResolvedValue([])
   mockSetNotifPref.mockReset().mockResolvedValue({ type: 'post_rejected', enabled: false })
+  mockGetToken.mockReset().mockReturnValue('tok')
   vi.stubGlobal('localStorage', {
     getItem: vi.fn(),
     setItem: vi.fn(),
@@ -438,6 +441,9 @@ test('renaming sends the new username and updates the row', async () => {
     next_username_change_time: '2099-01-01T00:00:00Z',
     message: 'ok',
   })
+  // A signed-in session, so the rename's write lands on the same token it was
+  // requested with.
+  vi.mocked(localStorage.getItem).mockImplementation(key => (key === 'session_token' ? 'tok' : null))
   renderTab()
   await userEvent.click(await screen.findByRole('button', { name: /Change username/ }))
   const dialog = screen.getByRole('dialog')
@@ -457,6 +463,34 @@ test('renaming sends the new username and updates the row', async () => {
   expect(screen.getByText(/You can change your username again on/)).toBeInTheDocument()
   // The cached name used by "is this me?" checks follows the rename.
   expect(localStorage.setItem).toHaveBeenCalledWith('username', 'ada_lovelace_new')
+})
+
+test('a /me/ reply sent as another account does not rename the one now stored', async () => {
+  // Another tab signed in as someone else before Settings opened: storage holds
+  // their token while this tab's client still sends the previous one.
+  vi.mocked(localStorage.getItem).mockImplementation(key => (key === 'session_token' ? 'other_tok' : null))
+  mockGetCurrentUser.mockResolvedValue({ username: 'ada_renamed', email: 'ada@example.com', ...ACCOUNT_FIELDS })
+  renderTab()
+  expect(await screen.findByText('ada_renamed')).toBeInTheDocument()
+  expect(localStorage.setItem).not.toHaveBeenCalledWith('username', expect.anything())
+})
+
+test('a rename sent as another account does not rename the one now stored', async () => {
+  vi.mocked(localStorage.getItem).mockImplementation(key => (key === 'session_token' ? 'other_tok' : null))
+  mockGetCurrentUser.mockResolvedValue({ username: 'ada', email: 'ada@example.com', ...ACCOUNT_FIELDS })
+  mockChangeUsername.mockResolvedValue({
+    username: 'ada_lovelace_new',
+    next_username_change_time: '2099-01-01T00:00:00Z',
+    message: 'ok',
+  })
+  renderTab()
+  await userEvent.click(await screen.findByRole('button', { name: /Change username/ }))
+  const dialog = screen.getByRole('dialog')
+  await userEvent.type(within(dialog).getByLabelText('New username'), 'ada_lovelace_new')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Change Username' }))
+
+  expect(await screen.findByText('Your username is now ada_lovelace_new.')).toBeInTheDocument()
+  expect(localStorage.setItem).not.toHaveBeenCalledWith('username', expect.anything())
 })
 
 test('a taken username shows our own copy and keeps the dialog open', async () => {

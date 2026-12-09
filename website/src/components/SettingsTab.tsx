@@ -59,14 +59,18 @@ function SettingsTab() {
   // Information section (load-on-mount, matching the rest of the app).
   useEffect(() => {
     let cancelled = false
+    // The token this request is actually sent with: the client's, which can
+    // differ from storage once another tab has signed in as someone else.
+    const requestedToken = apiClient.getToken()
     apiClient
       .getCurrentUser()
       .then(user => {
         if (cancelled) return
         setCurrentUser(user)
         // Another device may have renamed the account (issue #594); keep the
-        // cached name that "is this me?" checks use in step with the server.
-        updateStoredUsername(user.username, user)
+        // cached name that "is this me?" checks use in step with the server —
+        // unless another tab has since signed in as someone else.
+        updateStoredUsername(user.username, user, requestedToken)
       })
       .catch(() => {
         // Non-fatal: the section falls back to a placeholder if this fails.

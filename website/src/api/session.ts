@@ -74,10 +74,21 @@ export interface HeldFormerUsername {
  * account, and until when. Only that exact, server-confirmed name is remembered
  * as the user's own — never the name this tab happened to have cached, which
  * after a missed rename elsewhere may already belong to someone else.
+ *
+ * `requestedToken` is the session token the request that produced `username`
+ * was made with. When given, nothing is written unless the stored session still
+ * uses it: another tab may have signed in as a different account meanwhile
+ * (localStorage is shared), and that account must not get this one's name.
  */
-export function updateStoredUsername(username: string, held?: HeldFormerUsername): void {
+export function updateStoredUsername(
+  username: string,
+  held?: HeldFormerUsername,
+  requestedToken?: string | null,
+): void {
   for (const store of [localStorage, sessionStorage]) {
-    if (store.getItem('session_token') !== null) {
+    const token = store.getItem('session_token')
+    if (token !== null) {
+      if (requestedToken !== undefined && token !== requestedToken) return
       const previous = store.getItem('username')
       const previousFormer = store.getItem('former_usernames') ?? ''
       const now = Date.now()
