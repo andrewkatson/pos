@@ -183,6 +183,11 @@ class ProfileViewModel: ObservableObject {
     @Published private(set) var currentLoggedInUsername: String?
     // Listens for `.usernameChanged` to keep `currentLoggedInUsername` current.
     private var usernameChangedCancellable: AnyCancellable?
+    // Names the account gave up while this profile was alive, with when the
+    // server says their hold ends. A response requested before a rename still
+    // carries the old name; it counts as yours only while the server holds
+    // that name for you, never after (someone else may take it).
+    private var heldFormerUsernames: [String: Date] = [:]
 
     // Listens for `.postDeleted` so a post deleted from this grid (or from its
     // detail view) also disappears here, without reloading the whole list.
@@ -206,7 +211,24 @@ class ProfileViewModel: ObservableObject {
     /// name (issue #594).
     var isOwnProfile: Bool {
         guard let currentLoggedInUsername, !currentLoggedInUsername.isEmpty else { return false }
-        return (profileDetails?.username ?? user.username) == currentLoggedInUsername
+        let profileUsername = profileDetails?.username ?? user.username
+        if profileUsername == currentLoggedInUsername { return true }
+        guard let heldUntil = heldFormerUsernames[profileUsername] else { return false }
+        return heldUntil > Date()
+    }
+
+    /// Follows a rename of the signed-in account (issue #594): a profile
+    /// already loaded as yours is renamed in place, so it stays yours.
+    func applyRename(to username: String, formerUsername: String?, formerUsernameHeldUntil: Date?) {
+        guard let previous = currentLoggedInUsername else { return }
+        if let formerUsername, let formerUsernameHeldUntil, formerUsername != username {
+            heldFormerUsernames[formerUsername] = formerUsernameHeldUntil
+        }
+        heldFormerUsernames[username] = nil
+        if profileDetails?.username == previous {
+            profileDetails?.username = username
+        }
+        currentLoggedInUsername = username
     }
 
     /// The compressed URL for the large header avatar (issue #7). The owner
@@ -274,9 +296,12 @@ class ProfileViewModel: ObservableObject {
         usernameChangedCancellable = notificationCenter.publisher(for: .usernameChanged)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] notification in
-                guard let self, let username = notification.object as? String,
-                      self.currentLoggedInUsername != nil else { return }
-                self.currentLoggedInUsername = username
+                guard let self, let username = notification.object as? String else { return }
+                self.applyRename(
+                    to: username,
+                    formerUsername: notification.userInfo?["formerUsername"] as? String,
+                    formerUsernameHeldUntil: notification.userInfo?["formerUsernameHeldUntil"] as? Date
+                )
             }
 
         // Drop a deleted post from the grid rather than reloading it — the list

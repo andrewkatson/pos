@@ -647,6 +647,48 @@ struct Positive_Only_SocialTests_ProfileViewModel {
         #expect(sut.profileDetails?.postCount == 1, "A delete on another user's profile must not move the count")
     }
 
+    @Test func testRenameNotification_KeepsLoadedOwnProfileOwn() async throws {
+        // Loaded under the old name, then renamed in Settings: the cached
+        // details are renamed in place, so the profile stays yours (#594).
+        let (token, user) = try await registerUser(username: "ownRenameKeeps")
+        let account = "ownRenameKeeps_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+        let center = NotificationCenter()
+        let sut = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account,
+                                   notificationCenter: center)
+        sut.fetchProfileDetails()
+        await yield()
+        #expect(sut.isOwnProfile == true)
+
+        center.post(name: .usernameChanged, object: "ownRenameKeepsNew",
+                    userInfo: ["formerUsername": "ownRenameKeeps",
+                               "formerUsernameHeldUntil": Date().addingTimeInterval(86_400)])
+        await yield()
+
+        #expect(sut.isOwnProfile == true, "Follow/Block stay hidden after renaming yourself")
+        #expect(sut.profileDetails?.username == "ownRenameKeepsNew")
+    }
+
+    @Test func testHeldFormerName_CountsAsOwnOnlyWhileHeld() async throws {
+        // A response requested before a rename still carries the old name; it
+        // is yours only while the server holds that name for you (#594).
+        let (token, user) = try await registerUser(username: "heldFormerName")
+        let account = "heldFormerName_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+
+        let held = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account,
+                                    notificationCenter: NotificationCenter())
+        held.applyRename(to: "heldFormerNameNew", formerUsername: "heldFormerName",
+                         formerUsernameHeldUntil: Date().addingTimeInterval(86_400))
+        #expect(held.isOwnProfile == true)
+
+        let expired = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account,
+                                       notificationCenter: NotificationCenter())
+        expired.applyRename(to: "heldFormerNameNew", formerUsername: "heldFormerName",
+                            formerUsernameHeldUntil: Date().addingTimeInterval(-1))
+        #expect(expired.isOwnProfile == false, "Past its hold, the old name may be someone else's")
+    }
+
     @Test func testPostDeletedNotification_OwnPostOffPage_ReloadsCountFromBackend() async throws {
         // On your own profile, deleting one of your posts from another screen —
         // one that isn't on the loaded page — doesn't change userPosts here, but
