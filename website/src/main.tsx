@@ -93,16 +93,19 @@ installAuthFailureHandlers({
 // The old name keeps resolving for a while, so a stale cache is not urgent.
 void refreshRememberMeSession().finally(() => {
   void registerForPush()
-  const requestedToken = getStoredSessionToken()
+  // The token /me/ is actually sent with: the client's, which can differ from
+  // storage once another tab has signed in as someone else.
+  const requestedToken = apiClient.getToken()
   if (requestedToken) {
     const requestedUsername = getCurrentUsername()
     apiClient
       .getCurrentUser()
       .then(user => {
         // A slow response must not undo a rename made in this tab meanwhile, or
-        // write the previous account's name into a session that replaced it.
+        // write this account's name into a session that replaced it — whether
+        // the replacement landed before the request went out or while it ran.
         if (getStoredSessionToken() !== requestedToken || getCurrentUsername() !== requestedUsername) return
-        updateStoredUsername(user.username, user)
+        updateStoredUsername(user.username, user, requestedToken)
       })
       .catch(() => {
         // Best-effort; an auth failure is handled by the handlers above.
