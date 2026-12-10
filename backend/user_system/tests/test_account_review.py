@@ -17,7 +17,7 @@ from .. import moderation, tasks
 from ..admin import ModerationReviewAdmin
 from ..classifiers.classifier_utils import ClassificationResult
 from ..constants import (
-    CLASSIFICATION_MAX_ATTEMPTS, MAX_REPORTS_PER_USER_PER_DAY,
+    CLASSIFICATION_MAX_ATTEMPTS, MAX_REPORTS_PER_USER_PER_DAY, MOOD_PRESETS,
     PROFILE_IMAGE_STATUS_APPROVED, PROFILE_IMAGE_STATUS_PENDING, PROFILE_IMAGE_STATUS_REJECTED,
     REPORTS_AFTER_CLEAR_BEFORE_ESCALATION, REVIEW_STATUS_CLEARED, REVIEW_STATUS_DISMISSED,
     REVIEW_STATUS_ESCALATED, REVIEW_STATUS_HIDDEN, REVIEW_STATUS_PENDING, REVIEW_TARGET_ACCOUNT,
@@ -38,6 +38,7 @@ PENDING_URL = 'https://test-bucket.s3.amazonaws.com/user/pending.jpeg'
 USERNAME = 'reported_account'
 BIO = 'I love long walks and sunsets'
 BAD_BIO = 'a bio the classifier will not like'
+FREE_MOOD = '🌈 Bright'
 
 
 def text_verdicts(**verdicts):
@@ -224,7 +225,7 @@ class AccountReviewTests(TestCase):
         def review_results(account, order):
             # The owner saves a new bio while the old one is being judged.
             PositiveOnlySocialUser.objects.filter(pk=account.pk).update(bio=new_bio)
-            return ALLOWED, HATE, ALLOWED
+            return ALLOWED, HATE, ALLOWED, ALLOWED
 
         with patch.object(tasks, '_review_account_results', side_effect=review_results):
             self._report(self.reporters[0])
@@ -232,6 +233,118 @@ class AccountReviewTests(TestCase):
         self.account.refresh_from_db()
         self.assertEqual(self.account.bio, new_bio)
         self.assertEqual(mail.outbox, [])
+
+    @patch(TASK_DELETE)
+    def test_a_username_renamed_while_the_cascade_ran_does_not_escalate(self, delete):
+        new_username = 'renamed_while_judged'
+
+        def review_results(account, order):
+            # The owner renames while the old name is being judged; the new
+            # name was moderated on write.
+            PositiveOnlySocialUser.objects.filter(pk=account.pk).update(username=new_username)
+            return HATE, ALLOWED, ALLOWED, ALLOWED
+
+        with patch.object(tasks, '_review_account_results', side_effect=review_results):
+            review = self._refresh(self._report(self.reporters[0]))
+
+        self.assertEqual(review.status, REVIEW_STATUS_CLEARED)
+        self.assertIsNone(review.resolution_note)
+        self.assertEqual(self.account.username, new_username)
+
+    # --- mood (issue #628) -----------------------------------------------
+
+    @patch(IMAGE, return_value=ALLOWED)
+    @patch(TEXT, return_value=ALLOWED)
+    def test_a_free_form_mood_is_classified_with_the_profile(self, text, image):
+        self.account.mood = FREE_MOOD
+        self.account.save()
+
+        self._report(self.reporters[0])
+
+        classified_texts = sorted(call.args[0] for call in text.call_args_list)
+        self.assertEqual(classified_texts, sorted([USERNAME, BIO, FREE_MOOD]))
+
+    @patch(IMAGE, return_value=ALLOWED)
+    @patch(TEXT, return_value=ALLOWED)
+    def test_a_preset_mood_is_not_classified(self, text, image):
+        self.account.mood = MOOD_PRESETS[0]
+        self.account.save()
+
+        self._report(self.reporters[0])
+
+        classified_texts = sorted(call.args[0] for call in text.call_args_list)
+        self.assertEqual(classified_texts, sorted([USERNAME, BIO]))
+
+    @patch(TASK_DELETE)
+    @patch(IMAGE, return_value=ALLOWED)
+    @patch(TEXT, side_effect=text_verdicts(**{FREE_MOOD: HATE}))
+    def test_a_failing_mood_is_removed_and_the_owner_emailed(self, text, image, delete):
+        self.account.mood = FREE_MOOD
+        self.account.save()
+
+        review = self._refresh(self._report(self.reporters[0]))
+
+        self.assertEqual(self.account.mood, '')
+        self.assertEqual(self.account.bio, BIO)
+        self.assertEqual(self.account.profile_image_url, PHOTO_URL)
+        self.assertEqual(review.status, REVIEW_STATUS_CLEARED)
+        self.assertIn('mood', review.resolution_note)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn('Your mood was', mail.outbox[0].body)
+
+    @patch(TASK_DELETE)
+    @patch(IMAGE, return_value=NUDITY)
+    @patch(TEXT, side_effect=text_verdicts(**{BIO: HATE, FREE_MOOD: HATE}))
+    def test_three_removed_parts_are_listed_in_the_email(self, text, image, delete):
+        self.account.mood = FREE_MOOD
+        self.account.save()
+
+        self._refresh(self._report(self.reporters[0]))
+
+        self.assertEqual(self.account.mood, '')
+        self.assertIn('bio, mood and profile photo', mail.outbox[0].body)
+
+    @patch(TASK_DELETE)
+    def test_a_mood_replaced_while_the_cascade_ran_is_not_removed(self, delete):
+        self.account.mood = FREE_MOOD
+        self.account.save()
+        new_mood = '🌻 Blooming'
+
+        def review_results(account, order):
+            PositiveOnlySocialUser.objects.filter(pk=account.pk).update(mood=new_mood)
+            return ALLOWED, ALLOWED, HATE, ALLOWED
+
+        with patch.object(tasks, '_review_account_results', side_effect=review_results):
+            self._report(self.reporters[0])
+
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.mood, new_mood)
+        self.assertEqual(mail.outbox, [])
+
+    @patch(TASK_DELETE)
+    def test_a_moderator_hide_removes_the_mood_too(self, delete):
+        self.account.mood = FREE_MOOD
+        self.account.save()
+        AccountReport.objects.create(user=self.reporters[0], reported_user=self.account, reason='x')
+        moderator = PositiveOnlySocialUser.objects.create(username='mood_moderator', email='mm@test.com')
+        review = self._escalated_review()
+
+        moderation.hide_reviewed_content(review, moderator=moderator)
+
+        self._refresh(review)
+        self.assertEqual(self.account.mood, '')
+        self.assertIn('bio, mood and profile photo', mail.outbox[0].body)
+
+    def test_the_admin_queue_shows_the_mood(self):
+        self.account.mood = FREE_MOOD
+        self.account.save()
+        review = ModerationReview.objects.create(account=self.account, status=REVIEW_STATUS_ESCALATED)
+        model_admin = ModerationReviewAdmin(ModerationReview, None)
+
+        self.assertIn(FREE_MOOD, model_admin.target_summary(review))
+        self.assertEqual(model_admin.account_mood(review), FREE_MOOD)
+        post_review = ModerationReview.objects.create(post=self.account.post_set.create(caption='a post'))
+        self.assertEqual(model_admin.account_mood(post_review), '—')
 
     # --- escalation, retraction ------------------------------------------
 

@@ -73,6 +73,7 @@ struct Positive_Only_SocialTests_PostActionsViewModel {
             "author_username": "someone",
             "author_profile_image_url": "https://example.com/avatar.jpg",
             "author_profile_image_blurhash": "L6PZfSjE.AyE_3t7t7R**0o#DgR4",
+            "author_mood": "🌿 Fresh",
             "post_likes": 3,
             "is_liked": true,
             "is_saved": true,
@@ -95,6 +96,7 @@ struct Positive_Only_SocialTests_PostActionsViewModel {
         #expect(post.blurHash == "LEHV6nWB2yk8pyo0adR*.7kCMdnj", "The BlurHash placeholder decodes (#387)")
         #expect(post.authorProfileImageBlurHash == "L6PZfSjE.AyE_3t7t7R**0o#DgR4",
                 "The avatar's BlurHash decodes too (#460)")
+        #expect(post.authorMood == "🌿 Fresh", "The author's mood decodes (#628)")
     }
 
     @Test func testPostDecoding_OlderResponseWithoutInteractionState_StillDecodes() throws {
@@ -120,6 +122,19 @@ struct Positive_Only_SocialTests_PostActionsViewModel {
         #expect(post.blurHash == nil, "An older response omits the BlurHash (#387)")
         #expect(post.authorProfileImageBlurHash == nil,
                 "...and the avatar's BlurHash with it (#460)")
+        #expect(post.authorMood == nil, "...and the author's mood (#628)")
+    }
+
+    @Test func testFeedListing_CarriesTheAuthorsMood() async throws {
+        let account = "moodListing_account"
+        let viewerToken = try await setupLoggedInUser(username: "moodViewer", account: account)
+        let authorToken = try await registerUserAndGetToken(username: "moodAuthor")
+        _ = try await stubAPI.setMood(sessionManagementToken: authorToken, mood: GVOAppConstants.moodPresets[0])
+        _ = try await stubAPI.makePost(sessionManagementToken: authorToken, imageURL: "img/1", caption: "Post 1")
+
+        let post = try await firstFeedPost(token: viewerToken)
+
+        #expect(post.authorMood == GVOAppConstants.moodPresets[0])
     }
 
     @Test func testFeedListing_IncludesLikeReportAndCommentState() async throws {
@@ -274,6 +289,31 @@ struct Positive_Only_SocialTests_PostActionsViewModel {
         let refreshed = try await stubAPI.getPostsForUser(sessionManagementToken: token, username: "selfSaver", batch: 0)
         let refreshedPost = try unwrap(try JSONDecoder().decode([Post].self, from: refreshed).first, "the refreshed own post")
         #expect(refreshedPost.isSaved == true)
+    }
+
+    @Test func testToggleSave_BeforeStartupRenameSync_OwnershipFollowsTheRename() async throws {
+        // Saving your own post under its new author name before the launch-time
+        // username sync lands caches isOwn: false; the rename must still win.
+        let account = "saveBeforeSync_account"
+        let token = try await setupLoggedInUser(username: "syncedName", account: account)
+        _ = try await stubAPI.makePost(sessionManagementToken: token, imageURL: "img/1", caption: "Mine")
+        let data = try await stubAPI.getPostsForUser(sessionManagementToken: token, username: "syncedName", batch: 0)
+        let post = try unwrap(try JSONDecoder().decode([Post].self, from: data).first, "the user's own post")
+        // The stored session still carries the name from before a rename made elsewhere.
+        try keychainHelper.save(UserSession(sessionToken: token, username: "staleName", userId: "1", isIdentityVerified: false),
+                                for: GVOAppConstants.keychainService, account: account)
+
+        let center = NotificationCenter()
+        let sut = PostActionsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: account, notificationCenter: center)
+        sut.toggleSave(post)
+        await yield()
+        #expect(sut.state(for: post).isOwn == false)
+
+        center.post(name: .usernameChanged, object: "syncedName")
+        await yield()
+
+        #expect(sut.state(for: post).isOwn == true)
+        #expect(sut.state(for: post).isSaved == true)
     }
 
     @Test func testToggleSave_WhenRequestFails_RevertsAndAlerts() async throws {

@@ -92,7 +92,8 @@ An account report runs through the same pipeline: the first one opens a
 `ModerationReview` whose target is the account (`ModerationReview.account`; a
 review has exactly one of post, comment or account), and nothing is hidden by
 a headcount. What the automated re-review classifies is the account's
-**username**, **bio** and **approved profile photo** — each separately, the
+**username**, **bio**, free-form **mood** (a preset mood is text we wrote, so
+it is not sent) and **approved profile photo** — each separately, the
 texts through the word-list pre-filter and the text cascade and the photo
 through the image cascade, never the reports. Profiles keep no model-chain
 lists, so the cascade runs in its normal order. What a failing verdict does
@@ -100,6 +101,8 @@ depends on the part:
 
 - **Bio** — removed (set to empty), exactly the state a bio rejected on write
   would have left. The owner is emailed and can write a new one.
+- **Mood** (issue #628) — removed (set to empty) the same way, and the owner
+  emailed; they can pick or write another.
 - **Photo** — removed and the owner told via `profile_image_status =
   "rejected"` and its reason code (plus an email). Its S3 object is not deleted
   on the spot — an upload key is only scoped to its owner, so the same object
@@ -107,31 +110,36 @@ depends on the part:
   `cleanup_orphan_images` reclaims it once nothing references it. A
   photo upload still pending its own classification is a different picture and
   is left alone, along with its pending status.
-- **Username** — a username is fixed once chosen, so it cannot be removed: the
-  review escalates to the moderator queue, where a moderator can ban the
-  account from the user admin.
+- **Username** — a username can't simply be removed (every account needs one),
+  so the review escalates to the moderator queue, where a moderator can ban the
+  account from the user admin. The owner can rename themselves
+  ([issue #594](accounts.md#changing-the-username-issue-594)), and a rename
+  counts as a profile change like a new bio (below).
 
 Neither removal is appealable, for the same reason a rejected bio or photo is
-not: the remedy is to set another. Only the exact bio and photo that were judged
-are ever removed — one the owner replaced while the cascade ran was moderated on
-its own way in. A profile that passes, or whose failing bio/photo was removed,
+not: the remedy is to set another. Only the exact bio, mood and photo that were
+judged are ever removed — one the owner replaced while the cascade ran was
+moderated on its own way in. In the same way a failing username escalates only
+if the account still has it; a rename that landed while the cascade ran was
+moderated on write. A profile that passes, or whose failing part was removed,
 is `cleared`, and further reports count toward a human look as for posts. A
 provider outage retries and then escalates, never removes.
 
-In the moderator queue an account review lists the username, whether there is a
-photo, and the start of the bio; its detail page adds the full bio and a signed
-link to the photo. *Hide* removes the bio and photo (the account itself is
+In the moderator queue an account review lists the username, the mood, whether
+there is a photo, and the start of the bio; its detail page adds the full bio,
+the mood and a signed link to the photo. *Hide* removes the bio, mood and photo (the account itself is
 untouched — banning stays the user admin's job); *Dismiss* leaves the profile as
 it is, and cannot restore a bio or photo an earlier step removed.
 
 One difference from posts: a profile keeps changing. A decision about it must
 not bind the profile that replaces it — a dismissal would make a later,
 unacceptable bio unreportable, and a moderator's removal would leave the account
-deaf to reports forever. So when the owner saves a new bio or a new photo is
-approved (or clears the bio), a `cleared`, `hidden` or `dismissed` account review drops back to
+deaf to reports forever. So when the owner saves a new bio or mood, or a new
+photo is approved (or clears the bio or mood), or the owner renames the account
+(issue #594), a `cleared`, `hidden` or `dismissed` account review drops back to
 `cleared` with its escalation count reset: reports from then on are about the
 profile as it now stands. A `pending` or `escalated` review is left alone, since
 the re-review and the moderator look at the profile as it is when they reach it.
-`set_bio`, the photo worker, the report endpoints and the moderator actions all
+`set_bio`, `set_mood`, the photo worker, the report endpoints and the moderator actions all
 lock the user's row before the review row — the same content-then-review lock
 order posts and comments use.

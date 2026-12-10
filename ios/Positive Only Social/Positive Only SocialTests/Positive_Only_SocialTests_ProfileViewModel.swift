@@ -233,6 +233,27 @@ struct Positive_Only_SocialTests_ProfileViewModel {
         #expect(details.bio == "Aspiring gardener.")
     }
 
+    // --- Mood decoding (issue #628) ---
+
+    @Test func testProfileDetailsResponse_DecodesMood() throws {
+        let json = """
+        {
+          "username": "ada",
+          "post_count": 3,
+          "follower_count": 5,
+          "following_count": 2,
+          "is_following": false,
+          "is_blocked": false,
+          "identity_is_verified": false,
+          "is_adult": false,
+          "mood": "😊 Happy"
+        }
+        """.data(using: .utf8)!
+
+        let details = try JSONDecoder().decode(ProfileDetailsResponse.self, from: json)
+        #expect(details.mood == "😊 Happy")
+    }
+
     @Test func testProfileDetailsResponse_MissingBio_DecodesToNil() throws {
         // A server that predates the field omits "bio"; the profile must still
         // decode (bio is optional so the synthesized decoder tolerates its
@@ -252,6 +273,8 @@ struct Positive_Only_SocialTests_ProfileViewModel {
 
         let details = try JSONDecoder().decode(ProfileDetailsResponse.self, from: json)
         #expect(details.bio == nil)
+        // Nor does it carry a mood (issue #628) — still decodes.
+        #expect(details.mood == nil)
     }
 
     @Test func testRegisterResponse_DecodesMembershipNumber() throws {
@@ -624,6 +647,103 @@ struct Positive_Only_SocialTests_ProfileViewModel {
         #expect(sut.profileDetails?.postCount == 1, "A delete on another user's profile must not move the count")
     }
 
+    @Test func testRenameNotification_KeepsLoadedOwnProfileOwn() async throws {
+        // Loaded under the old name, then renamed in Settings: the cached
+        // details are renamed in place, so the profile stays yours (#594).
+        let (token, user) = try await registerUser(username: "ownRenameKeeps")
+        let account = "ownRenameKeeps_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+        let center = NotificationCenter()
+        let sut = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account,
+                                   notificationCenter: center)
+        sut.fetchProfileDetails()
+        await yield()
+        #expect(sut.isOwnProfile == true)
+
+        center.post(name: .usernameChanged, object: "ownRenameKeepsNew",
+                    userInfo: ["formerUsername": "ownRenameKeeps",
+                               "formerUsernameHeldUntil": Date().addingTimeInterval(86_400)])
+        await yield()
+
+        #expect(sut.isOwnProfile == true, "Follow/Block stay hidden after renaming yourself")
+        #expect(sut.profileDetails?.username == "ownRenameKeepsNew")
+    }
+
+    @Test func testMissedRename_DoesNotClaimProfileUnderStaleName() async throws {
+        // This device missed A -> B -> C: it still holds A, which now belongs to
+        // someone else, and has their profile loaded. The launch sync reports C
+        // with B as the held name, so the A profile must not become yours (#594).
+        let (token, user) = try await registerUser(username: "staleNameAaa")
+        let account = "staleNameAaa_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+        let sut = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account,
+                                   notificationCenter: NotificationCenter())
+        sut.fetchProfileDetails()
+        await yield()
+        #expect(sut.profileDetails?.username == "staleNameAaa")
+
+        sut.applyRename(to: "staleNameCcc", formerUsername: "staleNameBbb",
+                        formerUsernameHeldUntil: Date().addingTimeInterval(86_400))
+
+        #expect(sut.isOwnProfile == false)
+        #expect(sut.profileDetails?.username == "staleNameAaa")
+    }
+
+    @Test func testProfileTab_RetargetsAndReloadsAfterUnconfirmedRename() async throws {
+        // The Profile tab was built under a stale name; the account is really
+        // called something else now, and the old name isn't confirmed as held
+        // for it, so the tab must reload under the new name (#594).
+        let (token, user) = try await registerUser(username: "tabStaleOwner")
+        let account = "tabStaleOwner_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+        _ = try await stubAPI.changeUsername(sessionManagementToken: token, newUsername: "tabCurrentOwner")
+        let center = NotificationCenter()
+        let sut = ProfileViewModel.forCurrentUser(api: stubAPI, keychainHelper: keychainHelper, account: account,
+                                                  notificationCenter: center)
+
+        // The launch sync rewrites the stored session, then announces it.
+        let renamed = User(username: "tabCurrentOwner", identityIsVerified: false)
+        try await setupLoggedInUser(user: renamed, token: token, account: account)
+        center.post(name: .usernameChanged, object: "tabCurrentOwner", userInfo: [:])
+        await yield()
+
+        #expect(sut.user.username == "tabCurrentOwner")
+        #expect(sut.profileDetails?.username == "tabCurrentOwner")
+        #expect(sut.isOwnProfile == true)
+    }
+
+    @Test func testPushedProfile_DoesNotRetargetOnRename() async throws {
+        let (token, user) = try await registerUser(username: "pushedProfileOwner")
+        let account = "pushedProfileOwner_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+        let sut = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account,
+                                   notificationCenter: NotificationCenter())
+
+        sut.applyRename(to: "pushedProfileRenamed", formerUsername: nil, formerUsernameHeldUntil: nil)
+
+        #expect(sut.user.username == "pushedProfileOwner", "A pushed profile is always the name it was opened for")
+    }
+
+    @Test func testHeldFormerName_CountsAsOwnOnlyWhileHeld() async throws {
+        // A response requested before a rename still carries the old name; it
+        // is yours only while the server holds that name for you (#594).
+        let (token, user) = try await registerUser(username: "heldFormerName")
+        let account = "heldFormerName_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+
+        let held = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account,
+                                    notificationCenter: NotificationCenter())
+        held.applyRename(to: "heldFormerNameNew", formerUsername: "heldFormerName",
+                         formerUsernameHeldUntil: Date().addingTimeInterval(86_400))
+        #expect(held.isOwnProfile == true)
+
+        let expired = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account,
+                                       notificationCenter: NotificationCenter())
+        expired.applyRename(to: "heldFormerNameNew", formerUsername: "heldFormerName",
+                            formerUsernameHeldUntil: Date().addingTimeInterval(-1))
+        #expect(expired.isOwnProfile == false, "Past its hold, the old name may be someone else's")
+    }
+
     @Test func testPostDeletedNotification_OwnPostOffPage_ReloadsCountFromBackend() async throws {
         // On your own profile, deleting one of your posts from another screen —
         // one that isn't on the loaded page — doesn't change userPosts here, but
@@ -829,5 +949,85 @@ struct Positive_Only_SocialTests_ProfileViewModel {
 
         #expect(ok == true)
         #expect(sut.bio == "")
+    }
+
+    // --- Mood (issue #628) ---
+
+    @Test func testUpdateMood_Preset_StoresAndReflects() async throws {
+        let (token, user) = try await registerUser(username: "moodPreset")
+        let account = "moodPreset_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+
+        let sut = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account)
+        sut.fetchProfileDetails()
+        await yield()
+
+        let preset = GVOAppConstants.moodPresets[0]
+        let ok = await sut.updateMood(preset)
+
+        #expect(ok == true)
+        #expect(sut.moodErrorMessage == nil)
+        #expect(sut.profileDetails?.mood == preset)
+        #expect(sut.mood == preset)
+    }
+
+    @Test func testUpdateMood_FreeForm_IsTrimmedAndStored() async throws {
+        let (token, user) = try await registerUser(username: "moodFree")
+        let account = "moodFree_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+
+        let sut = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account)
+        sut.fetchProfileDetails()
+        await yield()
+
+        let ok = await sut.updateMood("  🌈 Bright  ")
+
+        #expect(ok == true)
+        #expect(sut.mood == "🌈 Bright")
+    }
+
+    @Test func testUpdateMood_NonPositive_Rejected_LeavesMoodUnchanged() async throws {
+        let (token, user) = try await registerUser(username: "moodReject")
+        let account = "moodReject_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+
+        let sut = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account)
+        sut.fetchProfileDetails()
+        await yield()
+
+        let preset = GVOAppConstants.moodPresets[1]
+        _ = await sut.updateMood(preset)
+
+        let ok = await sut.updateMood("negative")
+
+        #expect(ok == false)
+        #expect(sut.moodErrorMessage?.contains("not positive") == true)
+        #expect(sut.mood == preset)
+    }
+
+    @Test func testUpdateMood_Empty_Clears() async throws {
+        let (token, user) = try await registerUser(username: "moodClear")
+        let account = "moodClear_account"
+        try await setupLoggedInUser(user: user, token: token, account: account)
+
+        let sut = ProfileViewModel(user: user, api: stubAPI, keychainHelper: keychainHelper, account: account)
+        sut.fetchProfileDetails()
+        await yield()
+
+        _ = await sut.updateMood(GVOAppConstants.moodPresets[2])
+        let ok = await sut.updateMood("")
+
+        #expect(ok == true)
+        #expect(sut.mood == "")
+    }
+
+    @Test func testMoodPresets_FitTheLimitAndHaveNoSemicolon() {
+        // The server skips the free-text checks for a preset, so each must
+        // already pass them (and match the backend's MOOD_PRESETS exactly).
+        #expect(GVOAppConstants.moodPresets.count == 12)
+        for preset in GVOAppConstants.moodPresets {
+            #expect(preset.unicodeScalars.count <= GVOAppConstants.maxMoodLength)
+            #expect(!preset.contains(";"))
+        }
     }
 }

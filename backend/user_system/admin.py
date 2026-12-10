@@ -213,11 +213,12 @@ class ModerationReviewAdmin(admin.ModelAdmin):
                     "report_count", "created", "resolved_time", "resolved_by")
     list_filter = ("status",)
     search_fields = ("post__caption", "comment__body", "post__author__username",
-                     "comment__author__username", "account__username", "account__bio")
+                     "comment__author__username", "account__username", "account__bio",
+                     "account__mood")
     # Reviews are written by the report pipeline and resolved via the actions
     # below, so nothing here is hand-edited — admins act, they don't type.
     readonly_fields = ("review_identifier", "post", "comment", "account", "status", "author",
-                       "target_summary", "account_bio", "account_photo",
+                       "target_summary", "account_bio", "account_mood", "account_photo",
                        "reported_reasons", "report_count",
                        "classifier_chain",
                        "reports_at_last_review", "escalation_counted_since", "review_attempts", "created",
@@ -267,7 +268,8 @@ class ModerationReviewAdmin(admin.ModelAdmin):
             bio = target.bio or '—'
             bio = (bio[:60] + '…') if len(bio) > 60 else bio
             photo = 'photo' if target.profile_image_url else 'no photo'
-            return f"@{target.username} · {photo} · bio: {bio}"
+            mood = f" · mood: {target.mood}" if target.mood else ''
+            return f"@{target.username}{mood} · {photo} · bio: {bio}"
         text = (target.caption if review.post_id else target.body) or ''
         if review.post_id and target.image_url and not text:
             return "(image only)"
@@ -281,6 +283,14 @@ class ModerationReviewAdmin(admin.ModelAdmin):
         if not review.account_id:
             return '—'
         return review.account.bio or '—'
+
+    @admin.display(description="Mood")
+    def account_mood(self, review):
+        """An account review's mood (issue #628). Plain string, so the admin
+        escapes it."""
+        if not review.account_id:
+            return '—'
+        return review.account.mood or '—'
 
     @admin.display(description="Profile photo")
     def account_photo(self, review):
@@ -352,7 +362,7 @@ class ModerationReviewAdmin(admin.ModelAdmin):
             message += f" {reversed_count} of those reversed an earlier decision."
         self.message_user(request, message)
 
-    @admin.action(description="Hide the reported content (for an account: remove its bio and profile photo)")
+    @admin.action(description="Hide the reported content (for an account: remove its bio, mood and profile photo)")
     def hide_content(self, request, queryset):
         self._resolve(request, queryset, hide=True)
 

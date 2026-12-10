@@ -214,11 +214,49 @@ export interface CurrentUser {
   email: string
   /** Whether the account is private (issue #96). Absent on older backends. */
   is_private?: boolean
+  /** A new address waiting on its confirmation link (issue #594), or null. */
+  pending_email?: string | null
+  /** False for a Google-only account, which re-authenticates with Google
+   * instead of a password to change its email (issue #594). */
+  has_password?: boolean
+  /** When the next rename is allowed (ISO time), or null if it is now. */
+  next_username_change_time?: string | null
+  /** The name this account gave up that is still reserved for it, and until
+   * when (ISO time); both null when there is none. Content under that name
+   * counts as the user's own only until then. */
+  former_username?: string | null
+  former_username_held_until?: string | null
   /**
    * The POLICY_VERSION the user last accepted (issue #620); null when nothing
    * is on record, absent on older backends.
    */
   policies_accepted_version?: string | null
+}
+
+/** `POST /me/username/` (issue #594). */
+export interface ChangeUsernameRequest {
+  username: string
+}
+
+export interface ChangeUsernameResponse {
+  username: string
+  next_username_change_time: string | null
+  former_username?: string | null
+  former_username_held_until?: string | null
+  message: string
+}
+
+/** `POST /me/email/` (issue #594): the new address plus proof it is the owner
+ * asking — the password, or for a Google-only account a fresh Google ID token. */
+export interface RequestEmailChangeRequest {
+  email: string
+  password?: string
+  id_token?: string
+}
+
+export interface RequestEmailChangeResponse {
+  pending_email: string
+  message: string
 }
 
 /** `POST /policies/accept/`: the user accepted the privacy policy re-accept prompt. */
@@ -348,6 +386,18 @@ export interface SetBioResponse {
   message?: string
 }
 
+export interface SetMoodRequest {
+  /** One of MOOD_PRESETS, or free text (moderated like a bio). An empty (or
+   * whitespace-only) string clears it. */
+  mood: string
+}
+
+export interface SetMoodResponse {
+  /** The stored mood after the update (empty string when cleared). */
+  mood: string
+  message?: string
+}
+
 // --- Positive interest tags (issues #446/#35) -----------------------------
 
 /** One preset interest bucket the user can pick from. */
@@ -404,6 +454,9 @@ export interface AuthorAvatarFields {
    * while the photo loads — the avatar counterpart of a post's `image_blurhash`.
    * Null when the author has no photo or the hash could not be computed. */
   author_profile_image_blurhash?: string | null
+  /** The author's mood (issue #628), shown beside their name on posts and
+   * comments. Empty string when they have none; absent on older backends. */
+  author_mood?: string
 }
 
 /**
@@ -668,6 +721,9 @@ export interface PublicProfileDetails {
   /** The user's free-text bio (#380), already moderated on write and shown to
    * everyone. Empty string when they have not set one. */
   bio: string
+  /** The user's mood (#628) — a preset or moderated free text, shown next to
+   * their name. Empty string when unset; absent on older backends. */
+  mood?: string
   /** Private account (issue #96): only approved followers see its posts and
    * counts. The counts above are zeroed for anyone else, so clients hide them
    * rather than show zeros. Absent on older backends (treated as public). */

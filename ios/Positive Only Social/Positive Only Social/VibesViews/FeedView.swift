@@ -131,6 +131,7 @@ struct ForYouFeedView: View {
                                     .fontWeight(.bold)
                             }
                             .accessibilityIdentifier("PostAuthor")
+                            AuthorMoodPill(mood: post.authorMood)
                             Spacer()
                         }
                         .padding(.horizontal)
@@ -263,6 +264,7 @@ struct FollowingFeedView: View {
                                     .font(.headline)
                                     .fontWeight(.bold)
                             }
+                            AuthorMoodPill(mood: post.authorMood)
                             Spacer()
                         }
                         .padding(.horizontal)
@@ -425,6 +427,7 @@ struct TopFeedView: View {
                                     .font(.headline)
                                     .fontWeight(.bold)
                             }
+                            AuthorMoodPill(mood: post.authorMood)
                             Spacer()
                         }
                         .padding(.horizontal)

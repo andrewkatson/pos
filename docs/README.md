@@ -1,6 +1,6 @@
 # Documentation
 
-These docs are the product spec: they describe how Good Vibes Only behaves, in
+These docs are the product spec: they describe how Vibes behaves, in
 detail, across the backend and all three clients. Consult the relevant page
 before changing domain logic, and update it in the same change when behavior
 changes.
@@ -24,7 +24,7 @@ changes.
   requests, audience badges, and blocking.
 - [Sharing](sharing.md) — share links, the public post and profile pages, link
   previews, and Universal Links / App Links.
-- [Profiles](profiles.md) — profile photos (and their moderation) and bios.
+- [Profiles](profiles.md) — profile photos (and their moderation), bios and moods.
 
 ## Moderation and safety
 
@@ -39,9 +39,9 @@ changes.
 
 ## Accounts and sign-in
 
-- [Accounts](accounts.md) — account settings, usernames, membership numbers,
-  account deletion, the terms of service, the privacy-policy re-accept prompt,
-  and the public support page.
+- [Accounts](accounts.md) — account settings, usernames, changing the username
+  or email, membership numbers, account deletion, the terms of service, the
+  privacy-policy re-accept prompt, and the public support page.
 - [Authentication](authentication.md) — Google sign-in, email verification,
   two-factor authentication, and new-device login emails.
 - [Google sign-in setup](google-sign-in-setup.md) — wiring the OAuth client

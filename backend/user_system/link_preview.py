@@ -20,9 +20,9 @@ MAX_DESCRIPTION_LENGTH = 200
 
 # Shown when a post has no caption at all (a photo-only post), so the preview
 # card never renders with an empty description line.
-DEFAULT_DESCRIPTION = "A post on Good Vibes Only, the positivity-only social network."
+DEFAULT_DESCRIPTION = "A post on Vibes, the positivity-only social network."
 
-SITE_NAME = "Good Vibes Only"
+SITE_NAME = "Vibes"
 
 
 def truncate_description(caption):

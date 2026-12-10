@@ -10,7 +10,7 @@ from ..classifiers.image_classifier import is_image_positive
 from ..classifiers.classifier_constants import (
     LOCAL_NUDITY_THRESHOLD, LOCAL_GORE_THRESHOLD,
 )
-from ..classifiers.classifier_utils import API_GEMINI
+from ..classifiers.classifier_utils import API_MISTRAL
 
 _IMAGE_DISPATCH = "user_system.classifiers.classifier_utils.IMAGE_API_DISPATCH"
 # Availability now hinges on OPENROUTER_API_KEY, not per-provider keys; patch the
@@ -119,7 +119,7 @@ class ImagePrefilterCascadeIntegrationTests(SimpleTestCase):
     without ever consulting the paid AI cascade."""
 
     @patch.dict(os.environ, {**_AWS_KEYS}, clear=True)
-    @patch(_IMAGE_AVAILABLE, return_value=[API_GEMINI])
+    @patch(_IMAGE_AVAILABLE, return_value=[API_MISTRAL])
     @patch("user_system.classifiers.image_classifier.boto3")
     def test_local_hit_skips_cascade(self, mock_boto3, _avail):
         mock_s3 = MagicMock()
@@ -130,7 +130,7 @@ class ImagePrefilterCascadeIntegrationTests(SimpleTestCase):
 
         cascade_api = MagicMock(return_value=0.99)
         with patch.object(image_prefilter, '_detect_nudity', return_value=0.95), \
-             patch.dict(_IMAGE_DISPATCH, {API_GEMINI: cascade_api}):
+             patch.dict(_IMAGE_DISPATCH, {API_MISTRAL: cascade_api}):
             result = is_image_positive("some_image.png")
 
         self.assertFalse(result)
@@ -138,7 +138,7 @@ class ImagePrefilterCascadeIntegrationTests(SimpleTestCase):
         cascade_api.assert_not_called()
 
     @patch.dict(os.environ, {**_AWS_KEYS}, clear=True)
-    @patch(_IMAGE_AVAILABLE, return_value=[API_GEMINI])
+    @patch(_IMAGE_AVAILABLE, return_value=[API_MISTRAL])
     @patch("user_system.classifiers.image_classifier.boto3")
     def test_clean_local_prefilter_defers_to_cascade(self, mock_boto3, _avail):
         mock_s3 = MagicMock()
@@ -150,7 +150,7 @@ class ImagePrefilterCascadeIntegrationTests(SimpleTestCase):
         cascade_api = MagicMock(return_value=0.95)
         with patch.object(image_prefilter, '_detect_nudity', return_value=0.0), \
              patch.object(image_prefilter, '_detect_gore', return_value=0.0), \
-             patch.dict(_IMAGE_DISPATCH, {API_GEMINI: cascade_api}):
+             patch.dict(_IMAGE_DISPATCH, {API_MISTRAL: cascade_api}):
             result = is_image_positive("some_image.png")
 
         self.assertTrue(result)

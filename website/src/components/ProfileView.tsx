@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'reac
 import { Link, useNavigate } from 'react-router'
 import { apiClient, ApiError } from '../api/client'
 import { uploadImage } from '../api/s3Uploader'
-import { isWithinLimit, MAX_BIO_LENGTH } from '../auth/requirements'
+import { isWithinLimit, MAX_BIO_LENGTH, MAX_MOOD_LENGTH, MOOD_PRESETS } from '../auth/requirements'
 import type {
   FeedPost,
   FollowCategory,
@@ -49,6 +49,12 @@ interface ProfileViewProps {
    * join in place of Follow / Block. Defaults to signed in.
    */
   isSignedIn?: boolean
+  /**
+   * Called when the profile came back under a different name than the one
+   * asked for — an old username the account gave up, which the backend still
+   * resolves for a while (issue #594) — so the page can move to the current one.
+   */
+  onCanonicalUsername?: (username: string) => void
 }
 
 /**
@@ -57,6 +63,16 @@ interface ProfileViewProps {
  * state, which the public endpoint never serves.
  */
 type LoadedProfile = PublicProfileDetails & Partial<ProfileDetails>
+
+// A profile response that started before a mood save predates the new mood
+// (issue #628): take everything else from it but keep the mood on screen.
+function withSavedMood(
+  details: LoadedProfile,
+  shown: LoadedProfile | null,
+  moodSavedSince: boolean,
+): LoadedProfile {
+  return moodSavedSince && shown ? { ...details, mood: shown.mood } : details
+}
 
 /**
  * A user's profile body: stats, follow/block actions, and their post grid.
@@ -76,6 +92,7 @@ function ProfileView({
   isOwnProfile,
   currentUsername,
   isSignedIn = true,
+  onCanonicalUsername,
 }: ProfileViewProps) {
   const navigate = useNavigate()
   // Track mount state so async loads that resolve after navigating away don't
@@ -131,6 +148,14 @@ function ProfileView({
   const [bioDraft, setBioDraft] = useState('')
   const [bioBusy, setBioBusy] = useState(false)
   const [bioError, setBioError] = useState<string | null>(null)
+
+  // Own mood editing (issue #628): pick a preset or write your own. Like the
+  // bio it is moderated synchronously (presets skip the classifier server-side),
+  // so a rejection comes back inline.
+  const [moodEditing, setMoodEditing] = useState(false)
+  const [moodDraft, setMoodDraft] = useState('')
+  const [moodBusy, setMoodBusy] = useState(false)
+  const [moodError, setMoodError] = useState<string | null>(null)
 
   const [posts, setPosts] = useState<FeedPost[]>([])
   const [page, setPage] = useState(0)
@@ -194,10 +219,21 @@ function ProfileView({
   // profile response can't then flip the button back, while the posts load in
   // flight is left alone.
   const profileGeneration = useRef(0)
+  // Bumped by a saved mood (issue #628). Unlike profileGeneration it doesn't
+  // drop an older profile response — that may carry other news, like a
+  // removed photo — it only keeps that response from restoring the old mood.
+  const moodGeneration = useRef(0)
+
+  // In a ref so a new callback identity on re-render never re-runs the load.
+  const onCanonicalUsernameRef = useRef(onCanonicalUsername)
+  useEffect(() => {
+    onCanonicalUsernameRef.current = onCanonicalUsername
+  })
 
   const loadProfile = useCallback(async () => {
     const generation = loadGeneration.current
     const profileGen = profileGeneration.current
+    const moodGen = moodGeneration.current
     try {
       const details = await fetchProfile()
       if (
@@ -206,7 +242,11 @@ function ProfileView({
         profileGen !== profileGeneration.current
       )
         return
-      setProfile(details)
+      if (details.username !== username && onCanonicalUsernameRef.current) {
+        onCanonicalUsernameRef.current(details.username)
+        return
+      }
+      setProfile(shown => withSavedMood(details, shown, moodGen !== moodGeneration.current))
       applyRelationship(details)
       setLoadFailed(false)
     } catch {
@@ -222,7 +262,7 @@ function ProfileView({
       )
         setLoadFailed(true)
     }
-  }, [fetchProfile, applyRelationship])
+  }, [fetchProfile, applyRelationship, username])
 
   // Deferred to a microtask so the fetch's setState calls don't run
   // synchronously inside the effect (React flags that as cascading renders),
@@ -340,6 +380,7 @@ function ProfileView({
     profileGeneration.current += 1
     const generation = loadGeneration.current
     const profileGen = profileGeneration.current
+    const moodGen = moodGeneration.current
     setIsLoadingPosts(true)
     // A manual refresh grants a fresh reconcile-poll budget (#282).
     pollAttempts.current = 0
@@ -351,7 +392,7 @@ function ProfileView({
           profileGen !== profileGeneration.current
         )
           return
-        setProfile(details)
+        setProfile(shown => withSavedMood(details, shown, moodGen !== moodGeneration.current))
         applyRelationship(details)
       })
       .catch(() => {
@@ -447,6 +488,45 @@ function ProfileView({
     }
   }
 
+  function startEditingMood() {
+    setMoodDraft(profile?.mood ?? '')
+    setMoodError(null)
+    setMoodEditing(true)
+  }
+
+  function cancelEditingMood() {
+    setMoodEditing(false)
+    setMoodError(null)
+  }
+
+  async function saveMood(next: string) {
+    if (moodBusy) return
+    // A preset always fits; free text is held to the same code-point limit the
+    // counter shows and the server enforces. An empty value clears the mood.
+    if (!isWithinLimit(next.trim(), MAX_MOOD_LENGTH)) return
+    setMoodBusy(true)
+    setMoodError(null)
+    try {
+      const { mood } = await apiClient.setMood({ mood: next })
+      if (!isMounted.current) return
+      // A profile load already in flight (a refresh started before the save)
+      // predates the new mood; withSavedMood keeps it from putting the old
+      // one back while still applying the rest of that response.
+      moodGeneration.current += 1
+      setProfile(p => (p ? { ...p, mood } : p))
+      setMoodEditing(false)
+    } catch (err) {
+      if (!isMounted.current) return
+      setMoodError(
+        err instanceof ApiError && err.status === 400
+          ? err.message
+          : 'Could not update your mood. Please try again.',
+      )
+    } finally {
+      if (isMounted.current) setMoodBusy(false)
+    }
+  }
+
   // Share this profile (issue #510): the OS share sheet where the browser has
   // one, otherwise the clipboard — the same hand-off a post's Share uses.
   async function shareProfile() {
@@ -463,6 +543,7 @@ function ProfileView({
   async function reloadProfileDetails() {
     const generation = loadGeneration.current
     const profileGen = profileGeneration.current
+    const moodGen = moodGeneration.current
     try {
       const details = await fetchProfile()
       if (
@@ -471,7 +552,7 @@ function ProfileView({
         profileGen !== profileGeneration.current
       )
         return
-      setProfile(details)
+      setProfile(shown => withSavedMood(details, shown, moodGen !== moodGeneration.current))
       applyRelationship(details)
     } catch {
       /* keep the loaded header; the next refresh retries */
@@ -809,6 +890,13 @@ function ProfileView({
                   🔒
                 </span>
               )}
+              {/* Mood (issue #628), shown next to the name for everyone. */}
+              {profile?.mood && (
+                <span className="profile-mood" data-testid="profile-mood">
+                  <span className="visually-hidden">Mood: </span>
+                  {profile.mood}
+                </span>
+              )}
             </div>
             {isOwnProfile && (
               <div className="profile-photo-actions">
@@ -927,6 +1015,89 @@ function ProfileView({
           <p className="profile-membership" title="Join number — position in line since launch">
             🎉 Member #{profile.membership_number.toLocaleString()}
           </p>
+        )}
+
+        {/* Mood editor (issue #628): owner-only. Pick a preset or write your
+            own; free text is checked like any other text on the server. */}
+        {isOwnProfile && profile && (
+          <div className="profile-bio">
+            {moodEditing ? (
+              <div className="profile-bio__edit">
+                <span className="auth-label" id="profile-mood-presets-label">
+                  Pick a mood
+                </span>
+                <div
+                  className="profile-mood__chips"
+                  role="group"
+                  aria-labelledby="profile-mood-presets-label"
+                >
+                  {MOOD_PRESETS.map(preset => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={`profile-mood__chip${moodDraft === preset ? ' profile-mood__chip--selected' : ''}`}
+                      aria-pressed={moodDraft === preset}
+                      disabled={moodBusy}
+                      onClick={() => setMoodDraft(preset)}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+                <label className="auth-label" htmlFor="profile-mood-input">
+                  Or write your own
+                </label>
+                <input
+                  id="profile-mood-input"
+                  className="search-bar profile-mood__input"
+                  type="text"
+                  value={moodDraft}
+                  placeholder="e.g. ☕ Cozy"
+                  disabled={moodBusy}
+                  onChange={e => setMoodDraft(e.target.value)}
+                />
+                <CharacterCounter value={moodDraft} max={MAX_MOOD_LENGTH} />
+                {moodError && (
+                  <p className="auth-error" role="alert">
+                    {moodError}
+                  </p>
+                )}
+                <div className="profile-bio__actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={moodBusy || !isWithinLimit(moodDraft.trim(), MAX_MOOD_LENGTH)}
+                    onClick={() => void saveMood(moodDraft)}
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    disabled={moodBusy}
+                    onClick={cancelEditingMood}
+                  >
+                    Cancel
+                  </button>
+                  {profile.mood && (
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      disabled={moodBusy}
+                      onClick={() => void saveMood('')}
+                    >
+                      Clear mood
+                    </button>
+                  )}
+                  {moodBusy && <span className="spinner" aria-label="Saving" />}
+                </div>
+              </div>
+            ) : (
+              <button type="button" className="btn btn-outline" onClick={startEditingMood}>
+                {profile.mood ? 'Change mood' : 'Set mood'}
+              </button>
+            )}
+          </div>
         )}
 
         {/* Bio (issue #380): shown to everyone when set; the owner can edit it

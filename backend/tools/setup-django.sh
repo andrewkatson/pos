@@ -402,7 +402,7 @@ EMAIL_PASS=$(env_quote "$EMAIL_PASS")
 # OpenRouter API — one gateway (OpenAI-compatible) for the whole classifier
 # cascade. The cascade tries a free model first and Claude only as a last resort
 # (issue #393). To swap the model behind a tier without a code change, add e.g.
-# OPENROUTER_MODEL_GEMMA / _GEMINI / _OPENAI / _CLAUDE here.
+# OPENROUTER_MODEL_GEMMA / _OPENAI / _CLAUDE / _MISTRAL here.
 OPENROUTER_API_KEY=$(env_quote "$OPENROUTER_API_KEY")
 
 # AWS Configuration

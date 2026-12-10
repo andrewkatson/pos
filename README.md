@@ -1,10 +1,10 @@
-# Good Vibes Only (formerly Positive Only Social)
+# Vibes (formerly Positive Only Social)
 [![Android Tests](https://github.com/andrewkatson/pos/actions/workflows/android-tests.yml/badge.svg)](https://github.com/andrewkatson/pos/actions/workflows/android-tests.yml)
 [![iOS Tests](https://github.com/andrewkatson/pos/actions/workflows/ios-tests.yml/badge.svg)](https://github.com/andrewkatson/pos/actions/workflows/ios-tests.yml)
 [![Backend Tests](https://github.com/andrewkatson/pos/actions/workflows/backend-tests.yml/badge.svg)](https://github.com/andrewkatson/pos/actions/workflows/backend-tests.yml)
 [![Website Tests](https://github.com/andrewkatson/pos/actions/workflows/website-tests.yml/badge.svg)](https://github.com/andrewkatson/pos/actions/workflows/website-tests.yml)
 
-Good Vibes Only is a social network that only allows positive or neutral text
+Vibes is a social network that only allows positive or neutral text
 and image posts. Every post, comment, username, bio and profile photo is checked
 by automated moderation before anyone else can see it, so the feed stays a
 place people come to feel better. It runs at

@@ -263,6 +263,7 @@ final class PostDetailViewModel: ObservableObject {
                     authorProfileImageURL: postFields.author_profile_image_url,
                     authorProfileImageOriginalURL: postFields.author_profile_image_original_url,
                     authorProfileImageBlurHash: postFields.author_profile_image_blurhash,
+                    authorMood: postFields.author_mood ?? "",
                     createdDate: postFields.creation_time.flatMap { Self.parseOptionalDate($0) },
                     isReported: postFields.is_reported ?? false,
                     reportReason: postFields.report_reason,
@@ -331,6 +332,7 @@ final class PostDetailViewModel: ObservableObject {
                                     authorProfileImageURL: field.author_profile_image_url,
                                     authorProfileImageOriginalURL: field.author_profile_image_original_url,
                                     authorProfileImageBlurHash: field.author_profile_image_blurhash,
+                                    authorMood: field.author_mood ?? "",
                                     body: field.body,
                                     formatting: field.body_formatting,
                                     audience: field.audience,
@@ -404,6 +406,7 @@ final class PostDetailViewModel: ObservableObject {
                 authorProfileImageURL: post.authorProfileImageURL,
                 authorProfileImageOriginalURL: post.authorProfileImageOriginalURL,
                 authorProfileImageBlurHash: post.authorProfileImageBlurHash,
+                authorMood: post.authorMood,
                 createdDate: post.createdDate,
                 isReported: post.isReported,
                 reportReason: post.reportReason,
@@ -451,6 +454,7 @@ final class PostDetailViewModel: ObservableObject {
                 authorProfileImageURL: post.authorProfileImageURL,
                 authorProfileImageOriginalURL: post.authorProfileImageOriginalURL,
                 authorProfileImageBlurHash: post.authorProfileImageBlurHash,
+                authorMood: post.authorMood,
                 createdDate: post.createdDate,
                 isReported: post.isReported,
                 reportReason: post.reportReason,
@@ -680,6 +684,7 @@ final class PostDetailViewModel: ObservableObject {
             authorProfileImageURL: oldComment.authorProfileImageURL,
             authorProfileImageOriginalURL: oldComment.authorProfileImageOriginalURL,
             authorProfileImageBlurHash: oldComment.authorProfileImageBlurHash,
+            authorMood: oldComment.authorMood,
             body: oldComment.body,
             formatting: oldComment.formatting,
             audience: oldComment.audience,
@@ -737,6 +742,7 @@ final class PostDetailViewModel: ObservableObject {
             authorProfileImageURL: oldComment.authorProfileImageURL,
             authorProfileImageOriginalURL: oldComment.authorProfileImageOriginalURL,
             authorProfileImageBlurHash: oldComment.authorProfileImageBlurHash,
+            authorMood: oldComment.authorMood,
             body: oldComment.body,
             formatting: oldComment.formatting,
             audience: oldComment.audience,
@@ -1030,6 +1036,8 @@ final class PostDetailViewModel: ObservableObject {
         let author_profile_image_original_url: String?
         /// That photo's BlurHash (issue #460), shown blurred while it loads.
         let author_profile_image_blurhash: String?
+        /// The author's mood (issue #628); absent on older responses.
+        let author_mood: String?
         /// Who may see the post (issue #392); optional so older responses still
         /// decode (treated as public by the audience badge, issue #518).
         let audience: String?
@@ -1064,6 +1072,8 @@ final class PostDetailViewModel: ObservableObject {
         let author_profile_image_original_url: String?
         /// That photo's BlurHash (issue #460), shown blurred while it loads.
         let author_profile_image_blurhash: String?
+        /// The author's mood (issue #628); absent on older responses.
+        let author_mood: String?
         let creation_time: String
         let updated_time: String
         let comment_likes: Int

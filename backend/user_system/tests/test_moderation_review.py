@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from .. import moderation, tasks
 from ..classifiers.classifier_utils import (
-    API_CLAUDE, API_GEMINI, API_GEMMA, API_OPENAI, CASCADE_ORDER, ClassificationResult,
+    API_CLAUDE, API_MISTRAL, API_GEMMA, API_OPENAI, CASCADE_ORDER, ClassificationResult,
 )
 from ..constants import (
     APPEAL_STATUS_PENDING, CLASSIFICATION_MAX_ATTEMPTS,
@@ -606,22 +606,22 @@ class ReReviewModelChainTests(TestCase):
         self.comment.refresh_from_db()
         return review
 
-    @patch(IMAGE, return_value=_judged([API_GEMINI], API_GEMINI))
-    @patch(TEXT, return_value=_judged([API_GEMINI], API_GEMINI))
+    @patch(IMAGE, return_value=_judged([API_MISTRAL], API_MISTRAL))
+    @patch(TEXT, return_value=_judged([API_MISTRAL], API_MISTRAL))
     def test_the_re_review_leads_with_a_tier_that_has_not_judged_the_post(self, mock_text, mock_image, _avail):
         review = self._report_post()
         self.assertEqual(review.status, REVIEW_STATUS_CLEARED)
-        expected = [API_OPENAI, API_CLAUDE, API_GEMINI, API_GEMMA]
+        expected = [API_OPENAI, API_CLAUDE, API_MISTRAL, API_GEMMA]
         self.assertEqual(mock_text.call_args.kwargs['available_apis'], expected)
         self.assertEqual(mock_image.call_args.kwargs['available_apis'], expected)
-        # A clear extends the chain, so a further round would avoid Gemini too.
-        self.assertEqual(self.post.classification_models_tried, [API_GEMMA, API_GEMINI])
-        self.assertEqual(self.post.classification_model_chain, [API_GEMMA, API_GEMINI])
+        # A clear extends the chain, so a further round would avoid Mistral too.
+        self.assertEqual(self.post.classification_models_tried, [API_GEMMA, API_MISTRAL])
+        self.assertEqual(self.post.classification_model_chain, [API_GEMMA, API_MISTRAL])
 
     @patch(IMAGE, return_value=ClassificationResult(allowed=False, appealable=False, reason_code='gore',
                                                     consulted=[API_OPENAI], decided_by=API_OPENAI))
     @patch(TEXT, return_value=ClassificationResult(allowed=False, appealable=True, reason_code='hate_speech',
-                                                   consulted=[API_GEMINI], decided_by=API_GEMINI))
+                                                   consulted=[API_MISTRAL], decided_by=API_MISTRAL))
     def test_a_final_image_rejection_outranks_an_appealable_text_one(self, _text, _image, _avail):
         """Re-review picks the decisive rejection like the initial pass does:
         final over appealable, so the image tier ends the chain and its reason
@@ -629,31 +629,31 @@ class ReReviewModelChainTests(TestCase):
         review = self._report_post()
         self.assertEqual(review.status, REVIEW_STATUS_HIDDEN)
         self.assertEqual(self.post.classification_reason_code, 'gore')
-        self.assertEqual(self.post.classification_model_chain, [API_GEMMA, API_GEMINI, API_OPENAI])
+        self.assertEqual(self.post.classification_model_chain, [API_GEMMA, API_MISTRAL, API_OPENAI])
 
-    @patch(IMAGE, return_value=_judged([API_GEMINI], API_GEMINI))
-    @patch(TEXT, return_value=_judged([API_GEMINI, API_OPENAI], API_OPENAI, allowed=False))
+    @patch(IMAGE, return_value=_judged([API_MISTRAL], API_MISTRAL))
+    @patch(TEXT, return_value=_judged([API_MISTRAL, API_OPENAI], API_OPENAI, allowed=False))
     def test_a_hide_on_re_review_records_the_decider_with_the_hide(self, _text, _image, _avail):
         review = self._report_post()
         self.assertEqual(review.status, REVIEW_STATUS_HIDDEN)
         self.assertTrue(self.post.hidden)
         self.assertEqual(self.post.hidden_reason, HIDDEN_REASON_CLASSIFIER)
         # The text rejection is what hid the post, so its decider (OpenAI) ends
-        # the chain as the final determiner, after the image decider (Gemini).
-        self.assertEqual(self.post.classification_models_tried, [API_GEMMA, API_GEMINI, API_OPENAI])
-        self.assertEqual(self.post.classification_model_chain, [API_GEMMA, API_GEMINI, API_OPENAI])
+        # the chain as the final determiner, after the image decider (Mistral).
+        self.assertEqual(self.post.classification_models_tried, [API_GEMMA, API_MISTRAL, API_OPENAI])
+        self.assertEqual(self.post.classification_model_chain, [API_GEMMA, API_MISTRAL, API_OPENAI])
 
-    @patch(TEXT, return_value=_judged([API_GEMINI], API_GEMINI, allowed=False))
+    @patch(TEXT, return_value=_judged([API_MISTRAL], API_MISTRAL, allowed=False))
     def test_a_reported_comment_gets_the_same_rotation(self, mock_text, _avail):
         review = self._report_comment()
         self.assertEqual(review.status, REVIEW_STATUS_HIDDEN)
         self.assertTrue(self.comment.hidden)
         self.assertEqual(mock_text.call_args.kwargs['available_apis'],
-                         [API_OPENAI, API_CLAUDE, API_GEMINI, API_GEMMA])
-        self.assertEqual(self.comment.classification_model_chain, [API_GEMMA, API_GEMINI])
+                         [API_OPENAI, API_CLAUDE, API_MISTRAL, API_GEMMA])
+        self.assertEqual(self.comment.classification_model_chain, [API_GEMMA, API_MISTRAL])
 
-    @patch(IMAGE, return_value=_judged([API_GEMINI], API_GEMINI))
-    @patch(TEXT, return_value=_judged([API_GEMINI, API_OPENAI, API_CLAUDE, API_GEMMA], None,
+    @patch(IMAGE, return_value=_judged([API_MISTRAL], API_MISTRAL))
+    @patch(TEXT, return_value=_judged([API_MISTRAL, API_OPENAI, API_CLAUDE, API_GEMMA], None,
                                       allowed=False, provider_failure=True))
     def test_an_outage_on_re_review_records_what_was_tried(self, _text, _image, _avail):
         """The retry must lead elsewhere again, so the tiers this attempt
@@ -662,9 +662,9 @@ class ReReviewModelChainTests(TestCase):
         self.assertEqual(review.status, REVIEW_STATUS_PENDING)
         self.assertFalse(self.post.hidden)
         # Gemma from creation, then every tier the failed text cascade consulted.
-        self.assertEqual(self.post.classification_models_tried, [API_GEMMA, API_GEMINI, API_OPENAI, API_CLAUDE])
+        self.assertEqual(self.post.classification_models_tried, [API_GEMMA, API_MISTRAL, API_OPENAI, API_CLAUDE])
         # The image cascade did decide; the failed text cascade added nothing.
-        self.assertEqual(self.post.classification_model_chain, [API_GEMMA, API_GEMINI])
+        self.assertEqual(self.post.classification_model_chain, [API_GEMMA, API_MISTRAL])
 
     @patch(IMAGE, return_value=_judged([API_CLAUDE], API_CLAUDE))
     @patch(TEXT, return_value=_judged([API_CLAUDE], API_CLAUDE))
@@ -674,19 +674,19 @@ class ReReviewModelChainTests(TestCase):
         with patch('user_system.classifiers.model_chain.random.randrange', return_value=3):
             self._report_post()
         self.assertEqual(mock_text.call_args.kwargs['available_apis'],
-                         [API_GEMINI, API_GEMMA, API_OPENAI, API_CLAUDE])
+                         [API_MISTRAL, API_GEMMA, API_OPENAI, API_CLAUDE])
         self.assertEqual(self.post.classification_models_tried, [API_CLAUDE])
         self.assertEqual(self.post.classification_model_chain, [API_CLAUDE])
 
-    @patch(IMAGE, return_value=_judged([API_GEMINI], API_GEMINI))
-    @patch(TEXT, return_value=_judged([API_GEMINI], API_GEMINI))
+    @patch(IMAGE, return_value=_judged([API_MISTRAL], API_MISTRAL))
+    @patch(TEXT, return_value=_judged([API_MISTRAL], API_MISTRAL))
     def test_a_hide_that_lands_during_the_cascade_leaves_the_chain_alone(self, _text, _image, _avail):
         """The verdict of a round whose target was hidden meanwhile is moot and
         is not applied — including to the chain, which must describe verdicts
         that were actually recorded."""
         def cascade_then_hide(_target, _is_post, _order):
             Post.objects.filter(pk=self.post.pk).update(hidden=True, hidden_reason=HIDDEN_REASON_REPORTS)
-            return _judged([API_GEMINI], API_GEMINI), _judged([API_GEMINI], API_GEMINI)
+            return _judged([API_MISTRAL], API_MISTRAL), _judged([API_MISTRAL], API_MISTRAL)
 
         with patch('user_system.tasks._review_content_results', side_effect=cascade_then_hide):
             review = self._report_post()

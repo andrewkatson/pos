@@ -169,6 +169,7 @@ struct PostDetailView: View {
                                     .fontWeight(.bold)
                             }
                             .accessibilityIdentifier("PostAuthor")
+                            AuthorMoodPill(mood: post.authorMood)
                             // #hashtags in the caption are tappable and open the
                             // tag feed (issue #379); the author's chosen caption
                             // font (issue #318) still applies to the whole caption.

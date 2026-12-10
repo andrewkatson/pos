@@ -111,16 +111,62 @@ struct CurrentUserFields: Codable {
     let email: String
     /// The private account setting (issue #96), shown as a Settings toggle.
     /// Optional so a response from an older backend still decodes.
-    var isPrivate: Bool? = nil
+    let isPrivate: Bool?
+    /// Changing the username or email (issue #594): an address waiting on its
+    /// confirmation link, whether the account has a password to re-enter (a
+    /// Google-only account confirms with Google instead), and when the next
+    /// rename is allowed (ISO time; nil when it is now). All optional so an
+    /// older backend's response still decodes — `hasPassword` being nil is how
+    /// the client tells that the feature isn't there.
+    let pendingEmail: String?
+    let hasPassword: Bool?
+    let nextUsernameChangeTime: String?
     /// The policy version the user last accepted (issue #620); nil when
     /// nothing is on record or the backend predates it.
-    var policiesAcceptedVersion: String? = nil
+    let policiesAcceptedVersion: String?
+    /// The name this account gave up that is still held for it, and until when
+    /// (ISO time); both nil when there is none (issue #594). `var` with a
+    /// default so existing memberwise callers (stubs, previews) still compile.
+    var formerUsername: String? = nil
+    var formerUsernameHeldUntil: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case username
         case email
         case isPrivate = "is_private"
+        case pendingEmail = "pending_email"
+        case hasPassword = "has_password"
+        case nextUsernameChangeTime = "next_username_change_time"
         case policiesAcceptedVersion = "policies_accepted_version"
+        case formerUsername = "former_username"
+        case formerUsernameHeldUntil = "former_username_held_until"
+    }
+}
+
+/// `POST me/username/` (issue #594).
+struct ChangeUsernameFields: Codable {
+    let username: String
+    let nextUsernameChangeTime: String?
+    /// The name this account gave up that is still reserved for it, and until
+    /// when (ISO time). Content under exactly that name counts as the user's
+    /// own only until then.
+    let formerUsername: String?
+    let formerUsernameHeldUntil: String?
+
+    enum CodingKeys: String, CodingKey {
+        case username
+        case nextUsernameChangeTime = "next_username_change_time"
+        case formerUsername = "former_username"
+        case formerUsernameHeldUntil = "former_username_held_until"
+    }
+}
+
+/// `POST me/email/` (issue #594).
+struct RequestEmailChangeFields: Codable {
+    let pendingEmail: String
+
+    enum CodingKeys: String, CodingKey {
+        case pendingEmail = "pending_email"
     }
 }
 
@@ -172,6 +218,9 @@ struct Post: Codable, Identifiable, Hashable {
     /// Nil when the author has no photo, on older backends, or when the hash
     /// could not be computed.
     let authorProfileImageBlurHash: String?
+    /// The author's mood (issue #628), shown beside their name. Nil on older
+    /// backends; "" when they have none.
+    var authorMood: String? = nil
     /// Author-only classification state (issue #282): present on the viewer's
     /// own posts so grids can render pending/rejected states. Other users'
     /// posts never carry these (their pending/hidden posts are filtered out
@@ -242,6 +291,7 @@ struct Post: Codable, Identifiable, Hashable {
         case authorProfileImageUrl = "author_profile_image_url"
         case authorProfileImageOriginalUrl = "author_profile_image_original_url"
         case authorProfileImageBlurHash = "author_profile_image_blurhash"
+        case authorMood = "author_mood"
         case postLikes = "post_likes"
         case isLiked = "is_liked"
         case isSaved = "is_saved"
@@ -271,6 +321,7 @@ struct Post: Codable, Identifiable, Hashable {
         authorProfileImageUrl: String? = nil,
         authorProfileImageOriginalUrl: String? = nil,
         authorProfileImageBlurHash: String? = nil,
+        authorMood: String? = nil,
         postLikes: Int = 0,
         isLiked: Bool = false,
         isSaved: Bool = false,
@@ -298,6 +349,7 @@ struct Post: Codable, Identifiable, Hashable {
         self.authorProfileImageUrl = authorProfileImageUrl
         self.authorProfileImageOriginalUrl = authorProfileImageOriginalUrl
         self.authorProfileImageBlurHash = authorProfileImageBlurHash
+        self.authorMood = authorMood
         self.postLikes = postLikes
         self.isLiked = isLiked
         self.isSaved = isSaved
@@ -335,6 +387,8 @@ struct Post: Codable, Identifiable, Hashable {
         // The avatar's BlurHash (#460); absent on older backends and when the
         // author has no photo.
         authorProfileImageBlurHash = try container.decodeIfPresent(String.self, forKey: .authorProfileImageBlurHash)
+        // The author's mood (#628); absent on older backends.
+        authorMood = try container.decodeIfPresent(String.self, forKey: .authorMood)
         postLikes = try container.decodeIfPresent(Int.self, forKey: .postLikes) ?? 0
         isLiked = try container.decodeIfPresent(Bool.self, forKey: .isLiked) ?? false
         isSaved = try container.decodeIfPresent(Bool.self, forKey: .isSaved) ?? false
@@ -671,6 +725,10 @@ struct ProfileDetailsResponse: Codable, Identifiable, Hashable {
     /// would still make the synthesized decoder *require* the key. nil and "" are
     /// treated alike ("no bio set"); read it via the view model's `bio` accessor.
     var bio: String? = nil
+    /// The user's mood (issue #628) — a preset or moderated free text, shown
+    /// on their profile. Optional for the same decoding reason as `bio`; nil
+    /// and "" both mean "no mood". Read it via the view model's `mood`.
+    var mood: String? = nil
     /// Private account (issue #96): only approved followers see its posts and
     /// counts. The counts above are zeroed for anyone else, so the view hides
     /// them rather than show zeros. Nil on older backends (treated as public).
@@ -703,6 +761,7 @@ struct ProfileDetailsResponse: Codable, Identifiable, Hashable {
         case profileImageReasonCode = "profile_image_reason_code"
         case pendingProfileImageUrl = "pending_profile_image_url"
         case bio
+        case mood
         case isPrivate = "is_private"
         case followRequestPending = "follow_request_pending"
         case followRequestCount = "follow_request_count"
@@ -1054,6 +1113,8 @@ struct PostDisplayData: Identifiable, Equatable {
     var authorProfileImageOriginalURL: String? = nil
     /// That photo's BlurHash (issue #460), shown blurred while it loads.
     var authorProfileImageBlurHash: String? = nil
+    /// The author's mood (issue #628), shown beside their name; "" when none.
+    var authorMood: String = ""
     /// When the post was created. Optional for backward compatibility with
     /// backend responses that predate the field.
     let createdDate: Date?
@@ -1092,6 +1153,8 @@ struct CommentViewData: Identifiable, Equatable {
     var authorProfileImageOriginalURL: String? = nil
     /// That photo's BlurHash (issue #460), shown blurred while it loads.
     var authorProfileImageBlurHash: String? = nil
+    /// The author's mood (issue #628), shown beside their name; "" when none.
+    var authorMood: String = ""
     /// `var` so a saved edit (issue #462) can update it in place.
     var body: String
     /// Inline formatting spans over `body` (issue #318); nil = plain text.

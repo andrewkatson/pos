@@ -246,6 +246,17 @@ struct Positive_Only_SocialTests_RealAPI {
         #expect(CapturingURLProtocol.lastRequestURL?.path == "/user_index/profile/bio")
     }
 
+    // Setting a mood (issue #628) must POST to profile/mood/.
+    @Test func testSetMoodUsesProfileMoodPath() async throws {
+        CapturingURLProtocol.lastRequestURL = nil
+        URLProtocol.registerClass(CapturingURLProtocol.self)
+        defer { URLProtocol.unregisterClass(CapturingURLProtocol.self) }
+
+        _ = try await RealAPI().setMood(sessionManagementToken: "token", mood: "😊 Happy")
+
+        #expect(CapturingURLProtocol.lastRequestURL?.path == "/user_index/profile/mood")
+    }
+
     // "Who liked this" (issue #478) must GET posts/<id>/likes/<batch>/.
     @Test func testGetPostLikersUsesPostLikesBatchPath() async throws {
         CapturingURLProtocol.lastRequestURL = nil

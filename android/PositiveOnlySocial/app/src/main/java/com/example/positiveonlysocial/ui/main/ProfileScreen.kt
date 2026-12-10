@@ -6,6 +6,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -141,6 +143,11 @@ fun ProfileBody(
 
     // Whether the owner's bio editor dialog is open (issue #380).
     var showBioEditor by rememberSaveable { mutableStateOf(false) }
+
+    // Mood (issue #628): its editor dialog and in-flight / error state.
+    val isMoodBusy by viewModel.isMoodBusy.collectAsState()
+    val moodErrorMessage by viewModel.moodErrorMessage.collectAsState()
+    var showMoodEditor by rememberSaveable { mutableStateOf(false) }
 
     // Whether the profile's options menu (Share Profile, issue #510) is open.
     var showProfileMenu by remember { mutableStateOf(false) }
@@ -293,7 +300,29 @@ fun ProfileBody(
         )
     }
 
+    // The owner's mood editor (issue #628).
+    if (showMoodEditor) {
+        MoodEditorDialog(
+            currentMood = profileDetails?.mood ?: "",
+            isBusy = isMoodBusy,
+            errorMessage = moodErrorMessage,
+            onSave = { mood -> viewModel.updateMood(mood) { showMoodEditor = false } },
+            onDismiss = {
+                showMoodEditor = false
+                viewModel.clearMoodError()
+            }
+        )
+    }
+
     LaunchedEffect(username) {
+        // Only the Profile tab's name ever changes under a live model: it follows
+        // the signed-in account's renames (issue #594). Unless the model already
+        // moved onto the new name (a confirmed rename), what it holds may be the
+        // old name's new owner's, so load afresh.
+        if (viewModel.hasLoadedOtherThan(username)) {
+            viewModel.retarget(username)
+            return@LaunchedEffect
+        }
         if (userPosts.isEmpty()) {
             viewModel.fetchUserPosts(username)
         }
@@ -413,6 +442,35 @@ fun ProfileBody(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+
+                // The mood (issue #628), shown to everyone under the avatar — the
+                // username itself is the top-bar title — plus an owner-only button.
+                val mood = profileDetails?.mood ?: ""
+                if (mood.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.testTag("ProfileMood")
+                    ) {
+                        Text(
+                            text = mood,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (isOwnProfile && profileDetails != null) {
+                    TextButton(
+                        onClick = {
+                            viewModel.clearMoodError()
+                            showMoodEditor = true
+                        },
+                        modifier = Modifier.testTag("EditMoodButton")
+                    ) {
+                        Text(if (mood.isEmpty()) "Set Mood" else "Change Mood")
                     }
                 }
 
@@ -754,7 +812,7 @@ fun ProfileBody(
                                     }
                                     PostActionBar(
                                         post = post,
-                                        isOwnPost = post.authorUsername == currentUsername,
+                                        isOwnPost = currentUsername != null && postActions.isOwnPost(post),
                                         onToggleLike = { postActions.toggleLike(post) },
                                         onOpenMenu = { postActions.setPostForAction(post) },
                                         compact = true,
@@ -765,7 +823,7 @@ fun ProfileBody(
                                                 post,
                                                 expanded = postForAction?.postIdentifier ==
                                                     post.postIdentifier,
-                                                isOwn = post.authorUsername == currentUsername
+                                                isOwn = currentUsername != null && postActions.isOwnPost(post)
                                             )
                                         }
                                     )
@@ -824,4 +882,81 @@ private fun statusBadgeLabel(status: String?): String? = when (status) {
     "pending" -> "In review"
     "rejected" -> "Hidden — you can appeal"
     else -> null
+}
+
+/**
+ * The owner's mood editor (issue #628): pick a preset chip or write your own.
+ * Picking a preset fills the text field, so it can be tweaked before saving.
+ * Free text is held to the backend's length cap and moderated server-side like
+ * a bio, so a rejection shows inline and the dialog stays open.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MoodEditorDialog(
+    currentMood: String,
+    isBusy: Boolean,
+    errorMessage: String?,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var draft by rememberSaveable { mutableStateOf(currentMood) }
+    val trimmed = draft.trim()
+    AlertDialog(
+        onDismissRequest = { if (!isBusy) onDismiss() },
+        title = { Text("Your Mood") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text("Pick a mood", style = MaterialTheme.typography.labelLarge)
+                Spacer(modifier = Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Constants.MOOD_PRESETS.forEach { preset ->
+                        FilterChip(
+                            selected = trimmed == preset,
+                            onClick = { draft = preset },
+                            label = { Text(preset) },
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("MoodPreset_$preset")
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    label = { Text("Or write your own") },
+                    singleLine = true,
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("MoodTextField")
+                )
+                CharacterCounter(text = trimmed, max = Constants.MAX_MOOD_LENGTH)
+                errorMessage?.let { error ->
+                    Text(
+                        text = error,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("MoodError")
+                    )
+                }
+                if (currentMood.isNotEmpty()) {
+                    TextButton(
+                        onClick = { onSave("") },
+                        enabled = !isBusy,
+                        modifier = Modifier.testTag("ClearMoodButton")
+                    ) { Text("Clear mood") }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(draft) },
+                enabled = !isBusy && isWithinLength(trimmed, Constants.MAX_MOOD_LENGTH),
+                modifier = Modifier.testTag("SaveMoodButton")
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Cancel") }
+        }
+    )
 }

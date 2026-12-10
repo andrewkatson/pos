@@ -39,7 +39,7 @@ if (config && config.apiKey) {
     // the foreground handler in src/push/webPush.ts does: leaving it unhandled
     // just prints noise, and background push is best-effort either way.
     self.registration
-      .showNotification(notification.title || 'Good Vibes Only', {
+      .showNotification(notification.title || 'Vibes', {
         body: notification.body || '',
         data: { deep_link: data.deep_link },
       })

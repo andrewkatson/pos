@@ -28,6 +28,7 @@ vi.mock('../api/client', () => ({
     logout: vi.fn().mockResolvedValue({ message: 'ok' }),
     deleteAccount: vi.fn().mockResolvedValue({ message: 'ok' }),
     verifyIdentity: vi.fn().mockResolvedValue({ message: 'ok' }),
+    getToken: vi.fn().mockReturnValue('tok'),
     getCurrentUser: vi.fn().mockResolvedValue({ username: 'ada', email: 'ada@example.com' }),
     changePassword: vi.fn().mockResolvedValue({ message: 'ok' }),
     getNotificationPreferences: vi.fn().mockResolvedValue([]),

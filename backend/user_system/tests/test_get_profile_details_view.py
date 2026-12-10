@@ -181,7 +181,8 @@ class GetProfileDetailsTests(PositiveOnlySocialTestCase):
         """
         # 1. Profile user blocks requesting user (and has a bio set)
         self.profile_user.bio = "Hello from the blocker"
-        self.profile_user.save(update_fields=['bio'])
+        self.profile_user.mood = "Sunny"
+        self.profile_user.save(update_fields=['bio', 'mood'])
         self.profile_user.blocked.add(self.requesting_user)
 
         # 2. Get profile
@@ -196,6 +197,8 @@ class GetProfileDetailsTests(PositiveOnlySocialTestCase):
         self.assertEqual(data[Fields.following_count], 0)
         # A blocked requester cannot read the blocker's bio either (#380).
         self.assertEqual(data[Fields.bio], "")
+        # ...nor their mood (#628).
+        self.assertEqual(data[Fields.mood], "")
 
     def test_profile_details_include_avatar_blurhash(self):
         """The header avatar's BlurHash (issue #460) is served with its URLs so

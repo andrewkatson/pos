@@ -29,7 +29,7 @@ from .classifiers import image_classifier, text_classifier, interest_classifier,
 from .classifiers.classifier_utils import ClassificationResult, get_available_apis
 from .classifiers.prefilter import prefilter_text
 from .constants import (
-    CLASSIFICATION_MAX_ATTEMPTS,
+    CLASSIFICATION_MAX_ATTEMPTS, MOOD_PRESETS,
     HIDDEN_REASON_NONE, HIDDEN_REASON_CLASSIFIER,
     HIDDEN_REASON_PENDING_CLASSIFICATION, HIDDEN_REASON_CLASSIFIER_FINAL,
     PROFILE_IMAGE_STATUS_PENDING, PROFILE_IMAGE_STATUS_APPROVED,
@@ -899,22 +899,28 @@ def _classify_text_for_review(text, order):
 
 def _review_account_results(account, order):
     """Run the moderation cascades over what a reported account shows everyone
-    (issue #602) and return (username_result, bio_result, photo_result).
+    (issue #602) and return (username_result, bio_result, mood_result,
+    photo_result).
 
     As for posts and comments, the profile alone is classified — never the
-    report count or the reporters' words. The three parts are judged
-    separately, because what a failing verdict does differs by part.
+    report count or the reporters' words. The parts are judged separately,
+    because what a failing verdict does differs by part. A mood (issue #628)
+    that is one of MOOD_PRESETS is fixed text we wrote, so only a free-form
+    one is sent through the cascade.
     """
     allowed = ClassificationResult(allowed=True)
     username_future = _CLASSIFICATION_EXECUTOR.submit(
         _classify_text_for_review, account.username, order)
     bio_future = (_CLASSIFICATION_EXECUTOR.submit(_classify_text_for_review, account.bio, order)
                   if account.bio else None)
+    mood_future = (_CLASSIFICATION_EXECUTOR.submit(_classify_text_for_review, account.mood, order)
+                   if account.mood and account.mood not in MOOD_PRESETS else None)
     photo_future = (_CLASSIFICATION_EXECUTOR.submit(
         image_classifier_class.is_image_positive, account.profile_image_url, available_apis=order)
         if account.profile_image_url else None)
     return (username_future.result(),
             bio_future.result() if bio_future else allowed,
+            mood_future.result() if mood_future else allowed,
             photo_future.result() if photo_future else allowed)
 
 
@@ -922,7 +928,7 @@ def _finish_account_review(review, account):
     """The account half of review_reported_content, run once the attempt is
     claimed (issue #602).
 
-    A failing bio or photo is removed — the remedy the owner already has when
+    A failing bio, mood or photo is removed — the remedy the owner already has when
     one is rejected on write is to set another, so no appeal is needed — and the
     owner is emailed. A username is fixed once chosen, so a failing username
     cannot be removed: it escalates the review to a moderator, who can ban. A
@@ -930,18 +936,23 @@ def _finish_account_review(review, account):
     cleared, and further reports count toward a human look as usual.
 
     Profiles carry no model-chain lists, so the cascade runs in its normal
-    order. Only the exact bio and photo that were judged are ever removed: the
-    owner may have replaced either while the cascades ran, and a new bio or
-    photo was moderated on its own way in.
+    order. Only the exact bio, mood and photo that were judged are ever removed:
+    the owner may have replaced any of them while the cascades ran, and a new
+    one was moderated on its own way in. Likewise a failing username escalates
+    only if the account still has it: a rename that committed meanwhile was
+    moderated on write, so the old name's verdict no longer applies.
     """
     from . import moderation  # moderation imports this module at load time
 
     review_identifier = review.review_identifier
+    judged_username = account.username
     judged_bio = account.bio
+    judged_mood = account.mood
     judged_photo = account.profile_image_url
-    username_result, bio_result, photo_result = _review_account_results(account, get_available_apis())
+    username_result, bio_result, mood_result, photo_result = _review_account_results(
+        account, get_available_apis())
 
-    results = (username_result, bio_result, photo_result)
+    results = (username_result, bio_result, mood_result, photo_result)
     if any(result.provider_failure for result in results):
         # Not a verdict: the profile stays as it is and RQ retries with backoff.
         raise ClassificationProviderError(
@@ -959,16 +970,20 @@ def _finish_account_review(review, account):
                         review_identifier)
             return
         strip_bio = not bio_result and bool(judged_bio) and locked.bio == judged_bio
+        strip_mood = not mood_result and bool(judged_mood) and locked.mood == judged_mood
         strip_photo = not photo_result and bool(judged_photo) and locked.profile_image_url == judged_photo
         if strip_bio:
             removed_parts.append('bio')
+        if strip_mood:
+            removed_parts.append('mood')
         if strip_photo:
             removed_parts.append('profile photo')
         moderation.strip_profile_content(
-            locked, bio=strip_bio, photo=strip_photo, reason_code=photo_result.public_reason_code())
+            locked, bio=strip_bio, mood=strip_mood, photo=strip_photo,
+            reason_code=photo_result.public_reason_code())
 
         notes = [f"Removed the {part} (automated review)" for part in removed_parts]
-        if not username_result:
+        if not username_result and locked.username == judged_username:
             claimed.status = REVIEW_STATUS_ESCALATED
             notes.append(f"Username did not pass automated review ({username_result.public_reason_code()}); "
                          "escalated for a moderator")

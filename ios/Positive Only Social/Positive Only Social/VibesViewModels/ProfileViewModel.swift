@@ -68,6 +68,14 @@ class ProfileViewModel: ObservableObject {
     /// The user's bio, or "" when unset.
     var bio: String { profileDetails?.bio ?? "" }
 
+    // Own mood editing (issue #628): a preset, or free text moderated
+    // synchronously like the bio, so a rejection comes back inline.
+    @Published var isUpdatingMood = false
+    @Published var moodErrorMessage: String?
+
+    /// The user's mood, or "" when unset.
+    var mood: String { profileDetails?.mood ?? "" }
+
     /// Set by the options menu's Share Profile (issue #510); the view presents
     /// the native share sheet for it, the same way a post's Share works.
     @Published var profileShareItem: ShareURLItem?
@@ -168,9 +176,24 @@ class ProfileViewModel: ObservableObject {
     /// on refresh.
     private let statusPollMaxPosts = 3
 
-    let user: User // The user this profile is for
-    // The logged-in user's username, loaded once at init for own-profile detection.
-    private let currentLoggedInUsername: String?
+    // The user this profile is for. Fixed, except on the Profile tab
+    // (`followsSignedInUser`), which follows the signed-in account's renames.
+    private(set) var user: User
+    // True for the Profile tab's model (`forCurrentUser`): it always shows the
+    // signed-in account, so a rename retargets it (issue #594). A profile
+    // pushed for a given name never changes whose it is.
+    private(set) var followsSignedInUser = false
+    // The logged-in user's username, for own-profile detection. Loaded at init
+    // and kept up to date with renames (`.usernameChanged`, issue #594), so a
+    // retained profile never compares against a name the account gave up.
+    @Published private(set) var currentLoggedInUsername: String?
+    // Listens for `.usernameChanged` to keep `currentLoggedInUsername` current.
+    private var usernameChangedCancellable: AnyCancellable?
+    // Names the account gave up while this profile was alive, with when the
+    // server says their hold ends. A response requested before a rename still
+    // carries the old name; it counts as yours only while the server holds
+    // that name for you, never after (someone else may take it).
+    private var heldFormerUsernames: [String: Date] = [:]
 
     // Listens for `.postDeleted` so a post deleted from this grid (or from its
     // detail view) also disappears here, without reloading the whole list.
@@ -188,9 +211,54 @@ class ProfileViewModel: ObservableObject {
     /// A missing session must never count as "own": `forCurrentUser` builds a
     /// `User(username: "")` when it can't load one, and an empty-to-empty
     /// comparison would otherwise silently claim an unknown profile as yours.
+    ///
+    /// Once the profile has loaded, its own username decides: a link to a name
+    /// you've since given up still resolves to your account, under its current
+    /// name (issue #594).
     var isOwnProfile: Bool {
         guard let currentLoggedInUsername, !currentLoggedInUsername.isEmpty else { return false }
-        return user.username == currentLoggedInUsername
+        let profileUsername = profileDetails?.username ?? user.username
+        if profileUsername == currentLoggedInUsername { return true }
+        guard let heldUntil = heldFormerUsernames[profileUsername] else { return false }
+        return heldUntil > Date()
+    }
+
+    /// Follows a rename of the signed-in account (issue #594): a profile
+    /// already loaded as yours is renamed in place, so it stays yours.
+    func applyRename(to username: String, formerUsername: String?, formerUsernameHeldUntil: Date?) {
+        guard let previous = currentLoggedInUsername else { return }
+        if let formerUsername, let formerUsernameHeldUntil, formerUsername != username {
+            heldFormerUsernames[formerUsername] = formerUsernameHeldUntil
+        }
+        heldFormerUsernames[username] = nil
+        // Relabel only when the server confirms the name this device had is the
+        // one still held for the account. After renames missed here (A -> B -> C)
+        // the held name is B, and A — and a profile loaded under it — may
+        // belong to someone else by now.
+        var previousStillHeld = false
+        if formerUsername == previous, let formerUsernameHeldUntil, formerUsernameHeldUntil > Date() {
+            previousStillHeld = true
+        }
+        if previousStillHeld, profileDetails?.username == previous {
+            profileDetails?.username = username
+        }
+        currentLoggedInUsername = username
+
+        // The Profile tab shows the signed-in account, so it now asks for the
+        // new name. If the old name isn't confirmed as still held for the
+        // account, what it loaded may be someone else's: drop it and reload.
+        guard followsSignedInUser, user.username != username else { return }
+        user = User(username: username, identityIsVerified: user.identityIsVerified)
+        if !previousStillHeld {
+            postsGeneration += 1
+            detailsRefreshGeneration += 1
+            profileDetails = nil
+            userPosts = []
+            Task { @MainActor in
+                await self.refreshProfileDetails()
+                await self.refreshUserPosts()
+            }
+        }
     }
 
     /// The compressed URL for the large header avatar (issue #7). The owner
@@ -239,10 +307,14 @@ class ProfileViewModel: ObservableObject {
     /// (issue #347), so it needs the username from the stored session.
     static func forCurrentUser(api: Networking,
                                keychainHelper: KeychainHelperProtocol,
-                               account: String = "userSessionToken") -> ProfileViewModel {
+                               account: String = "userSessionToken",
+                               notificationCenter: NotificationCenter = .default) -> ProfileViewModel {
         let session = try? keychainHelper.load(UserSession.self, from: GVOAppConstants.keychainService, account: account)
         let user = User(username: session?.username ?? "", identityIsVerified: session?.isIdentityVerified ?? false)
-        return ProfileViewModel(user: user, api: api, keychainHelper: keychainHelper, account: account)
+        let model = ProfileViewModel(user: user, api: api, keychainHelper: keychainHelper, account: account,
+                                     notificationCenter: notificationCenter)
+        model.followsSignedInUser = true
+        return model
     }
 
     init(user: User, api: Networking, keychainHelper: KeychainHelperProtocol, account: String,
@@ -252,6 +324,19 @@ class ProfileViewModel: ObservableObject {
         self.keychainHelper = keychainHelper
         self.account = account
         self.currentLoggedInUsername = try? keychainHelper.load(UserSession.self, from: GVOAppConstants.keychainService, account: account)?.username
+
+        // A rename synced at launch or made in Settings while this profile is
+        // alive: `isOwnProfile` reads this, so ownership follows at once.
+        usernameChangedCancellable = notificationCenter.publisher(for: .usernameChanged)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] notification in
+                guard let self, let username = notification.object as? String else { return }
+                self.applyRename(
+                    to: username,
+                    formerUsername: notification.userInfo?["formerUsername"] as? String,
+                    formerUsernameHeldUntil: notification.userInfo?["formerUsernameHeldUntil"] as? Date
+                )
+            }
 
         // Drop a deleted post from the grid rather than reloading it — the list
         // the user is looking at shouldn't reshuffle because of one deletion.
@@ -477,6 +562,24 @@ class ProfileViewModel: ObservableObject {
     /// Bumped by each `refreshProfileDetails()` call; see there.
     private var detailsRefreshGeneration = 0
 
+    /// Bumped by a saved mood (issue #628). Unlike `detailsRefreshGeneration`
+    /// it doesn't drop an older details response — that may carry other news,
+    /// like a removed photo — it only keeps that response from restoring the
+    /// old mood (see `withSavedMood`).
+    private var moodGeneration = 0
+    /// The mood the last save stored. Kept apart from `profileDetails` so it
+    /// survives a save that lands before the first details load does.
+    private var savedMood: String?
+
+    /// A details response that started before a mood save predates the new
+    /// mood: take everything else from it but use the saved mood.
+    private func withSavedMood(_ details: ProfileDetailsResponse, since generation: Int) -> ProfileDetailsResponse {
+        guard generation != moodGeneration, let savedMood else { return details }
+        var merged = details
+        merged.mood = savedMood
+        return merged
+    }
+
     /// Pull-to-refresh companion to `refreshUserPosts()`: reloads the profile
     /// stats and follow/block status so they don't go stale on refresh. `async`
     /// so `.refreshable` keeps the spinner up until both posts and details load.
@@ -486,6 +589,7 @@ class ProfileViewModel: ObservableObject {
         // an older read can't overwrite the counts from a newer decision.
         detailsRefreshGeneration += 1
         let generation = detailsRefreshGeneration
+        let moodGen = moodGeneration
         do {
             guard let userSession = try keychainHelper.load(UserSession.self, from: keychainService, account: account) else {
                 NSLog("%@", "No active session — cannot refresh profile details")
@@ -496,7 +600,7 @@ class ProfileViewModel: ObservableObject {
             let details = try JSONDecoder().decode(ProfileDetailsResponse.self, from: responseData)
             guard generation == detailsRefreshGeneration else { return }
 
-            self.profileDetails = details
+            self.profileDetails = withSavedMood(details, since: moodGen)
             self.awaitingRevalidation = false
             self.isFollowing = details.isFollowing
             self.followCategory = details.followCategory.flatMap(FollowCategory.init(rawValue:)) ?? .following
@@ -517,6 +621,7 @@ class ProfileViewModel: ObservableObject {
         // privacy, request-count or follower state.
         detailsRefreshGeneration += 1
         let generation = detailsRefreshGeneration
+        let moodGen = moodGeneration
         
         Task {
             do {
@@ -533,7 +638,7 @@ class ProfileViewModel: ObservableObject {
                     return
                 }
                 
-                self.profileDetails = details
+                self.profileDetails = withSavedMood(details, since: moodGen)
                 self.awaitingRevalidation = false
                 self.isFollowing = details.isFollowing // Set initial follow state
                 self.followCategory = details.followCategory.flatMap(FollowCategory.init(rawValue:)) ?? .following
@@ -935,6 +1040,51 @@ class ProfileViewModel: ObservableObject {
         } catch {
             NSLog("%@", "Error updating bio: \(error)")
             bioErrorMessage = "Could not update your bio. Please try again."
+            return false
+        }
+    }
+
+    /// Sets (or clears, with an empty string) the signed-in user's mood, then
+    /// writes the stored mood into `profileDetails` — the same no-reload
+    /// pattern as `updateBio`. A free-form mood the server rejects is surfaced
+    /// inline. Returns whether the update succeeded, so the caller can dismiss
+    /// the editor only on success.
+    @discardableResult
+    func updateMood(_ newMood: String) async -> Bool {
+        guard !isUpdatingMood else { return false }
+        isUpdatingMood = true
+        moodErrorMessage = nil
+        defer { isUpdatingMood = false }
+
+        do {
+            guard let userSession = try keychainHelper.load(UserSession.self, from: keychainService, account: account) else {
+                NSLog("%@", "No active session — cannot update mood")
+                moodErrorMessage = "You must be logged in to set your mood."
+                return false
+            }
+            let data = try await api.setMood(sessionManagementToken: userSession.sessionToken, mood: newMood)
+            struct MoodResponse: Decodable { let mood: String }
+            let storedMood = (try? JSONDecoder().decode(MoodResponse.self, from: data))?.mood
+                ?? newMood.trimmingCharacters(in: .whitespacesAndNewlines)
+            // A details load that started before the save predates the new
+            // mood; withSavedMood keeps it from putting the old one back while
+            // the rest of that response still applies.
+            moodGeneration += 1
+            savedMood = storedMood
+            if var details = profileDetails {
+                details.mood = storedMood
+                profileDetails = details
+            }
+            return true
+        } catch let APIError.serverError(_, serverMessage) {
+            moodErrorMessage = serverMessage
+            return false
+        } catch APIError.badServerResponse(let statusCode) where statusCode == 400 {
+            moodErrorMessage = "Your mood wasn't accepted. Please keep it positive and within \(GVOAppConstants.maxMoodLength) characters."
+            return false
+        } catch {
+            NSLog("%@", "Error updating mood: \(error)")
+            moodErrorMessage = "Could not update your mood. Please try again."
             return false
         }
     }
