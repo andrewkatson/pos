@@ -119,7 +119,9 @@ depends on the part:
 Neither removal is appealable, for the same reason a rejected bio or photo is
 not: the remedy is to set another. Only the exact bio, mood and photo that were
 judged are ever removed — one the owner replaced while the cascade ran was
-moderated on its own way in. A profile that passes, or whose failing part was removed,
+moderated on its own way in. In the same way a failing username escalates only
+if the account still has it; a rename that landed while the cascade ran was
+moderated on write. A profile that passes, or whose failing part was removed,
 is `cleared`, and further reports count toward a human look as for posts. A
 provider outage retries and then escalates, never removes.
 
