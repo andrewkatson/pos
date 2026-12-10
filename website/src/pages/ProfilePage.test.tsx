@@ -922,5 +922,7 @@ test('an old username moves to the account’s current one (#594)', async () => 
   )
   renderProfile()
   expect(await screen.findByRole('heading', { name: 'bob_renamed_now' })).toBeInTheDocument()
-  expect(mockGetProfile).toHaveBeenCalledWith('bob_renamed_now')
+  // The heading already shows the current name from the first response; the
+  // route replace — and the load under the new name — follows in an effect.
+  await waitFor(() => expect(mockGetProfile).toHaveBeenCalledWith('bob_renamed_now'))
 })
