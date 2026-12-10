@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ACCOUNT_CHANGE_MESSAGES, apiClient } from '../api/client'
 import type { ApiError } from '../api/client'
-import { updateStoredUsername } from '../api/session'
+import { getStoredSessionToken, updateStoredUsername } from '../api/session'
 import { allMet, getUsernameRequirements } from '../auth/requirements'
 import { isGoogleSignInConfigured } from '../auth/googleIdentity'
 import GoogleSignInButton from './GoogleSignInButton'
@@ -43,8 +43,9 @@ export function ChangeUsernameModal({ currentUsername, onClose, onChanged }: Cha
     setIsBusy(true)
     setErrorMessage(null)
     try {
+      const requestedToken = getStoredSessionToken()
       const result = await apiClient.changeUsername({ username: trimmed })
-      updateStoredUsername(result.username, result)
+      updateStoredUsername(result.username, result, requestedToken)
       onChanged(result.username, result.next_username_change_time)
     } catch (err) {
       setErrorMessage(accountChangeMessage(err, 'Could not change your username.'))

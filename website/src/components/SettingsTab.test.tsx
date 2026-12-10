@@ -438,6 +438,9 @@ test('renaming sends the new username and updates the row', async () => {
     next_username_change_time: '2099-01-01T00:00:00Z',
     message: 'ok',
   })
+  // A signed-in session, so the rename's write lands on the same token it was
+  // requested with.
+  vi.mocked(localStorage.getItem).mockImplementation(key => (key === 'session_token' ? 'tok' : null))
   renderTab()
   await userEvent.click(await screen.findByRole('button', { name: /Change username/ }))
   const dialog = screen.getByRole('dialog')

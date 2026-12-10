@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { apiClient } from '../api/client'
-import { clearSession, updateStoredUsername } from '../api/session'
+import { clearSession, getStoredSessionToken, updateStoredUsername } from '../api/session'
 import type { CurrentUser, NotificationPreference } from '../api/types'
 import { visibleNotificationRows } from '../api/notificationPreferences'
 import { PRIVACY_POLICY_TEXT } from '../privacyPolicy'
@@ -59,14 +59,16 @@ function SettingsTab() {
   // Information section (load-on-mount, matching the rest of the app).
   useEffect(() => {
     let cancelled = false
+    const requestedToken = getStoredSessionToken()
     apiClient
       .getCurrentUser()
       .then(user => {
         if (cancelled) return
         setCurrentUser(user)
         // Another device may have renamed the account (issue #594); keep the
-        // cached name that "is this me?" checks use in step with the server.
-        updateStoredUsername(user.username, user)
+        // cached name that "is this me?" checks use in step with the server —
+        // unless another tab has since signed in as someone else.
+        updateStoredUsername(user.username, user, requestedToken)
       })
       .catch(() => {
         // Non-fatal: the section falls back to a placeholder if this fails.
