@@ -234,6 +234,23 @@ class AccountReviewTests(TestCase):
         self.assertEqual(self.account.bio, new_bio)
         self.assertEqual(mail.outbox, [])
 
+    @patch(TASK_DELETE)
+    def test_a_username_renamed_while_the_cascade_ran_does_not_escalate(self, delete):
+        new_username = 'renamed_while_judged'
+
+        def review_results(account, order):
+            # The owner renames while the old name is being judged; the new
+            # name was moderated on write.
+            PositiveOnlySocialUser.objects.filter(pk=account.pk).update(username=new_username)
+            return HATE, ALLOWED, ALLOWED, ALLOWED
+
+        with patch.object(tasks, '_review_account_results', side_effect=review_results):
+            review = self._refresh(self._report(self.reporters[0]))
+
+        self.assertEqual(review.status, REVIEW_STATUS_CLEARED)
+        self.assertIsNone(review.resolution_note)
+        self.assertEqual(self.account.username, new_username)
+
     # --- mood (issue #628) -----------------------------------------------
 
     @patch(IMAGE, return_value=ALLOWED)

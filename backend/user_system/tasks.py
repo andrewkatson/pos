@@ -938,11 +938,14 @@ def _finish_account_review(review, account):
     Profiles carry no model-chain lists, so the cascade runs in its normal
     order. Only the exact bio, mood and photo that were judged are ever removed:
     the owner may have replaced any of them while the cascades ran, and a new
-    one was moderated on its own way in.
+    one was moderated on its own way in. Likewise a failing username escalates
+    only if the account still has it: a rename that committed meanwhile was
+    moderated on write, so the old name's verdict no longer applies.
     """
     from . import moderation  # moderation imports this module at load time
 
     review_identifier = review.review_identifier
+    judged_username = account.username
     judged_bio = account.bio
     judged_mood = account.mood
     judged_photo = account.profile_image_url
@@ -980,7 +983,7 @@ def _finish_account_review(review, account):
             reason_code=photo_result.public_reason_code())
 
         notes = [f"Removed the {part} (automated review)" for part in removed_parts]
-        if not username_result:
+        if not username_result and locked.username == judged_username:
             claimed.status = REVIEW_STATUS_ESCALATED
             notes.append(f"Username did not pass automated review ({username_result.public_reason_code()}); "
                          "escalated for a moderator")
