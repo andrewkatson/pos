@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { apiClient } from '../api/client'
-import { clearSession, getStoredSessionToken, updateStoredUsername } from '../api/session'
+import { clearSession, updateStoredUsername } from '../api/session'
 import type { CurrentUser, NotificationPreference } from '../api/types'
 import { visibleNotificationRows } from '../api/notificationPreferences'
 import { PRIVACY_POLICY_TEXT } from '../privacyPolicy'
@@ -59,7 +59,9 @@ function SettingsTab() {
   // Information section (load-on-mount, matching the rest of the app).
   useEffect(() => {
     let cancelled = false
-    const requestedToken = getStoredSessionToken()
+    // The token this request is actually sent with: the client's, which can
+    // differ from storage once another tab has signed in as someone else.
+    const requestedToken = apiClient.getToken()
     apiClient
       .getCurrentUser()
       .then(user => {
