@@ -394,6 +394,37 @@ class PostDetailViewModelTest {
     }
 
     @Test
+    fun `saved audiences outlast a load sent before them, but not one sent after (#650)`() = runTest {
+        val own = ownPostViewModel()
+        val comment = own.commentThreads.value.single().comments.single()
+        whenever(api.setPostAudience("token123", postIdentifier, SetAudienceRequest("family")))
+            .thenReturn(Response.success(SetAudienceResponse("family")))
+        whenever(api.setCommentAudience("token123", postIdentifier, "t1", "c1", SetAudienceRequest("friends")))
+            .thenReturn(Response.success(SetAudienceResponse("friends")))
+        val respond = kotlinx.coroutines.CompletableDeferred<Unit>()
+        whenever(api.getPostDetails("token123", postIdentifier)).doSuspendableAnswer {
+            respond.await()
+            Response.success(Post(postIdentifier, "url", "caption", "testuser", 1, audience = "public"))
+        }
+
+        // Two overlapping loads, both sent before the saves.
+        own.loadAllData()
+        own.loadAllData()
+        own.setPostAudience(PostAudience.FAMILY)
+        own.setCommentAudience(comment, PostAudience.FRIENDS)
+        respond.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("family", own.postDetail.value?.audience)
+        assertEquals("friends", own.commentThreads.value.single().comments.single().audience)
+
+        // Made public again on another device; this load is newer than the save.
+        own.refresh()
+        advanceUntilIdle()
+        assertEquals("public", own.postDetail.value?.audience)
+    }
+
+    @Test
     fun `a failed audience change keeps the old badge and alerts (#650)`() = runTest {
         val own = ownPostViewModel()
         whenever(api.setPostAudience(any(), any(), any()))

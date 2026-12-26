@@ -25,6 +25,7 @@ import { captionFontClass } from '../components/textFormatting'
 import { formatRelativeTime } from '../utils/relativeTime'
 import { savedEditIsNewer } from '../utils/editedTime'
 import { profilePathFor } from '../utils/profilePath'
+import { audienceMark, currentAudience, savedAudience, type SavedAudience } from '../utils/audienceSaves'
 import {
   commentShareUrl,
   postShareUrl,
@@ -248,6 +249,11 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
     Map<string, { body: string; formatting: CommentFormatSpan[] | null; editedTime: string | null }>
   >(new Map())
 
+  // Audiences saved on this page (issue #650), likewise laid over any load sent
+  // before the save finished.
+  // Keyed by post or comment id.
+  const savedAudiences = useRef<Map<string, SavedAudience>>(new Map())
+
   const loadAll = useCallback(async () => {
     // Record the group this (and any coalesced follow-up) load should apply.
     // Set here rather than during render, and read in performLoad, so a re-run
@@ -262,6 +268,7 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
     isLoadingRef.current = true
 
     const performLoad = async () => {
+      const mark = audienceMark()
       const toView = (c: Comment, threadId: string): CommentView => ({
         id: c.comment_identifier,
         threadId,
@@ -306,7 +313,10 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
           edited_time: savedCaption.editedTime,
         }
       }
-      setPost(details)
+      setPost({
+        ...details,
+        audience: currentAudience(savedAudiences.current.get(postId), { audience: details.audience, mark }),
+      })
       setPostLikeCount(details.post_likes)
       // Like/report state comes from the server so it survives reloads; older
       // responses without the fields leave the current local state alone.
@@ -383,7 +393,15 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
         // moment of publishing: earlier batches were buffered while later ones
         // loaded, and an edit saved meanwhile (issue #462) must not be undone
         // by that buffered copy.
-        const withSavedEdit = (view: CommentView): CommentView => {
+        // Saved audiences (issue #650) are laid over them for the same reason.
+        const withSavedEdit = (fetched: CommentView): CommentView => {
+          const view = {
+            ...fetched,
+            audience: currentAudience(savedAudiences.current.get(fetched.id), {
+              audience: fetched.audience,
+              mark,
+            }),
+          }
           const saved = savedCommentEdits.current.get(view.id)
           if (!saved || !savedEditIsNewer(saved.editedTime, view.editedTime)) return view
           return { ...view, body: saved.body, formatting: saved.formatting, editedTime: saved.editedTime }
@@ -603,6 +621,7 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
     try {
       if (target.type === 'post') {
         const saved = await apiClient.setPostAudience(postId, audience)
+        savedAudiences.current.set(postId, savedAudience(saved.audience))
         setPost(prev => (prev ? { ...prev, audience: saved.audience } : prev))
       } else {
         const { comment } = target
@@ -612,11 +631,9 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
           comment.id,
           audience,
         )
+        savedAudiences.current.set(comment.id, savedAudience(saved.audience))
         mutateComment(comment.id, c => ({ ...c, audience: saved.audience }))
       }
-      // A load already in flight may have read the old audience; have it run
-      // again so it can't put the old badge back.
-      if (isLoadingRef.current) pendingReloadRef.current = true
     } catch (err) {
       setErrorMessage((err as Error).message ?? 'Failed to change audience.')
     }

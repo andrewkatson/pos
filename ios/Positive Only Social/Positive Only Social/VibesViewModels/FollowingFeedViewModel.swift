@@ -98,12 +98,13 @@ final class FollowingFeedViewModel: ObservableObject {
 
             // Call the API endpoint for followed users, narrowed to the
             // selected group when one is chosen (issue #392).
+            let audienceMark = SavedAudience.mark
             let responseData = try await api.getPostsForFollowedUsers(
                 sessionManagementToken: userSession.sessionToken,
                 batch: page,
                 category: selectedCategory?.rawValue)
 
-            let newPosts = try JSONDecoder().decode([Post].self, from: responseData)
+            let newPosts = try JSONDecoder().decode([Post].self, from: responseData).readAt(audienceMark)
 
             if replacingExisting {
                 followingPosts = newPosts

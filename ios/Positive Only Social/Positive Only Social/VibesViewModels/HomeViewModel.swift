@@ -196,8 +196,9 @@ final class HomeViewModel: ObservableObject {
     
     // Decodes the API response for get_posts_for_user
     private func fetchPosts(for username: String, token: String, page: Int) async throws -> [Post] {
+        let audienceMark = SavedAudience.mark
         let responseData = try await api.getPostsForUser(sessionManagementToken: token, username: username, batch: page)
-        return try JSONDecoder().decode([Post].self, from: responseData)
+        return try JSONDecoder().decode([Post].self, from: responseData).readAt(audienceMark)
     }
 
     // Decodes the API response for get_users_matching_fragment

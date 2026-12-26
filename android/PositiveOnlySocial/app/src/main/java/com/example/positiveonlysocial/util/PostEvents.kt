@@ -56,8 +56,10 @@ object PostEvents {
     )
     val audienceChanges: SharedFlow<Pair<String, String>> = _audienceChanges.asSharedFlow()
 
-    /** Announce that [postIdentifier] is now shared with [audience]. */
+    /** Record and announce that [postIdentifier] is now shared with [audience]. */
     fun audienceChanged(postIdentifier: String, audience: String) {
+        // Recorded first, so a list load still in flight can't undo it.
+        AudienceSaves.record(postIdentifier, audience)
         _audienceChanges.tryEmit(postIdentifier to audience)
     }
 

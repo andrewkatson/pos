@@ -9,6 +9,8 @@ import com.example.positiveonlysocial.data.constants.Constants
 import com.example.positiveonlysocial.data.model.Post
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import com.example.positiveonlysocial.util.AudienceSaves
+import com.example.positiveonlysocial.util.withSavedAudiences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -84,9 +86,10 @@ class FeedViewModel(
                     return@launch
                 }
 
+                val audienceMark = AudienceSaves.mark()
                 val response = api.getPostsInFeed(userSession.sessionToken, 0)
                 if (response.isSuccessful) {
-                    val newPosts = response.body() ?: emptyList()
+                    val newPosts = (response.body() ?: emptyList()).withSavedAudiences(audienceMark)
                     _feedPosts.value = newPosts
                     canLoadMore = newPosts.isNotEmpty()
                     currentPage = if (newPosts.isEmpty()) 0 else 1
@@ -128,9 +131,10 @@ class FeedViewModel(
                     return@launch
                 }
 
+                val audienceMark = AudienceSaves.mark()
                 val response = api.getPostsInFeed(userSession.sessionToken, currentPage)
                 if (response.isSuccessful) {
-                    val newPosts = response.body() ?: emptyList()
+                    val newPosts = (response.body() ?: emptyList()).withSavedAudiences(audienceMark)
                     if (newPosts.isEmpty()) {
                         canLoadMore = false
                     } else {

@@ -687,6 +687,33 @@ test('changing the audience from the feed menu updates the badge in place (#650)
   expect(mockGetFeed).toHaveBeenCalledTimes(1)
 })
 
+test('a saved audience outlasts a refresh sent before it, but not one sent after (#650)', async () => {
+  const row = { post_identifier: 'p1', image_url: 'http://img/1.jpg', author_username: 'me', caption: 'mine' }
+  mockGetFeed.mockReset().mockResolvedValueOnce([row])
+  mockGetFollowed.mockResolvedValue([])
+  mockSetPostAudience.mockReset().mockResolvedValue({ audience: 'family' })
+  renderTab()
+  await screen.findByLabelText('Visible to anyone')
+
+  let finishStaleRefresh: (rows: (typeof row)[]) => void = () => {}
+  mockGetFeed.mockReturnValueOnce(new Promise(resolve => (finishStaleRefresh = resolve)))
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Options for post by me' }))
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
+  await userEvent.selectOptions(screen.getByLabelText('Who can see this?'), 'family')
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await screen.findByLabelText('Visible to family only')
+
+  finishStaleRefresh([row])
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).not.toBeDisabled())
+  expect(screen.getByLabelText('Visible to family only')).toBeInTheDocument()
+
+  // Made public again on another device; this refresh is newer than the save.
+  mockGetFeed.mockResolvedValueOnce([row])
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(await screen.findByLabelText('Visible to anyone')).toBeInTheDocument()
+})
+
 test('a failed audience change keeps the old badge and says so (#650)', async () => {
   mockGetFeed.mockResolvedValue([
     { post_identifier: 'p1', image_url: 'http://img/1.jpg', author_username: 'me', caption: 'mine' },

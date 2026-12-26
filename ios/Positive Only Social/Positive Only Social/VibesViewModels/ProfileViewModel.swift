@@ -406,12 +406,13 @@ class ProfileViewModel: ObservableObject {
                 }
 
                 // Call the API endpoint we defined in the Django views
+                let audienceMark = SavedAudience.mark
                 let responseData = try await api.getPostsForUser(
                     sessionManagementToken: userSession.sessionToken,
                     username: user.username,
                     batch: batch
                 )
-                let newPosts = try JSONDecoder().decode([Post].self, from: responseData)
+                let newPosts = try JSONDecoder().decode([Post].self, from: responseData).readAt(audienceMark)
                 // Superseded (issue #96): a newer authoritative reload owns the grid.
                 guard generation == postsGeneration else {
                     isLoading = false
@@ -485,12 +486,13 @@ class ProfileViewModel: ObservableObject {
                 return
             }
 
+            let audienceMark = SavedAudience.mark
             let responseData = try await api.getPostsForUser(
                 sessionManagementToken: userSession.sessionToken,
                 username: user.username,
                 batch: 0
             )
-            let newPosts = try JSONDecoder().decode([Post].self, from: responseData)
+            let newPosts = try JSONDecoder().decode([Post].self, from: responseData).readAt(audienceMark)
             // Superseded (issue #96): a newer authoritative reload owns the grid.
             guard generation == postsGeneration else { return }
 

@@ -792,6 +792,33 @@ struct Positive_Only_SocialTests_PostDetailViewModel {
         #expect(sut.alertMessage == nil)
     }
 
+    @Test func testAudienceSavedWhileARefreshLoadsOtherThreads_SurvivesItButNotALaterChange() async throws {
+        let account = "audienceDuringRefresh_account"
+        let (sut, postID, commentID) = try await setupOwnContentEnvironment(account: account)
+        let otherToken = try await registerUserAndGetToken(username: "otherCommenter")
+        let (slowThreadID, _) = try await commentOnPostAndGetIDs(token: otherToken, postID: postID, body: "Their comment")
+        await sut.refresh()
+        func ownComment() throws -> CommentViewData {
+            try #require(sut.commentThreads.flatMap(\.comments).first(where: { $0.id == commentID }))
+        }
+
+        // The user's own thread comes back with the old audience and is
+        // buffered while the other one loads.
+        stubAPI.extraCommentLatencyByThread[slowThreadID] = 2
+        let refresh = Task { await sut.refresh() }
+        await yield(for: .seconds(0.5))
+        sut.setCommentAudience(try ownComment(), to: .family)
+        await refresh.value
+        #expect(try ownComment().audience == PostAudience.family.rawValue)
+
+        // Another device makes it public again; a refresh sent since then wins.
+        stubAPI.extraCommentLatencyByThread[slowThreadID] = nil
+        let session = try #require(try keychainHelper.load(UserSession.self, from: GVOAppConstants.keychainService, account: account))
+        _ = try await stubAPI.setCommentAudience(sessionManagementToken: session.sessionToken, postIdentifier: postID, commentThreadIdentifier: try ownComment().threadId, commentIdentifier: commentID, audience: PostAudience.public.rawValue)
+        await sut.refresh()
+        #expect(try ownComment().audience == PostAudience.public.rawValue)
+    }
+
     @Test func testSetPostAudience_SomeoneElsesPost_ChangesNothingAndAlerts() async throws {
         let authorToken = try await registerUserAndGetToken(username: "author")
         let postID = try await makePostAndGetID(token: authorToken, caption: "Not yours")

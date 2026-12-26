@@ -3,6 +3,7 @@ import { apiClient } from '../api/client'
 import type { FeedPost, PostAudience } from '../api/types'
 import { MAX_CAPTION_LENGTH } from '../auth/requirements'
 import { savedEditIsNewer } from '../utils/editedTime'
+import { currentAudience, savedAudience, type SavedAudience } from '../utils/audienceSaves'
 import { postShareUrl, shareLink } from '../utils/shareLink'
 import AnchoredMenu, { AnchoredMenuItem } from './AnchoredMenu'
 import ChangeAudienceDialog from './ChangeAudienceDialog'
@@ -29,8 +30,9 @@ interface PostOverride {
   isReported?: boolean
   reportReason?: string | null
   commentsDisabled?: boolean
-  /** Who can see the post, as last changed from this menu (issue #650). */
-  audience?: PostAudience
+  /** Who can see the post, as last changed from this menu (issue #650). Shown
+   * only over rows read before that save finished. */
+  audience?: SavedAudience
   /** The caption as last saved from the Edit dialog (issue #462), with the
    * edit time the server stamped on it. */
   caption?: string
@@ -153,7 +155,11 @@ export function usePostActions({
   function withEdits(post: FeedPost): FeedPost {
     const override = overrides[post.post_identifier]
     if (!override) return post
-    const shown = override.audience ? { ...post, audience: override.audience } : post
+    const audience = currentAudience(override.audience, {
+      audience: post.audience,
+      mark: post.audience_mark ?? 0,
+    })
+    const shown = audience === post.audience ? post : { ...post, audience }
     if (!overrideIsNewer(post, override)) return shown
     return {
       ...shown,
@@ -304,7 +310,7 @@ export function usePostActions({
     setDialog(null)
     try {
       const saved = await apiClient.setPostAudience(post.post_identifier, audience)
-      setOverride(post.post_identifier, { audience: saved.audience })
+      setOverride(post.post_identifier, { audience: savedAudience(saved.audience) })
     } catch (err) {
       onError(messageFrom(err, 'Failed to change audience.'))
     }

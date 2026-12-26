@@ -445,6 +445,29 @@ struct Positive_Only_SocialTests_PostActionsViewModel {
         #expect(try unwrap(try JSONDecoder().decode([Post].self, from: refreshed).first, "the post").audience == PostAudience.family.rawValue)
     }
 
+    @Test func testSavedAudience_LosesToARowReadAfterIt() async throws {
+        let account = "audienceThenRefresh_account"
+        let token = try await setupLoggedInUser(username: "audienceRefresher", account: account)
+        _ = try await stubAPI.makePost(sessionManagementToken: token, imageURL: "img/1", caption: "Mine")
+        func fetch() async throws -> Post {
+            let mark = SavedAudience.mark
+            let data = try await stubAPI.getPostsForUser(sessionManagementToken: token, username: "audienceRefresher", batch: 0)
+            return try unwrap(try JSONDecoder().decode([Post].self, from: data).readAt(mark).first, "the user's own post")
+        }
+        let readBefore = try await fetch()
+        let sut = PostActionsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: account)
+        sut.setAudience(readBefore, to: .family)
+        await yield()
+        #expect(sut.audience(for: readBefore) == PostAudience.family.rawValue)
+
+        // Another device makes it public again, and this list refreshes.
+        _ = try await stubAPI.setPostAudience(sessionManagementToken: token, postIdentifier: readBefore.id, audience: PostAudience.public.rawValue)
+        let readAfter = try await fetch()
+
+        #expect(sut.audience(for: readAfter) == PostAudience.public.rawValue)
+        #expect(sut.audience(for: readBefore) == PostAudience.family.rawValue, "An older read still can't undo the save")
+    }
+
     @Test func testSetAudience_SomeoneElsesPost_DoesNothing() async throws {
         let account = "audienceOthersFromList_account"
         let authorToken = try await registerUserAndGetToken(username: "audienceAuthor")

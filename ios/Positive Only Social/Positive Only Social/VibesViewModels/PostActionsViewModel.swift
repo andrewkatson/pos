@@ -65,7 +65,7 @@ final class PostActionsViewModel: ObservableObject {
 
     /// Audiences changed this session (issue #650), from a list row or the post
     /// detail screen, keyed by post id. Rows show `audience(for:)`.
-    @Published private(set) var audienceOverrides: [String: String] = [:]
+    @Published private(set) var audienceOverrides: [String: SavedAudience] = [:]
 
     /// A caption saved this session (issue #462) and the edit time the server
     /// stamped on it.
@@ -159,8 +159,8 @@ final class PostActionsViewModel: ObservableObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] notification in
                 guard let postIdentifier = notification.object as? String,
-                      let audience = notification.userInfo?["audience"] as? String else { return }
-                self?.audienceOverrides[postIdentifier] = audience
+                      let saved = notification.userInfo?["saved"] as? SavedAudience else { return }
+                self?.audienceOverrides[postIdentifier] = saved
             }
         captionEditCancellable = notificationCenter.publisher(for: .postCaptionEdited)
             .receive(on: RunLoop.main)
@@ -215,10 +215,13 @@ final class PostActionsViewModel: ObservableObject {
         return override.caption
     }
 
-    /// The raw audience a row's badge should show: the one saved this session,
-    /// else the one the list was fetched with (issue #650).
+    /// The raw audience a row's badge should show (issue #650): the one saved
+    /// this session, unless the row was read after that save — it may then
+    /// carry a later change made elsewhere, so the row wins.
     func audience(for post: Post) -> String? {
-        audienceOverrides[post.id] ?? post.audience
+        guard let saved = audienceOverrides[post.id],
+              saved.isNewer(thanReadAt: post.audienceMark) else { return post.audience }
+        return saved.audience
     }
 
     /// Edit is offered on your own post once it's live — a pending, rejected or
@@ -352,9 +355,9 @@ final class PostActionsViewModel: ObservableObject {
             guard let token = loadToken(for: "change audience") else { return }
             do {
                 let data = try await api.setPostAudience(sessionManagementToken: token, postIdentifier: post.id, audience: audience.rawValue)
-                let saved = try JSONDecoder().decode(SetAudienceResponse.self, from: data)
-                audienceOverrides[post.id] = saved.audience
-                notificationCenter.post(name: .postAudienceChanged, object: post.id, userInfo: ["audience": saved.audience])
+                let saved = SavedAudience(try JSONDecoder().decode(SetAudienceResponse.self, from: data).audience)
+                audienceOverrides[post.id] = saved
+                notificationCenter.post(name: .postAudienceChanged, object: post.id, userInfo: ["saved": saved])
             } catch {
                 NSLog("%@", "Failed to change audience: \(error)")
                 alertMessage = "Failed to change audience: \(error.userFacingMessage)"

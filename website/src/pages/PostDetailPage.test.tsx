@@ -1140,7 +1140,6 @@ test('a load that read the old audience cannot undo the change (#650)', async ()
 
   let finishStaleLoad: (details: typeof post) => void = () => {}
   mockGetDetails.mockReturnValueOnce(new Promise(resolve => (finishStaleLoad = resolve)))
-  mockGetDetails.mockResolvedValue({ ...post, audience: 'family' })
   await userEvent.click(screen.getByRole('button', { name: 'Refresh comments' }))
   await userEvent.click(screen.getByRole('button', { name: 'Post options' }))
   await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
@@ -1149,8 +1148,43 @@ test('a load that read the old audience cannot undo the change (#650)', async ()
   await screen.findByLabelText('Visible to family only')
 
   finishStaleLoad(post)
-  await waitFor(() => expect(mockGetDetails).toHaveBeenCalledTimes(3))
-  expect(await screen.findByLabelText('Visible to family only')).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByRole('button', { name: /Refresh/ })).not.toBeDisabled())
+  expect(screen.getByLabelText('Visible to family only')).toBeInTheDocument()
+
+  // A load sent after the save wins: the post was made public again elsewhere.
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh comments' }))
+  expect(await screen.findByLabelText('Visible to anyone')).toBeInTheDocument()
+})
+
+test('a comment buffered by a refresh cannot undo an audience saved meanwhile (#650)', async () => {
+  localStorage.setItem('username', 'bob')
+  const other: Comment = { ...comment, comment_identifier: 'c2', body: 'so pretty', author_username: 'cy' }
+  mockGetThreadRefs.mockResolvedValue([
+    { comment_thread_identifier: 't1' },
+    { comment_thread_identifier: 't2' },
+  ])
+  mockGetThreadComments.mockImplementation(async threadId => (threadId === 't1' ? [comment] : [other]))
+  renderDetail()
+  await screen.findByText('so pretty')
+
+  // Refresh: t1 comes back at once with the old audience, t2 is held.
+  let releaseT2: (value: Comment[]) => void = () => {}
+  mockGetThreadComments.mockImplementation(threadId =>
+    threadId === 't1' ? Promise.resolve([comment]) : new Promise<Comment[]>(resolve => (releaseT2 = resolve)),
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh comments' }))
+  await waitFor(() => expect(mockGetThreadComments).toHaveBeenCalledTimes(4))
+
+  await userEvent.click(screen.getByRole('button', { name: 'Options for comment by bob' }))
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
+  await userEvent.selectOptions(screen.getByLabelText('Who can see this?'), 'friends')
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await screen.findByLabelText('Visible to friends and family')
+
+  releaseT2([other])
+  await waitFor(() => expect(screen.getByRole('button', { name: /Refresh/ })).not.toBeDisabled())
+  expect(screen.getByLabelText('Visible to friends and family')).toBeInTheDocument()
+  expect(mockGetDetails).toHaveBeenCalledTimes(2)
 })
 
 test('your own comment: audience can change even with comments turned off (#650)', async () => {

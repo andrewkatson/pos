@@ -7,7 +7,9 @@ import com.example.positiveonlysocial.api.ApiErrors
 import com.example.positiveonlysocial.api.PositiveOnlySocialAPI
 import com.example.positiveonlysocial.data.model.*
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import com.example.positiveonlysocial.util.AudienceSaves
 import com.example.positiveonlysocial.util.PostEvents
+import com.example.positiveonlysocial.util.withSavedAudience
 import com.example.positiveonlysocial.util.parseBackendDate
 import com.example.positiveonlysocial.util.savedEditIsNewer
 import kotlinx.coroutines.CancellationException
@@ -148,10 +150,6 @@ class PostDetailViewModel(
     private val _commentToChangeAudience = MutableStateFlow<CommentViewData?>(null)
     val commentToChangeAudience: StateFlow<CommentViewData?> = _commentToChangeAudience.asStateFlow()
 
-    // Set when an audience is saved while a load is running (issue #650). That
-    // load may have read the old audience, so another follows it.
-    private var needsReloadAfterLoad = false
-
     // Edits saved on this screen (issue #462). A load whose request went out
     // before a save can land after it with the old text, so every load
     // re-applies these over anything older (see savedEditIsNewer).
@@ -291,15 +289,8 @@ class PostDetailViewModel(
                 loadAllDataInternal()
             } finally {
                 _isLoading.value = false
-                reloadIfAudienceChanged()
             }
         }
-    }
-
-    private fun reloadIfAudienceChanged() {
-        if (!needsReloadAfterLoad) return
-        needsReloadAfterLoad = false
-        loadAllData()
     }
 
     /**
@@ -321,12 +312,12 @@ class PostDetailViewModel(
                 loadAllDataInternal()
             } finally {
                 _isRefreshing.value = false
-                reloadIfAudienceChanged()
             }
         }
     }
 
     private suspend fun loadAllDataInternal() {
+        val audienceMark = AudienceSaves.mark()
         try {
             // These authenticated GETs need the session token so the backend can
             // report whether the current user has liked the post / each comment.
@@ -342,7 +333,7 @@ class PostDetailViewModel(
             // 1. Fetch the main post details
             val postResponse = api.getPostDetails(token, postIdentifier)
             if (postResponse.isSuccessful) {
-                _postDetail.value = postResponse.body()?.let { applySavedEdit(it) }
+                _postDetail.value = postResponse.body()?.let { applySavedEdit(it).withSavedAudience(audienceMark) }
             } else {
                 throw Exception("Failed to load post details")
             }
@@ -434,7 +425,12 @@ class PostDetailViewModel(
             // while the others loaded, and an edit saved meanwhile (issue #462)
             // must not be undone by that buffered copy.
             _commentThreads.value = nonEmptyThreads
-                .map { thread -> thread.copy(comments = thread.comments.map { applySavedEdit(it) }) }
+                .map { thread ->
+                    // Saved audiences (issue #650) go on last for the same reason.
+                    thread.copy(comments = thread.comments.map {
+                        applySavedEdit(it).copy(audience = AudienceSaves.current(it.id, it.audience, audienceMark))
+                    })
+                }
                 .sortedBy { it.comments.firstOrNull()?.createdDate }
 
         } catch (e: Exception) {
@@ -945,6 +941,7 @@ class PostDetailViewModel(
             api.setCommentAudience(token, postIdentifier, comment.threadId, comment.id, SetAudienceRequest(audience.value))
         },
         apply = { saved ->
+            AudienceSaves.record(comment.id, saved)
             _commentThreads.value = _commentThreads.value.map { thread ->
                 if (thread.id != comment.threadId) thread
                 else thread.copy(comments = thread.comments.map {
@@ -969,7 +966,6 @@ class PostDetailViewModel(
                 val saved = response.body()
                 if (response.isSuccessful && saved != null) {
                     apply(saved.audience)
-                    if (_isLoading.value || _isRefreshing.value) needsReloadAfterLoad = true
                 } else {
                     _alertMessage.value = ApiErrors.messageFor(response, fallback = "Failed to change the audience. Please try again.")
                 }

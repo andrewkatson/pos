@@ -91,7 +91,10 @@ malformed call can never widen something to public.
   likes, saves and reports already made are kept.
 
 Clients change the badge only once the save succeeds, so it never claims a
-narrower audience than the item really has.
+narrower audience than the item really has. A load sent before the save finished
+can still land after it with the old audience, so clients keep the saved one over
+such a load; one sent afterwards wins, as it may carry a later change made on
+another device.
 
 ## Private accounts (issue #96)
 

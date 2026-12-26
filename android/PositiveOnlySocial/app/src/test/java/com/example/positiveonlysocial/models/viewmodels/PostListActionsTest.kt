@@ -14,6 +14,7 @@ import com.example.positiveonlysocial.data.model.SetCommentsDisabledResponse
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
 import com.example.positiveonlysocial.util.PostEvents
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -27,6 +28,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -390,6 +392,30 @@ class PostListActionsTest {
         advanceUntilIdle()
         assertEquals("family", postWithId("2").audience)
         assertEquals("Nope", actions.alertMessage.value)
+    }
+
+    @Test
+    fun `a saved audience outlasts a refresh sent before it, but not one sent after (#650)`() = runTest {
+        loadFeed()
+        whenever(api.setPostAudience("token123", "2", SetAudienceRequest("family")))
+            .thenReturn(Response.success(SetAudienceResponse("family")))
+        val respond = CompletableDeferred<Unit>()
+        whenever(api.getPostsInFeed("token123", 0)).doSuspendableAnswer {
+            respond.await()
+            Response.success(listOf(otherPost, ownPost.copy(audience = "public")))
+        }
+        viewModel.refreshFeed()
+        actions.setAudience(ownPost, PostAudience.FAMILY)
+        assertEquals("family", postWithId("2").audience)
+
+        respond.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("family", postWithId("2").audience)
+
+        // Made public again on another device; this refresh is newer than the save.
+        viewModel.refreshFeed()
+        advanceUntilIdle()
+        assertEquals("public", postWithId("2").audience)
     }
 
     @Test

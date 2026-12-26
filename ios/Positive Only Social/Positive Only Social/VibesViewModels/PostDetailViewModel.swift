@@ -192,9 +192,16 @@ final class PostDetailViewModel: ObservableObject {
         return reconciled
     }
 
-    /// Set when an audience is saved while a load is running (issue #650). That
-    /// load may have read the old audience, so another follows it.
-    private var needsReloadAfterLoad = false
+    // Audiences saved on this screen (issue #650), likewise laid over any load
+    // that was sent before the save finished.
+    private var savedPostAudience: SavedAudience?
+    private var savedCommentAudiences: [String: SavedAudience] = [:]
+
+    /// The audience to show for something a load that noted `mark` fetched.
+    private func currentAudience(_ saved: SavedAudience?, fetched: String?, mark: Int) -> String? {
+        guard let saved, saved.isNewer(thanReadAt: mark) else { return fetched }
+        return saved.audience
+    }
 
     // MARK: - Private Properties
     private let postIdentifier: String
@@ -243,6 +250,7 @@ final class PostDetailViewModel: ObservableObject {
     }
 
     private func performLoad() async {
+            let audienceMark = SavedAudience.mark
             do {
                 // These authenticated GETs need the session token so the backend can
                 // report whether the current user has liked the post / each comment.
@@ -276,7 +284,7 @@ final class PostDetailViewModel: ObservableObject {
                     createdDate: postFields.creation_time.flatMap { Self.parseOptionalDate($0) },
                     isReported: postFields.is_reported ?? false,
                     reportReason: postFields.report_reason,
-                    audience: postFields.audience,
+                    audience: self.currentAudience(self.savedPostAudience, fetched: postFields.audience, mark: audienceMark),
                     commentsDisabled: postFields.comments_disabled ?? false,
                     isEdited: postFields.edited_time != nil,
                     isHidden: postFields.hidden ?? false,
@@ -372,7 +380,12 @@ final class PostDetailViewModel: ObservableObject {
                 // buffered while the others loaded, and an edit saved meanwhile
                 // (issue #462) must not be undone by that buffered copy.
                 let reconciledThreads = loadedThreads.map { thread in
-                    CommentThreadViewData(comments: thread.comments.map { self.applyingSavedEdit(to: $0) })
+                    CommentThreadViewData(comments: thread.comments.map { fetched in
+                        var comment = self.applyingSavedEdit(to: fetched)
+                        comment.audience = self.currentAudience(
+                            self.savedCommentAudiences[comment.id], fetched: comment.audience, mark: audienceMark)
+                        return comment
+                    })
                 }
                 // Sort threads by their first comment's date
                 self.commentThreads = reconciledThreads.sorted {
@@ -392,10 +405,6 @@ final class PostDetailViewModel: ObservableObject {
             }
 
             self.isLoading = false
-            if needsReloadAfterLoad {
-                needsReloadAfterLoad = false
-                loadAllData()
-            }
     }
 
     // MARK: - User Actions
@@ -1010,9 +1019,10 @@ final class PostDetailViewModel: ObservableObject {
             try await api.setPostAudience(sessionManagementToken: token, postIdentifier: postIdentifier, audience: audience.rawValue)
         } apply: { [weak self] saved in
             guard let self else { return }
-            self.postDetail?.audience = saved
+            self.savedPostAudience = saved
+            self.postDetail?.audience = saved.audience
             // Lists that already show this post update their badge.
-            NotificationCenter.default.post(name: .postAudienceChanged, object: self.postIdentifier, userInfo: ["audience": saved])
+            NotificationCenter.default.post(name: .postAudienceChanged, object: self.postIdentifier, userInfo: ["saved": saved])
         }
     }
 
@@ -1022,16 +1032,17 @@ final class PostDetailViewModel: ObservableObject {
         saveAudience { [api, postIdentifier] token in
             try await api.setCommentAudience(sessionManagementToken: token, postIdentifier: postIdentifier, commentThreadIdentifier: comment.threadId, commentIdentifier: comment.id, audience: audience.rawValue)
         } apply: { [weak self] saved in
-            guard let self,
-                  let threadIndex = self.commentThreads.firstIndex(where: { $0.id == comment.threadId }),
+            guard let self else { return }
+            self.savedCommentAudiences[comment.id] = saved
+            guard let threadIndex = self.commentThreads.firstIndex(where: { $0.id == comment.threadId }),
                   let commentIndex = self.commentThreads[threadIndex].comments.firstIndex(where: { $0.id == comment.id }) else { return }
-            self.commentThreads[threadIndex].comments[commentIndex].audience = saved
+            self.commentThreads[threadIndex].comments[commentIndex].audience = saved.audience
         }
     }
 
     private func saveAudience(
         _ request: @escaping (String) async throws -> Data,
-        apply: @escaping (String) -> Void
+        apply: @escaping (SavedAudience) -> Void
     ) {
         Task { [weak self] in
             guard let self else { return }
@@ -1041,8 +1052,7 @@ final class PostDetailViewModel: ObservableObject {
                     return
                 }
                 let data = try await request(userSession.sessionToken)
-                apply(try self.decodeSingle(from: data, type: SetAudienceResponse.self).audience)
-                if self.isLoading { self.needsReloadAfterLoad = true }
+                apply(SavedAudience(try self.decodeSingle(from: data, type: SetAudienceResponse.self).audience))
             } catch {
                 NSLog("%@", "Failed to change audience: \(error)")
                 self.alertMessage = "Failed to change audience: \(error.userFacingMessage)"
