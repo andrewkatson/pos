@@ -358,15 +358,7 @@ def call_text_openrouter_raw(prompt, model, max_tokens=64):
     return response.choices[0].message.content
 
 
-# A full-size original as a PNG can run to 100 MB, which a provider refuses —
-# leaving the post pending forever. No model looks closer than this anyway.
-_MAX_MODEL_IMAGE_DIMENSION = 4096
-
-
 def _image_to_base64_png(image):
-    if max(image.size) > _MAX_MODEL_IMAGE_DIMENSION:
-        image = image.copy()
-        image.thumbnail((_MAX_MODEL_IMAGE_DIMENSION, _MAX_MODEL_IMAGE_DIMENSION))
     buffer = BytesIO()
     image.save(buffer, format='PNG')
     return base64.standard_b64encode(buffer.getvalue()).decode('utf-8')

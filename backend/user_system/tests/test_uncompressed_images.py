@@ -11,8 +11,8 @@ from PIL import Image
 from .test_parent_case import PositiveOnlySocialTestCase
 from .test_strip_image_metadata import exif_of, make_jpeg, pixels
 from ..classifiers.classifier_constants import POSITIVE_IMAGE_FILENAME, POSITIVE_TEXT
-from ..classifiers.classifier_utils import _MAX_MODEL_IMAGE_DIMENSION, _image_to_base64_png
-from ..classifiers.image_classifier import load_image_from_url
+from ..classifiers.classifier_utils import _image_to_base64_png
+from ..classifiers.image_classifier import MAX_IMAGE_DIMENSION, load_image_from_url
 from ..constants import (
     DEFAULT_UNCOMPRESSED_IMAGE_LIMIT, Fields, HIDDEN_REASON_CLASSIFIER, HIDDEN_REASON_CLASSIFIER_FINAL,
     MAX_COMPRESSED_IMAGE_BYTES, MAX_UNCOMPRESSED_IMAGE_BYTES,
@@ -248,9 +248,15 @@ class UncompressedModerationTests(PositiveOnlySocialTestCase):
             image = load_image_from_url('https://test-bucket.s3.amazonaws.com/u/a.jpeg')
         self.assertEqual(image.size, (4, 8))
 
-    def test_huge_photo_is_scaled_down_for_the_model_only(self):
-        big = Image.new('RGB', (_MAX_MODEL_IMAGE_DIMENSION * 2, 10))
-        with patch.object(Image.Image, 'save', autospec=True) as save:
-            _image_to_base64_png(big)
-        self.assertEqual(save.call_args.args[0].size, (_MAX_MODEL_IMAGE_DIMENSION, 5))
-        self.assertEqual(big.size, (_MAX_MODEL_IMAGE_DIMENSION * 2, 10))
+    @patch.dict(os.environ, {'AWS_ACCESS_KEY_ID': 'k', 'AWS_SECRET_ACCESS_KEY': 's',
+                             'AWS_STORAGE_BUCKET_NAME': 'test-bucket'})
+    def test_huge_photo_is_scaled_down_and_still_turned_upright(self):
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        buffer = io.BytesIO()
+        Image.new('RGB', (MAX_IMAGE_DIMENSION + 1000, 100)).save(buffer, format='JPEG', exif=exif)
+        with patch('user_system.classifiers.image_classifier.boto3.client',
+                   return_value=s3_holding(buffer.getvalue())):
+            image = load_image_from_url('https://test-bucket.s3.amazonaws.com/u/a.jpeg')
+        self.assertEqual(image.height, MAX_IMAGE_DIMENSION)
+        self.assertLess(image.width, 100)
