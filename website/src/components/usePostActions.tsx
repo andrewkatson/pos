@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from 'react'
 import { apiClient } from '../api/client'
-import type { FeedPost } from '../api/types'
+import type { FeedPost, PostAudience } from '../api/types'
 import { MAX_CAPTION_LENGTH } from '../auth/requirements'
 import { savedEditIsNewer } from '../utils/editedTime'
 import { postShareUrl, shareLink } from '../utils/shareLink'
 import AnchoredMenu, { AnchoredMenuItem } from './AnchoredMenu'
+import ChangeAudienceDialog from './ChangeAudienceDialog'
 import CommentComposerDialog from './CommentComposerDialog'
 import LikesModal from './LikesModal'
 import type { MenuAnchor } from './menuAnchor'
@@ -28,6 +29,8 @@ interface PostOverride {
   isReported?: boolean
   reportReason?: string | null
   commentsDisabled?: boolean
+  /** Who can see the post, as last changed from this menu (issue #650). */
+  audience?: PostAudience
   /** The caption as last saved from the Edit dialog (issue #462), with the
    * edit time the server stamped on it. */
   caption?: string
@@ -68,6 +71,8 @@ type Dialog =
   | { kind: 'delete'; post: FeedPost }
   // Editing your own caption (issue #462), in the comment composer dialog.
   | { kind: 'edit'; post: FeedPost }
+  // Changing who can see your own post (issue #650).
+  | { kind: 'audience'; post: FeedPost }
   // Who liked one of your own posts (issue #478). Only reachable from your own
   // rows: the count is inert on everyone else's, and the backend refuses them.
   | { kind: 'likes'; post: FeedPost }
@@ -106,8 +111,8 @@ export function usePostActions({
   onError,
 }: UsePostActionsOptions): {
   stateFor: (post: FeedPost) => PostActionState
-  /** The post as the list should render it, with a caption edited from this
-   * menu (issue #462) applied over the fetched one. */
+  /** The post as the list should render it, with a caption edited (issue #462)
+   * or audience changed (issue #650) from this menu applied over the fetched one. */
   withEdits: (post: FeedPost) => FeedPost
   toggleLike: (post: FeedPost) => void
   toggleSave: (post: FeedPost) => void
@@ -147,9 +152,11 @@ export function usePostActions({
 
   function withEdits(post: FeedPost): FeedPost {
     const override = overrides[post.post_identifier]
-    if (!override || !overrideIsNewer(post, override)) return post
+    if (!override) return post
+    const shown = override.audience ? { ...post, audience: override.audience } : post
+    if (!overrideIsNewer(post, override)) return shown
     return {
-      ...post,
+      ...shown,
       caption: override.caption ?? post.caption,
       tags: override.tags ?? post.tags,
       edited_time: override.captionEditedTime ?? post.edited_time,
@@ -291,6 +298,18 @@ export function usePostActions({
     }
   }
 
+  // The badge changes only once the save succeeds: showing a narrower audience
+  // than the post really has would be the wrong way to be wrong (issue #650).
+  async function submitAudience(post: FeedPost, audience: PostAudience) {
+    setDialog(null)
+    try {
+      const saved = await apiClient.setPostAudience(post.post_identifier, audience)
+      setOverride(post.post_identifier, { audience: saved.audience })
+    } catch (err) {
+      onError(messageFrom(err, 'Failed to change audience.'))
+    }
+  }
+
   async function submitDelete() {
     if (dialog?.kind !== 'delete') return
     const { post } = dialog
@@ -322,6 +341,12 @@ export function usePostActions({
               {stateFor(dialog.post).commentsDisabled
                 ? 'Turn on commenting'
                 : 'Turn off commenting'}
+            </AnchoredMenuItem>
+          )}
+          {/* Change who can see your own post (issue #650). */}
+          {stateFor(dialog.post).isOwn && (
+            <AnchoredMenuItem onClick={() => setDialog({ kind: 'audience', post: dialog.post })}>
+              Change audience
             </AnchoredMenuItem>
           )}
           {/* Edit the caption (issue #462): your own posts, once live — a
@@ -367,6 +392,15 @@ export function usePostActions({
           trimOnSubmit={false}
           onCancel={() => setDialog(null)}
           onSubmit={text => void submitEdit(dialog.post, text)}
+        />
+      )}
+
+      {dialog?.kind === 'audience' && (
+        <ChangeAudienceDialog
+          kind="post"
+          audience={withEdits(dialog.post).audience ?? 'public'}
+          onCancel={() => setDialog(null)}
+          onSave={audience => void submitAudience(dialog.post, audience)}
         />
       )}
 

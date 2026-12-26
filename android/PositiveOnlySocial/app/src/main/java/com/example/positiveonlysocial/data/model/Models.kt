@@ -434,6 +434,18 @@ data class Post(
     @SerializedName("author_mood") val authorMood: String? = null
 )
 
+// --- Changing the audience (issue #650) ---
+
+/** Values: "public"/"following"/"friends"/"family" ([PostAudience.value]). */
+data class SetAudienceRequest(
+    val audience: String
+)
+
+/** The audience as setPostAudience/setCommentAudience saved it. */
+data class SetAudienceResponse(
+    val audience: String
+)
+
 // --- Editing (issue #462) ---
 
 data class EditPostRequest(

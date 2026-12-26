@@ -441,6 +441,11 @@ struct EditPostResponse: Codable {
     }
 }
 
+/// Response of `setPostAudience` / `setCommentAudience` (issue #650).
+struct SetAudienceResponse: Codable {
+    let audience: String
+}
+
 /// The comment as `editComment` saved it.
 struct EditCommentResponse: Codable {
     let body: String

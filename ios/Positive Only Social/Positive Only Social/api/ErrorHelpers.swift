@@ -36,6 +36,11 @@ extension Notification.Name {
     /// row already on screen shows the new caption without a reload.
     static let postCaptionEdited = Notification.Name("postCaptionEdited")
 
+    /// Posted after the author changes who can see a post (issue #650), with the
+    /// post's identifier as the `object` and the saved raw audience under
+    /// `userInfo["audience"]`, so every loaded list's badge follows.
+    static let postAudienceChanged = Notification.Name("postAudienceChanged")
+
     /// Posted after a new post is successfully created. The signed-in user's own
     /// profile grid listens for this so the new post shows up there immediately,
     /// without waiting for a manual pull-to-refresh (issue #347).

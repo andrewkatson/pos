@@ -228,6 +228,14 @@ interface PositiveOnlySocialAPI {
         @Body request: EditPostRequest
     ): Response<EditPostResponse>
 
+    // Owner-only: changes who may see an existing post (issue #650).
+    @POST("posts/{post_id}/audience/")
+    suspend fun setPostAudience(
+        @Header("Authorization") token: String,
+        @Path("post_id") postId: String,
+        @Body request: SetAudienceRequest
+    ): Response<SetAudienceResponse>
+
     // Owner-only: stops new comments/replies on a post (issue #492). Existing
     // comments stay visible.
     @POST("posts/{post_id}/comments/lock/")
@@ -356,6 +364,16 @@ interface PositiveOnlySocialAPI {
         @Path("comment_id") commentId: String,
         @Body request: EditCommentRequest
     ): Response<EditCommentResponse>
+
+    // Author-only: changes who may see an existing comment (issue #650).
+    @POST("posts/{post_id}/threads/{thread_id}/comments/{comment_id}/audience/")
+    suspend fun setCommentAudience(
+        @Header("Authorization") token: String,
+        @Path("post_id") postId: String,
+        @Path("thread_id") threadId: String,
+        @Path("comment_id") commentId: String,
+        @Body request: SetAudienceRequest
+    ): Response<SetAudienceResponse>
 
     @POST("posts/{post_id}/threads/{thread_id}/comments/{comment_id}/report/")
     suspend fun reportComment(

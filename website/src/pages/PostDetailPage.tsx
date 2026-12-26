@@ -11,6 +11,7 @@ import type {
 } from '../api/types'
 import { MAX_CAPTION_LENGTH } from '../auth/requirements'
 import PostThumbnail from '../components/PostThumbnail'
+import ChangeAudienceDialog from '../components/ChangeAudienceDialog'
 import CommentComposerDialog from '../components/CommentComposerDialog'
 import { CaptionText } from '../components/CaptionText'
 import Avatar from '../components/Avatar'
@@ -91,6 +92,7 @@ const MAX_SHARED_COMMENT_THREAD_BATCHES = 5
 const COMMENT_BATCH_SIZE = 30
 
 type ReportTarget = { type: 'post' } | { type: 'comment'; comment: CommentView }
+type AudienceTarget = { type: 'post' } | { type: 'comment'; comment: CommentView }
 type DeleteTarget = { type: 'post' } | { type: 'comment'; comment: CommentView }
 // The three-dots menu next to the post caption / each comment (issue #304).
 // `anchor` is the rect of the ⋯ button that opened it, so the menu appears next
@@ -190,6 +192,8 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
   const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null)
   const [reportReason, setReportReason] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
+  // Whose audience the change-audience dialog is open for (issue #650).
+  const [audienceTarget, setAudienceTarget] = useState<AudienceTarget | null>(null)
   // Which item's three-dots action menu is open, and which already-reported
   // item a retract confirmation is showing for (issues #304, #176).
   const [menuTarget, setMenuTarget] = useState<MenuTarget | null>(null)
@@ -590,6 +594,34 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
     }
   }
 
+  // ---- Changing who can see your own post or comment (issue #650) ----
+
+  // The badge changes only once the save succeeds: showing a narrower audience
+  // than the item really has would be the wrong way to be wrong.
+  async function submitAudience(target: AudienceTarget, audience: PostAudience) {
+    setAudienceTarget(null)
+    try {
+      if (target.type === 'post') {
+        const saved = await apiClient.setPostAudience(postId, audience)
+        setPost(prev => (prev ? { ...prev, audience: saved.audience } : prev))
+      } else {
+        const { comment } = target
+        const saved = await apiClient.setCommentAudience(
+          postId,
+          comment.threadId,
+          comment.id,
+          audience,
+        )
+        mutateComment(comment.id, c => ({ ...c, audience: saved.audience }))
+      }
+      // A load already in flight may have read the old audience; have it run
+      // again so it can't put the old badge back.
+      if (isLoadingRef.current) pendingReloadRef.current = true
+    } catch (err) {
+      setErrorMessage((err as Error).message ?? 'Failed to change audience.')
+    }
+  }
+
   // ---- The three-dots action menu (issue #304) ----
 
   // What the menu offers for its target: Delete for your own content, Report
@@ -631,6 +663,11 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
     if (!isSignedIn || !post) return false
     if (target.type === 'post') return isOwnPost && !post.hidden
     return ownsComment(target.comment) && !post.comments_disabled
+  }
+
+  function menuAudience(target: MenuTarget) {
+    setMenuTarget(null)
+    setAudienceTarget(target)
   }
 
   function menuEdit(target: MenuTarget) {
@@ -1117,6 +1154,14 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
               {post?.comments_disabled ? 'Turn on commenting' : 'Turn off commenting'}
             </AnchoredMenuItem>
           )}
+          {/* Change who can see your own post or comment (issue #650). Unlike
+              Edit, it stays available when commenting is off: the text is
+              frozen, but who sees it is still its author's choice. */}
+          {isSignedIn && menuState(menuTarget).isOwn && (
+            <AnchoredMenuItem onClick={() => menuAudience(menuTarget)}>
+              Change audience
+            </AnchoredMenuItem>
+          )}
           {/* Edit your own caption or comment (issue #462), in the same
               composer dialog used to write them. */}
           {canEdit(menuTarget) && (
@@ -1138,6 +1183,18 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
             </AnchoredMenuItem>
           )}
         </AnchoredMenu>
+      )}
+
+      {audienceTarget && (
+        <ChangeAudienceDialog
+          kind={audienceTarget.type}
+          audience={
+            (audienceTarget.type === 'post' ? post.audience : audienceTarget.comment.audience) ??
+            'public'
+          }
+          onCancel={() => setAudienceTarget(null)}
+          onSave={audience => void submitAudience(audienceTarget, audience)}
+        />
       )}
 
       {shareCopiedOpen && (

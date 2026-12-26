@@ -422,6 +422,43 @@ struct Positive_Only_SocialTests_PostActionsViewModel {
         #expect(sut.state(for: post).commentsDisabled == true)
     }
 
+    // --- Audience Tests (issue #650) ---
+
+    @Test func testSetAudience_OnOwnPost_UpdatesTheBadgeAndTheServer() async throws {
+        let account = "audienceFromList_account"
+        let token = try await setupLoggedInUser(username: "listAudience", account: account)
+        _ = try await stubAPI.makePost(sessionManagementToken: token, imageURL: "img/1", caption: "Mine")
+        let data = try await stubAPI.getPostsForUser(sessionManagementToken: token, username: "listAudience", batch: 0)
+        let post = try unwrap(try JSONDecoder().decode([Post].self, from: data).first, "the user's own post")
+        let center = NotificationCenter()
+        let sut = PostActionsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: account, notificationCenter: center)
+        let otherList = PostActionsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: account, notificationCenter: center)
+        #expect(sut.audience(for: post) == PostAudience.public.rawValue)
+
+        sut.setAudience(post, to: .family)
+        await yield()
+
+        #expect(sut.alertMessage == nil)
+        #expect(sut.audience(for: post) == PostAudience.family.rawValue)
+        #expect(otherList.audience(for: post) == PostAudience.family.rawValue, "Other loaded lists follow")
+        let refreshed = try await stubAPI.getPostsForUser(sessionManagementToken: token, username: "listAudience", batch: 0)
+        #expect(try unwrap(try JSONDecoder().decode([Post].self, from: refreshed).first, "the post").audience == PostAudience.family.rawValue)
+    }
+
+    @Test func testSetAudience_SomeoneElsesPost_DoesNothing() async throws {
+        let account = "audienceOthersFromList_account"
+        let authorToken = try await registerUserAndGetToken(username: "audienceAuthor")
+        _ = try await stubAPI.makePost(sessionManagementToken: authorToken, imageURL: "img/1", caption: "Theirs")
+        let viewerToken = try await setupLoggedInUser(username: "audienceViewer", account: account)
+        let post = try await firstFeedPost(token: viewerToken)
+        let sut = PostActionsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: account)
+
+        sut.setAudience(post, to: .family)
+        await yield()
+
+        #expect(sut.audience(for: post) == PostAudience.public.rawValue)
+    }
+
     // --- Caption Edit Tests (issue #462) ---
 
     @Test func testEditCaption_OnOwnPost_ShowsTheSavedCaptionInPlace() async throws {

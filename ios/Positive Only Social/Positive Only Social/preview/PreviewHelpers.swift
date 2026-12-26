@@ -250,6 +250,14 @@ struct MockedAPI: Networking {
         return try encode(EditPostResponse(caption: caption, editedTime: nil, tags: []))
     }
 
+    func setPostAudience(sessionManagementToken: String, postIdentifier: String, audience: String) async throws -> Data {
+        return try encode(SetAudienceResponse(audience: audience))
+    }
+
+    func setCommentAudience(sessionManagementToken: String, postIdentifier: String, commentThreadIdentifier: String, commentIdentifier: String, audience: String) async throws -> Data {
+        return try encode(SetAudienceResponse(audience: audience))
+    }
+
     func lockComments(sessionManagementToken: String, postIdentifier: String) async throws -> Data {
         struct Fields: Codable { let comments_disabled: Bool }
         return try encode(Fields(comments_disabled: true))

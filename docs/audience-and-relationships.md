@@ -61,6 +61,38 @@ listing keeps only threads with a matching visible comment). Like the feed filte
 it is an exact-category match and naturally drops your own comments, since you do
 not follow yourself.
 
+### Changing the audience later (issue #650)
+
+The author of a post, comment or reply can change its audience after sharing it,
+from **Change audience** in that item's three-dots menu — the post's menu in any
+list and on the post-detail screen, and each comment's menu there. It opens a
+picker set to the current audience. The endpoints are
+`POST /posts/<post_identifier>/audience/` and
+`POST /posts/<post_identifier>/threads/<thread_identifier>/comments/<comment_identifier>/audience/`,
+each taking a required `audience` and returning the saved one. Unlike creation
+there is no default: a missing or unknown value is refused (`400`), so a
+malformed call can never widen something to public.
+
+- **Author-only.** Someone else's post or comment is answered exactly like a
+  missing one — including, for a comment, to the author of the post it is on,
+  who may delete it but not decide who sees it.
+- **It takes effect at once, both ways.** Every read applies the audience as it
+  is now, so narrowing removes the item from feeds, grids, saved lists and the
+  Top board for anyone no longer admitted, and stops the public link of a post
+  that is no longer public; widening does the reverse. As with a switch to
+  private, a post image URL already handed out, or a link preview cached for its
+  five minutes, stays usable until it expires.
+- **It is not an edit.** The content is unchanged, so nothing is re-classified,
+  the item is not marked "edited", and nobody is notified again. It is therefore
+  allowed whatever state the item is in: hidden content stays hidden whatever
+  its audience, and a comment's audience can change even when commenting on the
+  post is [turned off](navigation-and-post-actions.md#disabling--locking-comments-issue-492).
+- Changing a post's audience leaves its comments' own audiences alone, and
+  likes, saves and reports already made are kept.
+
+Clients change the badge only once the save succeeds, so it never claims a
+narrower audience than the item really has.
+
 ## Private accounts (issue #96)
 
 Any account can be made **private** from Settings (`POST /profile/private/` with

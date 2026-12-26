@@ -22,6 +22,7 @@ vi.mock('../api/client', () => ({
     lockComments: vi.fn(),
     unlockComments: vi.fn(),
     editPost: vi.fn(),
+    setPostAudience: vi.fn(),
   },
 }))
 
@@ -35,6 +36,7 @@ const mockSavePost = vi.mocked(apiClient.savePost)
 const mockDeletePost = vi.mocked(apiClient.deletePost)
 const mockLockComments = vi.mocked(apiClient.lockComments)
 const mockGetPostLikers = vi.mocked(apiClient.getPostLikers)
+const mockSetPostAudience = vi.mocked(apiClient.setPostAudience)
 const mockEditPost = vi.mocked(apiClient.editPost)
 
 function renderTab() {
@@ -657,6 +659,60 @@ test('turning off commenting from the feed menu closes the menu (#492)', async (
   // Reopening offers the opposite action.
   await userEvent.click(screen.getByRole('button', { name: 'Options for post by me' }))
   expect(screen.getByRole('menuitem', { name: 'Turn on commenting' })).toBeInTheDocument()
+})
+
+test('changing the audience from the feed menu updates the badge in place (#650)', async () => {
+  mockGetFeed.mockResolvedValue([
+    {
+      post_identifier: 'p1',
+      image_url: 'http://img/1.jpg',
+      author_username: 'me',
+      caption: 'mine',
+      audience: 'friends',
+    },
+  ])
+  mockGetFollowed.mockResolvedValue([])
+  mockSetPostAudience.mockReset().mockResolvedValue({ audience: 'family' })
+  renderTab()
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Options for post by me' }))
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
+  const picker = screen.getByLabelText('Who can see this?')
+  expect(picker).toHaveValue('friends')
+  await userEvent.selectOptions(picker, 'family')
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+  expect(mockSetPostAudience).toHaveBeenCalledWith('p1', 'family')
+  expect(await screen.findByLabelText('Visible to family only')).toBeInTheDocument()
+  expect(mockGetFeed).toHaveBeenCalledTimes(1)
+})
+
+test('a failed audience change keeps the old badge and says so (#650)', async () => {
+  mockGetFeed.mockResolvedValue([
+    { post_identifier: 'p1', image_url: 'http://img/1.jpg', author_username: 'me', caption: 'mine' },
+  ])
+  mockGetFollowed.mockResolvedValue([])
+  mockSetPostAudience.mockReset().mockRejectedValue(new Error('No connection'))
+  renderTab()
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Options for post by me' }))
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
+  await userEvent.selectOptions(screen.getByLabelText('Who can see this?'), 'family')
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+  expect(await screen.findByText('No connection')).toBeInTheDocument()
+  expect(screen.getByLabelText('Visible to anyone')).toBeInTheDocument()
+})
+
+test("someone else's post offers no Change audience (#650)", async () => {
+  mockGetFeed.mockResolvedValue([
+    { post_identifier: 'p1', image_url: 'http://img/1.jpg', author_username: 'ada', caption: 'hers' },
+  ])
+  mockGetFollowed.mockResolvedValue([])
+  renderTab()
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Options for post by ada' }))
+  expect(screen.queryByRole('menuitem', { name: 'Change audience' })).not.toBeInTheDocument()
 })
 
 test('editing your own caption from the feed menu updates the row in place (#462)', async () => {

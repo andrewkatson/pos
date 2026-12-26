@@ -209,6 +209,8 @@ fun PostActionMenu(actions: PostListActions, post: Post, expanded: Boolean, isOw
         // Delete rather than replacing it.
         commentsDisabled = post.commentsDisabled == true,
         onToggleCommentsLock = { actions.toggleCommentsLock(post) },
+        // Change who can see your own post (issue #650).
+        onChangeAudience = { actions.setPostToChangeAudience(post) },
         // Edit the caption (issue #462), on your own live posts.
         editLabel = "Edit Caption",
         onEdit = if (actions.canEdit(post)) ({ actions.setPostToEdit(post) }) else null
@@ -233,6 +235,7 @@ fun PostActionDialogs(actions: PostListActions, navController: NavController) {
     val postToRetract by actions.postToRetract.collectAsState()
     val postToDelete by actions.postToDelete.collectAsState()
     val postToEdit by actions.postToEdit.collectAsState()
+    val postToChangeAudience by actions.postToChangeAudience.collectAsState()
     val alertMessage by actions.alertMessage.collectAsState()
 
     // The comment composer, prefilled, for editing your own caption (issue
@@ -242,6 +245,15 @@ fun PostActionDialogs(actions: PostListActions, navController: NavController) {
             caption = post.caption,
             onDismiss = { actions.setPostToEdit(null) },
             onSave = { caption -> actions.editCaption(post, caption) }
+        )
+    }
+
+    // Who can see your own post (issue #650).
+    postToChangeAudience?.let { post ->
+        ChangeAudienceDialog(
+            audience = post.audience,
+            onDismiss = { actions.setPostToChangeAudience(null) },
+            onSave = { audience -> actions.setAudience(post, audience) }
         )
     }
 

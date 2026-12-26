@@ -765,6 +765,47 @@ struct Positive_Only_SocialTests_PostDetailViewModel {
 
     // --- Editing (issue #462) ---
 
+    @Test func testSetPostAudience_OwnPost_UpdatesTheBadgeAndTheServer() async throws {
+        let (sut, postID, _) = try await setupOwnContentEnvironment(account: "setPostAudience_account")
+
+        sut.setPostAudience(.family)
+        await yield()
+
+        #expect(sut.postDetail?.audience == PostAudience.family.rawValue)
+        #expect(sut.postDetail?.isEdited == false, "Changing who sees a post isn't an edit")
+        let reloaded = PostDetailViewModel(postIdentifier: postID, api: stubAPI, keychainHelper: keychainHelper, account: "setPostAudience_account")
+        await yield()
+        #expect(reloaded.postDetail?.audience == PostAudience.family.rawValue)
+    }
+
+    @Test func testSetCommentAudience_AllowedOnceCommentsAreLocked() async throws {
+        let (sut, _, commentID) = try await setupOwnContentEnvironment(account: "setCommentAudience_account")
+        sut.lockComments()
+        await yield()
+        let comment = try #require(sut.commentThreads.first?.comments.first(where: { $0.id == commentID }))
+
+        sut.setCommentAudience(comment, to: .friends)
+        await yield()
+        await sut.refresh()
+
+        #expect(sut.commentThreads.first?.comments.first?.audience == PostAudience.friends.rawValue)
+        #expect(sut.alertMessage == nil)
+    }
+
+    @Test func testSetPostAudience_SomeoneElsesPost_ChangesNothingAndAlerts() async throws {
+        let authorToken = try await registerUserAndGetToken(username: "author")
+        let postID = try await makePostAndGetID(token: authorToken, caption: "Not yours")
+        _ = try await setupLoggedInUser(username: "viewer", account: "setOthersAudience_account")
+        let sut = PostDetailViewModel(postIdentifier: postID, api: stubAPI, keychainHelper: keychainHelper, account: "setOthersAudience_account")
+        await yield()
+
+        sut.setPostAudience(.family)
+        await yield()
+
+        #expect(sut.postDetail?.audience == PostAudience.public.rawValue)
+        #expect(sut.alertMessage != nil)
+    }
+
     @Test func testEditCaption_OwnPost_SavesCaptionAndMarksEdited() async throws {
         let (sut, postID, _) = try await setupOwnContentEnvironment(account: "editCaption_account")
         #expect(sut.canEditPost, "Pre-condition: a live post of your own is editable")

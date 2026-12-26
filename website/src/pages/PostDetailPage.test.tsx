@@ -32,6 +32,8 @@ vi.mock('../api/client', () => ({
     retractReportComment: vi.fn(),
     deleteComment: vi.fn(),
     editPost: vi.fn(),
+    setPostAudience: vi.fn(),
+    setCommentAudience: vi.fn(),
     editComment: vi.fn(),
   },
 }))
@@ -55,6 +57,8 @@ const mockRetractReportPost = vi.mocked(apiClient.retractReportPost)
 const mockRetractReportComment = vi.mocked(apiClient.retractReportComment)
 const mockGetPostLikers = vi.mocked(apiClient.getPostLikers)
 const mockGetCommentLikers = vi.mocked(apiClient.getCommentLikers)
+const mockSetPostAudience = vi.mocked(apiClient.setPostAudience)
+const mockSetCommentAudience = vi.mocked(apiClient.setCommentAudience)
 const mockEditPost = vi.mocked(apiClient.editPost)
 const mockEditComment = vi.mocked(apiClient.editComment)
 
@@ -119,6 +123,10 @@ beforeEach(() => {
   mockRetractReportComment.mockReset().mockResolvedValue({ message: 'ok' })
   mockGetPostLikers.mockReset().mockResolvedValue([])
   mockGetCommentLikers.mockReset().mockResolvedValue([])
+  mockSetPostAudience.mockReset().mockImplementation(async (_id, audience) => ({ audience }))
+  mockSetCommentAudience
+    .mockReset()
+    .mockImplementation(async (_p, _t, _c, audience) => ({ audience }))
   mockEditPost.mockReset().mockImplementation(async (_id, caption) => ({
     caption,
     edited_time: '2024-01-02T00:00:00.000Z',
@@ -1105,6 +1113,72 @@ test("someone else's comment offers no Edit (#462)", async () => {
   expect(
     within(screen.getByRole('menu', { name: 'Comment options' })).queryByRole('menuitem', { name: 'Edit' }),
   ).not.toBeInTheDocument()
+})
+
+test('own post: changing the audience updates the badge (#650)', async () => {
+  localStorage.setItem('username', 'ada')
+  mockGetDetails.mockResolvedValue({ ...post, audience: 'following' })
+  renderDetail()
+  await screen.findByText('sunshine')
+
+  await userEvent.click(screen.getByRole('button', { name: 'Post options' }))
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
+  const picker = screen.getByLabelText('Who can see this?')
+  expect(picker).toHaveValue('following')
+  await userEvent.selectOptions(picker, 'family')
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+  expect(mockSetPostAudience).toHaveBeenCalledWith('p1', 'family')
+  expect(await screen.findByLabelText('Visible to family only')).toBeInTheDocument()
+})
+
+test('a load that read the old audience cannot undo the change (#650)', async () => {
+  localStorage.setItem('username', 'ada')
+  renderDetail()
+  await screen.findByText('sunshine')
+  await waitFor(() => expect(mockGetThreadRefs).toHaveBeenCalled())
+
+  let finishStaleLoad: (details: typeof post) => void = () => {}
+  mockGetDetails.mockReturnValueOnce(new Promise(resolve => (finishStaleLoad = resolve)))
+  mockGetDetails.mockResolvedValue({ ...post, audience: 'family' })
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh comments' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Post options' }))
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
+  await userEvent.selectOptions(screen.getByLabelText('Who can see this?'), 'family')
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await screen.findByLabelText('Visible to family only')
+
+  finishStaleLoad(post)
+  await waitFor(() => expect(mockGetDetails).toHaveBeenCalledTimes(3))
+  expect(await screen.findByLabelText('Visible to family only')).toBeInTheDocument()
+})
+
+test('your own comment: audience can change even with comments turned off (#650)', async () => {
+  localStorage.setItem('username', 'bob')
+  mockGetDetails.mockResolvedValue({ ...post, comments_disabled: true })
+  mockGetThreadRefs.mockResolvedValue([{ comment_thread_identifier: 't1' }])
+  mockGetThreadComments.mockResolvedValue([comment])
+  renderDetail()
+  await screen.findByText('love this')
+
+  await userEvent.click(screen.getByRole('button', { name: 'Options for comment by bob' }))
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
+  await userEvent.selectOptions(screen.getByLabelText('Who can see this?'), 'friends')
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+  expect(mockSetCommentAudience).toHaveBeenCalledWith('p1', 't1', 'c1', 'friends')
+  expect(await screen.findByLabelText('Visible to friends and family')).toBeInTheDocument()
+})
+
+test("someone else's comment on your post offers no Change audience (#650)", async () => {
+  localStorage.setItem('username', 'ada')
+  mockGetThreadRefs.mockResolvedValue([{ comment_thread_identifier: 't1' }])
+  mockGetThreadComments.mockResolvedValue([comment])
+  renderDetail()
+  await screen.findByText('love this')
+
+  await userEvent.click(screen.getByRole('button', { name: 'Options for comment by bob' }))
+  expect(screen.queryByRole('menuitem', { name: 'Change audience' })).not.toBeInTheDocument()
 })
 
 test('your own comment on a post with comments turned off offers no Edit (#462)', async () => {

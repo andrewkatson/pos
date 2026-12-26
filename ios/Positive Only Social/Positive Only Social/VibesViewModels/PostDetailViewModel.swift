@@ -88,6 +88,11 @@ final class PostDetailViewModel: ObservableObject {
     @Published var showEditCaptionSheet = false
     @Published var commentToEdit: CommentViewData?
 
+    /// Drive the sheet for changing who can see the user's own post or one of
+    /// their own comments (issue #650).
+    @Published var showChangeAudienceSheet = false
+    @Published var commentToChangeAudience: CommentViewData?
+
     /// Edit is offered on the user's own post once it's live — a pending,
     /// rejected or hidden post isn't theirs to rewrite (issue #462).
     var canEditPost: Bool {
@@ -186,6 +191,10 @@ final class PostDetailViewModel: ObservableObject {
         reconciled.editedTime = saved.editedTime
         return reconciled
     }
+
+    /// Set when an audience is saved while a load is running (issue #650). That
+    /// load may have read the old audience, so another follows it.
+    private var needsReloadAfterLoad = false
 
     // MARK: - Private Properties
     private let postIdentifier: String
@@ -383,6 +392,10 @@ final class PostDetailViewModel: ObservableObject {
             }
 
             self.isLoading = false
+            if needsReloadAfterLoad {
+                needsReloadAfterLoad = false
+                loadAllData()
+            }
     }
 
     // MARK: - User Actions
@@ -982,6 +995,57 @@ final class PostDetailViewModel: ObservableObject {
             } catch {
                 NSLog("%@", "Failed to edit comment: \(error)")
                 self.alertMessage = "Failed to edit comment: \(error.userFacingMessage)"
+            }
+        }
+    }
+
+    // MARK: - Changing the audience (issue #650)
+
+    /// Changes who can see the user's own post. The badge changes only once the
+    /// save succeeds: showing a narrower audience than the post really has
+    /// would be the wrong way to be wrong.
+    func setPostAudience(_ audience: PostAudience) {
+        NSLog("%@", "ACTION: Change audience of post \(postIdentifier)")
+        saveAudience { [api, postIdentifier] token in
+            try await api.setPostAudience(sessionManagementToken: token, postIdentifier: postIdentifier, audience: audience.rawValue)
+        } apply: { [weak self] saved in
+            guard let self else { return }
+            self.postDetail?.audience = saved
+            // Lists that already show this post update their badge.
+            NotificationCenter.default.post(name: .postAudienceChanged, object: self.postIdentifier, userInfo: ["audience": saved])
+        }
+    }
+
+    /// The comment counterpart of `setPostAudience`.
+    func setCommentAudience(_ comment: CommentViewData, to audience: PostAudience) {
+        NSLog("%@", "ACTION: Change audience of comment \(comment.id)")
+        saveAudience { [api, postIdentifier] token in
+            try await api.setCommentAudience(sessionManagementToken: token, postIdentifier: postIdentifier, commentThreadIdentifier: comment.threadId, commentIdentifier: comment.id, audience: audience.rawValue)
+        } apply: { [weak self] saved in
+            guard let self,
+                  let threadIndex = self.commentThreads.firstIndex(where: { $0.id == comment.threadId }),
+                  let commentIndex = self.commentThreads[threadIndex].comments.firstIndex(where: { $0.id == comment.id }) else { return }
+            self.commentThreads[threadIndex].comments[commentIndex].audience = saved
+        }
+    }
+
+    private func saveAudience(
+        _ request: @escaping (String) async throws -> Data,
+        apply: @escaping (String) -> Void
+    ) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                guard let userSession = try self.keychainHelper.load(UserSession.self, from: self.keychainService, account: self.account) else {
+                    self.alertMessage = "Session not found."
+                    return
+                }
+                let data = try await request(userSession.sessionToken)
+                apply(try self.decodeSingle(from: data, type: SetAudienceResponse.self).audience)
+                if self.isLoading { self.needsReloadAfterLoad = true }
+            } catch {
+                NSLog("%@", "Failed to change audience: \(error)")
+                self.alertMessage = "Failed to change audience: \(error.userFacingMessage)"
             }
         }
     }

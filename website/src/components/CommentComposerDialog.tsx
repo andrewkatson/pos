@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import type { CommentFormatSpan, PostAudience, TextSize } from '../api/types'
 import { isWithinLimit, MAX_COMMENT_LENGTH } from '../auth/requirements'
+import { audienceOptions } from './audienceOptions'
 import CharacterCounter from './CharacterCounter'
 import FormattedText from './FormattedText'
 import { TEXT_SIZE_OPTIONS } from './textFormatting'
@@ -13,15 +14,6 @@ import {
   toggleRange,
   type CharAttrs,
 } from './commentFormatting'
-
-// Who may see a comment (issue #445), mirroring the post audience picker. The
-// values match the backend/PostAudience tiers.
-const COMMENT_AUDIENCE_OPTIONS: { value: PostAudience; label: string }[] = [
-  { value: 'public', label: 'Public — anyone can see this comment' },
-  { value: 'following', label: 'People I follow' },
-  { value: 'friends', label: 'Friends and family' },
-  { value: 'family', label: 'Family only' },
-]
 
 interface CommentComposerDialogProps {
   /** The dialog heading, e.g. "Add a comment" or "Edit caption". */
@@ -205,7 +197,7 @@ export default function CommentComposerDialog({
               value={audience}
               onChange={e => setAudience(e.target.value as PostAudience)}
             >
-              {COMMENT_AUDIENCE_OPTIONS.map(opt => (
+              {audienceOptions('comment').map(opt => (
                 <option key={opt.value} value={opt.value}>
                   {opt.label}
                 </option>

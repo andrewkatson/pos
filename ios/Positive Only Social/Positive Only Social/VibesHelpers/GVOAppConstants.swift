@@ -122,6 +122,9 @@ import Foundation
     // POST posts/<id>/edit/ and .../comments/<id>/edit/ — author-only edits of
     // a caption or a comment (issue #462).
     static let pathSegmentEdit = "edit"
+    // POST posts/<id>/audience/ and .../comments/<id>/audience/ — author-only
+    // changes to who may see a post or comment (issue #650).
+    static let pathSegmentAudience = "audience"
     // POST devices/register/ registers this device's APNs token (issue #342).
     static let pathSegmentDevices = "devices"
     static let pathSegmentDetails = "details"

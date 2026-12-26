@@ -292,7 +292,7 @@ struct PostActionBar: View {
             // profile-grid tiles are a third of the screen wide, so they get
             // just the icon; feed rows have room for the label too.
             if state.isOwn {
-                AudienceBadgeView(audience: post.audience, compact: !showsPostDetails)
+                AudienceBadgeView(audience: postActions.audience(for: post), compact: !showsPostDetails)
             }
             if state.isReported {
                 Image(systemName: "flag.fill")
@@ -383,6 +383,10 @@ struct PostActionBar: View {
                     identifier: "ToggleCommentsLockListActionButton"
                 ) {
                     postActions.toggleCommentsLock(post)
+                }
+                // Change who can see your own post (issue #650).
+                menuRow("Change Audience", identifier: "ChangeAudienceListActionButton") {
+                    postActions.postToChangeAudience = post
                 }
                 // Edit the caption (issue #462), in the comment composer.
                 if postActions.canEdit(post) {
@@ -492,6 +496,12 @@ struct PostActionDialogs: ViewModifier {
             .sheet(item: $postActions.postToEdit) { post in
                 CommentComposerView.captionEditor(caption: postActions.caption(for: post)) { caption in
                     postActions.editCaption(post, caption: caption)
+                }
+            }
+            // Who can see your own post (issue #650).
+            .sheet(item: $postActions.postToChangeAudience) { post in
+                ChangeAudienceView(audience: postActions.audience(for: post)) { audience in
+                    postActions.setAudience(post, to: audience)
                 }
             }
             // Native share sheet for a post in a list (issue #34), driven by the

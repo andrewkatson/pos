@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import retrofit2.Response
 import java.util.Date
 
 private const val TAG = "PostDetailViewModel"
@@ -139,6 +140,18 @@ class PostDetailViewModel(
 
     private val service = "positive-only-social.Positive-Only-Social"
 
+    // Drive the dialog for changing who can see the user's own post or one of
+    // their own comments (issue #650).
+    private val _showChangeAudienceDialog = MutableStateFlow(false)
+    val showChangeAudienceDialog: StateFlow<Boolean> = _showChangeAudienceDialog.asStateFlow()
+
+    private val _commentToChangeAudience = MutableStateFlow<CommentViewData?>(null)
+    val commentToChangeAudience: StateFlow<CommentViewData?> = _commentToChangeAudience.asStateFlow()
+
+    // Set when an audience is saved while a load is running (issue #650). That
+    // load may have read the old audience, so another follows it.
+    private var needsReloadAfterLoad = false
+
     // Edits saved on this screen (issue #462). A load whose request went out
     // before a save can land after it with the old text, so every load
     // re-applies these over anything older (see savedEditIsNewer).
@@ -184,6 +197,14 @@ class PostDetailViewModel(
 
     fun setShowEditCaptionDialog(show: Boolean) {
         _showEditCaptionDialog.value = show
+    }
+
+    fun setShowChangeAudienceDialog(show: Boolean) {
+        _showChangeAudienceDialog.value = show
+    }
+
+    fun setCommentToChangeAudience(comment: CommentViewData?) {
+        _commentToChangeAudience.value = comment
     }
 
     fun setCommentToEdit(comment: CommentViewData?) {
@@ -270,8 +291,15 @@ class PostDetailViewModel(
                 loadAllDataInternal()
             } finally {
                 _isLoading.value = false
+                reloadIfAudienceChanged()
             }
         }
+    }
+
+    private fun reloadIfAudienceChanged() {
+        if (!needsReloadAfterLoad) return
+        needsReloadAfterLoad = false
+        loadAllData()
     }
 
     /**
@@ -293,6 +321,7 @@ class PostDetailViewModel(
                 loadAllDataInternal()
             } finally {
                 _isRefreshing.value = false
+                reloadIfAudienceChanged()
             }
         }
     }
@@ -892,6 +921,60 @@ class PostDetailViewModel(
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to edit comment", e)
+                _alertMessage.value = ApiErrors.messageFor(e, fallback = "Something went wrong. Please try again.")
+            }
+        }
+    }
+
+    /**
+     * Changes who can see the user's own post (issue #650). The badge changes
+     * only once the save succeeds: showing a narrower audience than the post
+     * really has would be the wrong way to be wrong.
+     */
+    fun setPostAudience(audience: PostAudience) = saveAudience(
+        request = { token -> api.setPostAudience(token, postIdentifier, SetAudienceRequest(audience.value)) },
+        apply = { saved ->
+            _postDetail.value = _postDetail.value?.copy(audience = saved)
+            PostEvents.audienceChanged(postIdentifier, saved)
+        }
+    )
+
+    /** The comment counterpart of [setPostAudience]. */
+    fun setCommentAudience(comment: CommentViewData, audience: PostAudience) = saveAudience(
+        request = { token ->
+            api.setCommentAudience(token, postIdentifier, comment.threadId, comment.id, SetAudienceRequest(audience.value))
+        },
+        apply = { saved ->
+            _commentThreads.value = _commentThreads.value.map { thread ->
+                if (thread.id != comment.threadId) thread
+                else thread.copy(comments = thread.comments.map {
+                    if (it.id == comment.id) it.copy(audience = saved) else it
+                })
+            }
+        }
+    )
+
+    private fun saveAudience(
+        request: suspend (String) -> Response<SetAudienceResponse>,
+        apply: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            try {
+                val userSession = keychainHelper.load(UserSession::class.java, service, account)
+                if (userSession == null) {
+                    _alertMessage.value = "Not logged in."
+                    return@launch
+                }
+                val response = request(userSession.sessionToken)
+                val saved = response.body()
+                if (response.isSuccessful && saved != null) {
+                    apply(saved.audience)
+                    if (_isLoading.value || _isRefreshing.value) needsReloadAfterLoad = true
+                } else {
+                    _alertMessage.value = ApiErrors.messageFor(response, fallback = "Failed to change the audience. Please try again.")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to change audience", e)
                 _alertMessage.value = ApiErrors.messageFor(e, fallback = "Something went wrong. Please try again.")
             }
         }

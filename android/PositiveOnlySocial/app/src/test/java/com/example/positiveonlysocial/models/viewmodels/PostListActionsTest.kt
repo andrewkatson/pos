@@ -6,6 +6,9 @@ import com.example.positiveonlysocial.data.model.EditPostRequest
 import com.example.positiveonlysocial.data.model.EditPostResponse
 import com.example.positiveonlysocial.data.model.GenericResponse
 import com.example.positiveonlysocial.data.model.Post
+import com.example.positiveonlysocial.data.model.PostAudience
+import com.example.positiveonlysocial.data.model.SetAudienceRequest
+import com.example.positiveonlysocial.data.model.SetAudienceResponse
 import com.example.positiveonlysocial.data.model.ReportRequest
 import com.example.positiveonlysocial.data.model.SetCommentsDisabledResponse
 import com.example.positiveonlysocial.data.model.UserSession
@@ -369,6 +372,44 @@ class PostListActionsTest {
         advanceUntilIdle()
 
         assertEquals(true, postWithId("2").commentsDisabled)
+    }
+
+    @Test
+    fun `setAudience updates the badge only once saved (#650)`() = runTest {
+        loadFeed()
+        whenever(api.setPostAudience("token123", "2", SetAudienceRequest("family")))
+            .thenReturn(Response.success(SetAudienceResponse("family")))
+        whenever(api.setPostAudience("token123", "2", SetAudienceRequest("public")))
+            .thenReturn(Response.error(400, "{\"error\":\"Nope\"}".toResponseBody()))
+
+        actions.setAudience(ownPost, PostAudience.FAMILY)
+        advanceUntilIdle()
+        assertEquals("family", postWithId("2").audience)
+
+        actions.setAudience(ownPost, PostAudience.PUBLIC)
+        advanceUntilIdle()
+        assertEquals("family", postWithId("2").audience)
+        assertEquals("Nope", actions.alertMessage.value)
+    }
+
+    @Test
+    fun `setAudience ignores someone else's post (#650)`() = runTest {
+        loadFeed()
+
+        actions.setAudience(otherPost, PostAudience.FAMILY)
+        advanceUntilIdle()
+
+        verify(api, never()).setPostAudience(any(), any(), any())
+    }
+
+    @Test
+    fun `an audience changed on the detail screen reaches the list (#650)`() = runTest {
+        loadFeed()
+
+        PostEvents.audienceChanged("2", "friends")
+        advanceUntilIdle()
+
+        assertEquals("friends", postWithId("2").audience)
     }
 
     @Test

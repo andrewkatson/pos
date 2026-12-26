@@ -635,6 +635,11 @@ export interface EditCommentResponse {
   edited_time: string | null
 }
 
+/** Response of setPostAudience/setCommentAudience (issue #650). */
+export interface SetAudienceResponse {
+  audience: PostAudience
+}
+
 /** Response of lockComments/unlockComments (issue #492). */
 export interface SetCommentsDisabledResponse {
   comments_disabled: boolean

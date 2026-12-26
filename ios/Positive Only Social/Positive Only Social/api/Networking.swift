@@ -155,6 +155,9 @@ protocol Networking {
     /// original in place.
     func editPost(sessionManagementToken: String, postIdentifier: String, caption: String) async throws -> Data
 
+    /// Owner-only: changes who may see an existing post (issue #650).
+    func setPostAudience(sessionManagementToken: String, postIdentifier: String, audience: String) async throws -> Data
+
     /// Owner-only: stops new comments/replies on a post (issue #492). Existing
     /// comments stay visible.
     func lockComments(sessionManagementToken: String, postIdentifier: String) async throws -> Data
@@ -242,6 +245,9 @@ protocol Networking {
     /// Author-only: replaces a comment's text and formatting (issue #462). Like
     /// `editPost`, a rejected edit throws and leaves the original in place.
     func editComment(sessionManagementToken: String, postIdentifier: String, commentThreadIdentifier: String, commentIdentifier: String, commentText: String, formatting: [CommentFormatSpan]?) async throws -> Data
+
+    /// Author-only: changes who may see an existing comment (issue #650).
+    func setCommentAudience(sessionManagementToken: String, postIdentifier: String, commentThreadIdentifier: String, commentIdentifier: String, audience: String) async throws -> Data
 
     /// Reports a comment for a specific reason.
     func reportComment(sessionManagementToken: String, postIdentifier: String, commentThreadIdentifier: String, commentIdentifier: String, reason: String) async throws -> Data
