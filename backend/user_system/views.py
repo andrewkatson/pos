@@ -75,8 +75,9 @@ from .cloudfront import sign_compressed_url, sign_original_url
 from .s3 import delete_image, generate_presigned_upload, image_url_to_key, is_source_bucket_url, \
     strip_query_and_fragment
 from .tags import set_post_tags
-from .uncompressed_images import UncompressedImageError, exceeds_compressed_limit, has_free_slot, \
-    is_valid_sha256, store_verified_upload, uncompressed_images_used
+from .uncompressed_images import UncompressedImageError, has_free_slot, \
+    is_valid_sha256, store_compressed_upload, store_verified_upload, \
+    uncompressed_images_used
 from .visibility import audience_admits, can_view_post, in_same_age_band, privacy_admits, \
     searchable_users, searchable_users_q, \
     visible_comment_threads, visible_comments, visible_posts, PUBLIC_VIEWER
@@ -2815,17 +2816,19 @@ def make_post(request):
             Fields.status: POST_STATUS_REJECTED_FINAL,
         }, status=400)
 
-    if uncompressed:
-        # Checked again under a lock below; this just avoids fetching a large
-        # image for someone who plainly has no slot for it.
-        if not has_free_slot(request.user):
-            return _uncompressed_limit_response(request.user)
-        try:
+    # Checked again under a lock below; this just avoids fetching a large image
+    # for someone who plainly has no slot for it.
+    if uncompressed and not has_free_slot(request.user):
+        return _uncompressed_limit_response(request.user)
+    # From here on the post uses a copy only the backend can write, so what is
+    # classified below is what gets shown.
+    try:
+        if uncompressed:
             image_url, image_sha256 = store_verified_upload(image_url, image_sha256)
-        except UncompressedImageError as e:
-            return log_and_return_json("make_post", {'error': str(e)}, status=e.status)
-    elif image_url and exceeds_compressed_limit(image_url):
-        return log_and_return_json("make_post", {'error': "The photo is too large."}, status=400)
+        elif image_url:
+            image_url = store_compressed_upload(image_url)
+    except UncompressedImageError as e:
+        return log_and_return_json("make_post", {'error': str(e)}, status=e.status)
 
     # Create the post hidden in the pending state and hand classification to
     # the worker. visible_posts() already shows authors their own hidden posts

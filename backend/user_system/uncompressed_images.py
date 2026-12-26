@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 
 _SHA256_PATTERN = re.compile(r'[0-9a-f]{64}')
 _MB = 1024 * 1024
+_TRY_AGAIN = "Could not check the uploaded photo. Please try again."
 
 
 class UncompressedImageError(Exception):
@@ -62,13 +63,42 @@ def _server_only_key(uploaded_key):
     return f"{uploaded_key.partition('/')[0]}/{uuid.uuid4()}.jpeg"
 
 
+def _fetch_upload(client, key, max_bytes, too_large_message):
+    try:
+        response = client.get_object(Bucket=settings.AWS_STORAGE_BUCKET_NAME, Key=key)
+        # Never pull an oversized object into memory just to refuse it.
+        if response['ContentLength'] <= max_bytes:
+            return response['Body'].read()
+    except Exception:
+        logger.exception("Could not fetch the upload for key=%s", key)
+        raise UncompressedImageError(_TRY_AGAIN, status=503)
+    raise UncompressedImageError(too_large_message)
+
+
+def _store_checked_copy(client, image_url, key, data):
+    """Store `data`, the checked bytes of the upload at `key`, as a new object
+    and return its URL.
+
+    The author's upload URL works for a few minutes more, so what sits at `key`
+    can still be replaced after the checks. The upload itself is left for
+    cleanup_orphan_images, since a retry needs it.
+    """
+    stored_key = _server_only_key(key)
+    try:
+        # Not copy_object: that raises a different S3 event from an upload, and
+        # the compression Lambda has to run for this object too.
+        client.put_object(Bucket=settings.AWS_STORAGE_BUCKET_NAME, Key=stored_key, Body=data,
+                          ContentType=UPLOAD_CONTENT_TYPE)
+    except Exception:
+        logger.exception("Could not store the checked copy of key=%s", key)
+        raise UncompressedImageError(_TRY_AGAIN, status=503)
+    return image_url.removesuffix(key) + stored_key
+
+
 def store_verified_upload(image_url, claimed_sha256=None):
     """Check an uploaded original and store what was checked.
 
     Returns the URL to use for the post and the SHA-256 of what is stored there.
-    That is a new object: the author's upload URL works for a few minutes more,
-    so what sits at `image_url` can still be replaced after these checks. The
-    upload itself is left for cleanup_orphan_images, since a retry needs it.
 
     The clients strip metadata before hashing and uploading. One that didn't
     must not get a photo's GPS position published, so anything left over is
@@ -76,20 +106,10 @@ def store_verified_upload(image_url, claimed_sha256=None):
     """
     client = _s3_client()
     if client is None:
-        raise UncompressedImageError("Could not check the uploaded photo. Please try again.", status=503)
-    bucket, key = settings.AWS_STORAGE_BUCKET_NAME, image_url_to_key(image_url)
-    try:
-        response = client.get_object(Bucket=bucket, Key=key)
-        size = response['ContentLength']
-        # Never pull an oversized object into memory just to refuse it.
-        data = response['Body'].read() if size <= MAX_UNCOMPRESSED_IMAGE_BYTES else None
-    except Exception:
-        logger.exception("Could not fetch an uncompressed upload for key=%s", key)
-        raise UncompressedImageError("Could not check the uploaded photo. Please try again.", status=503)
-
-    if data is None:
-        raise UncompressedImageError(
-            f"Uncompressed photos can be at most {MAX_UNCOMPRESSED_IMAGE_BYTES // _MB} MB.")
+        raise UncompressedImageError(_TRY_AGAIN, status=503)
+    key = image_url_to_key(image_url)
+    data = _fetch_upload(client, key, MAX_UNCOMPRESSED_IMAGE_BYTES,
+                         f"Uncompressed photos can be at most {MAX_UNCOMPRESSED_IMAGE_BYTES // _MB} MB.")
     if claimed_sha256 is not None and hashlib.sha256(data).hexdigest() != claimed_sha256:
         raise UncompressedImageError("The photo did not upload correctly. Please try again.")
 
@@ -114,28 +134,21 @@ def store_verified_upload(image_url, claimed_sha256=None):
         logger.warning("Uncompressed upload has damaged pixel data: key=%s", key, exc_info=True)
         raise UncompressedImageError("The uploaded photo is damaged.")
 
-    stored_key = _server_only_key(key)
-    try:
-        client.put_object(Bucket=bucket, Key=stored_key, Body=canonical, ContentType=UPLOAD_CONTENT_TYPE)
-    except Exception:
-        logger.exception("Could not store the verified copy of key=%s", key)
-        raise UncompressedImageError("Could not check the uploaded photo. Please try again.", status=503)
-    return image_url.removesuffix(key) + stored_key, hashlib.sha256(canonical).hexdigest()
+    return _store_checked_copy(client, image_url, key, canonical), hashlib.sha256(canonical).hexdigest()
 
 
-def exceeds_compressed_limit(image_url):
-    """Whether an ordinary post's image is bigger than any of our clients would
-    upload, i.e. an original sent without spending a slot on it.
+def store_compressed_upload(image_url):
+    """Store an ordinary post's image where its author can't replace it, and
+    return the URL to use for the post.
 
-    Fails open: this guards a storage allowance, not what gets published, so S3
-    being unreachable is no reason to refuse a post.
+    Refuses one bigger than any of our clients would upload, i.e. an original
+    sent without spending a slot on it. Raises UncompressedImageError.
     """
     client = _s3_client()
     if client is None:
-        return False
-    try:
-        head = client.head_object(Bucket=settings.AWS_STORAGE_BUCKET_NAME, Key=image_url_to_key(image_url))
-        return head['ContentLength'] > MAX_COMPRESSED_IMAGE_BYTES
-    except Exception:
-        logger.warning("Could not check the size of an uploaded image; allowing it.", exc_info=True)
-        return False
+        # Only without AWS credentials (local development and tests), when no
+        # upload URL can have been signed either.
+        return image_url
+    key = image_url_to_key(image_url)
+    data = _fetch_upload(client, key, MAX_COMPRESSED_IMAGE_BYTES, "The photo is too large.")
+    return _store_checked_copy(client, image_url, key, data)

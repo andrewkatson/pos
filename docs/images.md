@@ -131,14 +131,13 @@ someone opens it from the indicator.
   with some left. JFIF, ICC and Adobe blocks are kept only as far as rendering
   needs: embedded thumbnails (which can hold their own EXIF), FlashPix and
   multi-picture data go.
-- **Stored copy.** The post uses a new object the backend writes from the bytes
-  it checked, not the uploaded one, which the author's upload URL can overwrite
-  for a few minutes more. The upload is left to the
-  [sweeper](#post-image-cleanup). If the copy can't be written, the post is
-  refused.
+- **Stored copy.** Every new image post, ordinary or uncompressed, uses a new
+  object the backend writes from the bytes it checked, not the uploaded one,
+  which the author's upload URL can overwrite for a few minutes more. The upload
+  is left to the [sweeper](#post-image-cleanup). If the copy can't be written,
+  the post is refused with a 503.
 - **Ordinary posts** whose image is over 10 MB are refused, so an original can't
-  be stored without using a slot. If S3 can't be reached for that check, the post
-  goes through.
+  be stored without using a slot.
 - **Indicator.** Every post payload carries `is_uncompressed`. Clients show a
   small diamond badge next to the like button: icon only on profile grids, with a
   label elsewhere. On the post itself it opens `original_image_url`.

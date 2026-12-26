@@ -33,8 +33,7 @@ def sha256(data):
 def s3_holding(data, size=None):
     client = MagicMock()
     size = len(data) if size is None else size
-    client.get_object.return_value = {'ContentLength': size, 'Body': io.BytesIO(data)}
-    client.head_object.return_value = {'ContentLength': size}
+    client.get_object.side_effect = lambda **_: {'ContentLength': size, 'Body': io.BytesIO(data)}
     return client
 
 
@@ -109,9 +108,11 @@ class UncompressedImageTests(PositiveOnlySocialTestCase):
                            'did not upload correctly')
 
     def test_oversized_original_is_refused_without_reading_it(self):
-        s3 = s3_holding(self.photo, size=MAX_UNCOMPRESSED_IMAGE_BYTES + 1)
+        body = MagicMock()
+        s3 = MagicMock()
+        s3.get_object.return_value = {'ContentLength': MAX_UNCOMPRESSED_IMAGE_BYTES + 1, 'Body': body}
         self.assertRefused(self.share(s3, uncompressed=True), '25 MB')
-        self.assertEqual(s3.get_object.return_value['Body'].tell(), 0)
+        body.read.assert_not_called()
 
     def test_too_many_pixels_is_refused(self):
         with patch('user_system.uncompressed_images.MAX_UNCOMPRESSED_IMAGE_PIXELS', 31):
@@ -159,10 +160,23 @@ class UncompressedImageTests(PositiveOnlySocialTestCase):
         Post.objects.all().delete()
         self.assertRefused(self.share(s3_holding(self.photo, size=MAX_COMPRESSED_IMAGE_BYTES + 1)), 'too large')
 
-    def test_ordinary_post_survives_a_failed_size_check(self):
-        s3 = MagicMock()
-        s3.head_object.side_effect = RuntimeError('down')
-        self.assertEqual(self.share(s3).status_code, 201)
+    def test_ordinary_post_uses_a_copy_its_author_cannot_replace(self):
+        s3 = s3_holding(self.photo)
+        response = self.share(s3)
+        self.assertEqual(response.status_code, 201)
+        post = Post.objects.get(pk=response.json()[Fields.post_identifier])
+        self.assertEqual(post.image_url, f'https://test-bucket.s3.amazonaws.com/{self.stored_key}')
+        # Read once, so the bytes checked are the bytes stored.
+        s3.get_object.assert_called_once()
+        stored = s3.put_object.call_args.kwargs
+        self.assertEqual((stored['Key'], stored['Body']), (self.stored_key, self.photo))
+
+    def test_ordinary_post_is_refused_if_its_image_cannot_be_copied(self):
+        for call in ('get_object', 'put_object'):
+            with self.subTest(call=call):
+                s3 = s3_holding(self.photo)
+                getattr(s3, call).side_effect = RuntimeError('down')
+                self.assertRefused(self.share(s3), 'try again', status=503)
 
     # --- slots -----------------------------------------------------------
 
