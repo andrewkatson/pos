@@ -109,6 +109,16 @@ class UncompressedImageTests(PositiveOnlySocialTestCase):
     def test_non_jpeg_is_refused(self):
         self.assertRefused(self.share(s3_holding(b'not a jpeg'), uncompressed=True), 'not a valid JPEG')
 
+    def test_damaged_pixel_data_is_refused(self):
+        """The header is fine, so only decoding the photo finds this."""
+        photo = canonicalize_jpeg(make_jpeg())
+        # Point the first component at a quantization table that isn't there.
+        frame = photo.index(b'\xff\xc0')
+        damaged = photo[:frame + 12] + b'\x03' + photo[frame + 13:]
+        self.assertEqual(Image.open(io.BytesIO(damaged)).size, Image.open(io.BytesIO(photo)).size)
+        self.assertRefused(self.share(s3_holding(damaged), uncompressed=True), 'damaged')
+        self.assertEqual(self.share(s3_holding(photo), uncompressed=True).status_code, 201)
+
     def test_unreachable_storage_refuses_an_uncompressed_post(self):
         self.assertRefused(self.share(None, uncompressed=True), 'try again', status=503)
 
@@ -185,6 +195,17 @@ class UncompressedImageTests(PositiveOnlySocialTestCase):
 
 
 class UncompressedModerationTests(PositiveOnlySocialTestCase):
+
+    @patch.dict(os.environ, {'AWS_ACCESS_KEY_ID': 'k', 'AWS_SECRET_ACCESS_KEY': 's',
+                             'AWS_STORAGE_BUCKET_NAME': 'test-bucket'})
+    def test_cmyk_photo_can_be_sent_to_the_model(self):
+        buffer = io.BytesIO()
+        Image.new('CMYK', (8, 4)).save(buffer, format='JPEG')
+        with patch('user_system.classifiers.image_classifier.boto3.client',
+                   return_value=s3_holding(buffer.getvalue())):
+            image = load_image_from_url('https://test-bucket.s3.amazonaws.com/u/a.jpeg')
+        self.assertEqual(image.mode, 'RGB')
+        self.assertTrue(_image_to_base64_png(image))
 
     @patch.dict(os.environ, {'AWS_ACCESS_KEY_ID': 'k', 'AWS_SECRET_ACCESS_KEY': 's',
                              'AWS_STORAGE_BUCKET_NAME': 'test-bucket'})

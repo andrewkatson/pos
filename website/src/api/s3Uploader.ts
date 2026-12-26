@@ -90,7 +90,7 @@ async function originalJpeg(file: File, maxSizeBytes: number): Promise<Blob> {
   if (isJpeg(data)) {
     return new Blob([stripJpegMetadata(data)], { type: CONTENT_TYPE })
   }
-  const bitmap = await createImageBitmap(file)
+  const bitmap = await decodeImage(file)
   try {
     let blob = await encodeJpeg(bitmap, bitmap.width, bitmap.height, 1)
     for (const quality of [0.95, 0.9]) {
@@ -100,6 +100,15 @@ async function originalJpeg(file: File, maxSizeBytes: number): Promise<Blob> {
     return blob
   } finally {
     bitmap.close()
+  }
+}
+
+/** Browsers differ in what they can read: most can't open HEIC, for one. */
+async function decodeImage(file: File): Promise<ImageBitmap> {
+  try {
+    return await createImageBitmap(file)
+  } catch {
+    throw new Error('This browser can’t open that photo. Try a JPEG or PNG version of it.')
   }
 }
 
@@ -119,7 +128,7 @@ async function sha256Hex(blob: Blob): Promise<string> {
  * untouched — that would leak that metadata. (`originalJpeg` strips it instead.)
  */
 async function compressImage(file: File, maxSizeBytes: number): Promise<Blob> {
-  const bitmap = await createImageBitmap(file)
+  const bitmap = await decodeImage(file)
   try {
     let width = bitmap.width
     let height = bitmap.height

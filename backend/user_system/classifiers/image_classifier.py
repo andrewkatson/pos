@@ -110,6 +110,9 @@ def load_image_from_url(image_url):
     # An uncompressed photo (issue #651) keeps its EXIF orientation instead of
     # having it baked in, so turn it upright: judge what viewers will see.
     image = ImageOps.exif_transpose(image)
+    # It may also still be CMYK, which can't be saved as the PNG models get.
+    if image.mode == 'CMYK':
+        image = image.convert('RGB')
     return image
 
 

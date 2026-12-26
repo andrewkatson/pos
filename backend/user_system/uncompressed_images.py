@@ -85,13 +85,23 @@ def verify_uncompressed_upload(image_url, claimed_sha256=None):
     try:
         canonical = canonicalize_jpeg(data)
         # Only the header is read here, so a huge image costs nothing to refuse.
-        width, height = Image.open(io.BytesIO(canonical)).size
+        image = Image.open(io.BytesIO(canonical))
+        width, height = image.size
     except Exception:
         logger.warning("Uncompressed upload is not a readable JPEG: key=%s", key, exc_info=True)
         raise UncompressedImageError("The uploaded photo is not a valid JPEG.")
     if width * height > MAX_UNCOMPRESSED_IMAGE_PIXELS:
         raise UncompressedImageError(
             f"Uncompressed photos can be at most {MAX_UNCOMPRESSED_IMAGE_PIXELS // 1_000_000} megapixels.")
+    try:
+        # Damaged pixel data would fail in the classifier instead, leaving the
+        # post pending and holding a slot. This reads all of it, but at 1/8
+        # scale so a 50-megapixel photo doesn't take 150 MB of memory.
+        image.draft(None, (max(1, width // 8), max(1, height // 8)))
+        image.load()
+    except Exception:
+        logger.warning("Uncompressed upload has damaged pixel data: key=%s", key, exc_info=True)
+        raise UncompressedImageError("The uploaded photo is damaged.")
 
     if canonical != data:
         try:

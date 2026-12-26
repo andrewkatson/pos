@@ -118,12 +118,14 @@ someone opens it from the indicator.
 - **Posting.** The Image composer has a "Keep uncompressed" switch, shown once
   the quota is known and disabled when no slot is left. It sends
   `uncompressed: true` to `POST /posts/create/`. The backend fetches the upload
-  and refuses it if it is over 25 MB or 50 megapixels, is not a readable JPEG, or
+  and refuses it if it is over 25 MB or 50 megapixels, is not an intact JPEG, or
   doesn't match the hash the client sent. The slot check is repeated with the
   author's row locked, so simultaneous posts can't overrun the limit.
 - **Formats.** A JPEG keeps its exact image data. Anything else (HEIC, PNG) is
   converted to a full-resolution JPEG at the best quality that fits, because most
-  browsers can't show HEIC.
+  browsers can't show HEIC. The website can only convert what the browser itself
+  can open, so in most browsers a HEIC photo is refused with a message asking for
+  a JPEG or PNG, for ordinary posts too. The apps convert HEIC themselves.
 - **Metadata** is always removed, keeping only the orientation. Clients strip it
   before uploading, and the backend strips and rewrites anything that arrives
   with some left. If that rewrite fails, the post is refused.
@@ -135,8 +137,8 @@ someone opens it from the indicator.
   label elsewhere. On the post itself it opens `original_image_url`.
 
 Moderation is the same as for any other post. Because these photos keep their
-orientation tag, the classifier turns an image upright before judging it, and
-scales anything over 4096px down before sending it to a model.
+orientation tag, the classifier turns an image upright before judging it,
+converts CMYK to RGB, and scales anything over 4096px down before sending it to a model.
 
 ### Photo hashes
 

@@ -49,3 +49,10 @@ test('a photo that cannot be stripped is never sent uncompressed', async () => {
   await expect(uploadPostImage(broken, 100)).rejects.toThrow()
   expect(put).not.toHaveBeenCalled()
 })
+
+test.each([undefined, 100])('a photo the browser cannot read says so (limit %s)', async limit => {
+  vi.stubGlobal('createImageBitmap', vi.fn().mockRejectedValue(new Error('InvalidStateError')))
+  const heic = new File([new Uint8Array([0, 0, 0, 24])], 'a.heic', { type: 'image/heic' })
+  await expect(uploadPostImage(heic, limit)).rejects.toThrow(/JPEG or PNG/)
+  expect(put).not.toHaveBeenCalled()
+})

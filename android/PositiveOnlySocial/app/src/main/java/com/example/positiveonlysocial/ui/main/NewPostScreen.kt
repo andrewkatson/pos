@@ -18,6 +18,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
@@ -291,9 +293,17 @@ fun NewPostScreen(
             }
 
             uncompressedQuota?.takeIf { isImagePost }?.let { quota ->
+                val canChange = !isLoading && quota.remaining > 0
+                // The whole row is the switch, so TalkBack reads its label.
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .toggleable(
+                            value = uncompressed,
+                            enabled = canChange,
+                            role = Role.Switch,
+                            onValueChange = { keepUncompressed = it }
+                        )
                         .testTag("KeepUncompressedToggle"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -312,8 +322,8 @@ fun NewPostScreen(
                     }
                     Switch(
                         checked = uncompressed,
-                        onCheckedChange = { keepUncompressed = it },
-                        enabled = !isLoading && quota.remaining > 0
+                        onCheckedChange = null,
+                        enabled = canChange
                     )
                 }
             }
