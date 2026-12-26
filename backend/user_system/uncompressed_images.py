@@ -15,6 +15,7 @@ import hashlib
 import io
 import logging
 import re
+import uuid
 
 from django.conf import settings
 from PIL import Image
@@ -56,12 +57,22 @@ def has_free_slot(user):
     return uncompressed_images_used(user) < user.uncompressed_image_limit
 
 
-def verify_uncompressed_upload(image_url, claimed_sha256=None):
-    """Check an uploaded original and return the SHA-256 of what is stored.
+def _server_only_key(uploaded_key):
+    """A new key beside `uploaded_key` that no upload URL was ever signed for."""
+    return f"{uploaded_key.partition('/')[0]}/{uuid.uuid4()}.jpeg"
+
+
+def store_verified_upload(image_url, claimed_sha256=None):
+    """Check an uploaded original and store what was checked.
+
+    Returns the URL to use for the post and the SHA-256 of what is stored there.
+    That is a new object: the author's upload URL works for a few minutes more,
+    so what sits at `image_url` can still be replaced after these checks. The
+    upload itself is left for cleanup_orphan_images, since a retry needs it.
 
     The clients strip metadata before hashing and uploading. One that didn't
     must not get a photo's GPS position published, so anything left over is
-    stripped here and the object rewritten. Raises UncompressedImageError.
+    stripped here. Raises UncompressedImageError.
     """
     client = _s3_client()
     if client is None:
@@ -103,13 +114,13 @@ def verify_uncompressed_upload(image_url, claimed_sha256=None):
         logger.warning("Uncompressed upload has damaged pixel data: key=%s", key, exc_info=True)
         raise UncompressedImageError("The uploaded photo is damaged.")
 
-    if canonical != data:
-        try:
-            client.put_object(Bucket=bucket, Key=key, Body=canonical, ContentType=UPLOAD_CONTENT_TYPE)
-        except Exception:
-            logger.exception("Could not strip metadata from an uncompressed upload for key=%s", key)
-            raise UncompressedImageError("Could not check the uploaded photo. Please try again.", status=503)
-    return hashlib.sha256(canonical).hexdigest()
+    stored_key = _server_only_key(key)
+    try:
+        client.put_object(Bucket=bucket, Key=stored_key, Body=canonical, ContentType=UPLOAD_CONTENT_TYPE)
+    except Exception:
+        logger.exception("Could not store the verified copy of key=%s", key)
+        raise UncompressedImageError("Could not check the uploaded photo. Please try again.", status=503)
+    return image_url.removesuffix(key) + stored_key, hashlib.sha256(canonical).hexdigest()
 
 
 def exceeds_compressed_limit(image_url):

@@ -13,8 +13,6 @@ import java.security.MessageDigest
  */
 object JpegMetadata {
 
-    // JFIF, ICC color profile and Adobe transform: needed to render correctly.
-    private val keptAppMarkers = setOf(0xE0, 0xE2, 0xEE)
     private const val ORIENTATION_TAG = 0x0112
 
     fun isJpeg(data: ByteArray): Boolean = data.size >= 2 && data.u8(0) == 0xFF && data.u8(1) == 0xD8
@@ -31,7 +29,8 @@ object JpegMetadata {
      */
     fun strip(data: ByteArray): ByteArray {
         require(isJpeg(data)) { "Not a JPEG" }
-        val kept = mutableListOf<IntRange>()
+        val body = ByteArrayOutputStream(data.size)
+        fun keep(range: IntRange) = body.write(data, range.first, range.last - range.first + 1)
         var orientation: Int? = null
         var ended = false
         var i = 2
@@ -40,16 +39,16 @@ object JpegMetadata {
             val marker = data.u8(i + 1)
             when (marker) {
                 0xFF -> { // fill byte
-                    kept.add(i..i)
+                    keep(i..i)
                     i += 1
                 }
                 0xD8 -> throw IllegalArgumentException("Malformed JPEG")
                 0xD9 -> {
-                    kept.add(i..i + 1)
+                    keep(i..i + 1)
                     ended = true
                 }
                 0x01, in 0xD0..0xD7 -> {
-                    kept.add(i..i + 1)
+                    keep(i..i + 1)
                     i += 2
                 }
                 else -> {
@@ -61,15 +60,16 @@ object JpegMetadata {
                     if (marker == 0xE1 && orientation == null) {
                         orientation = readOrientation(data.sliceArray(segment))
                     }
-                    val isMetadata = (marker in 0xE0..0xEF && marker !in keptAppMarkers) || marker == 0xFE
-                    if (!isMetadata) {
-                        kept.add(segment)
+                    if (marker in 0xE0..0xEF) {
+                        keptAppSegment(data.sliceArray(segment))?.let { body.write(it) }
+                    } else if (marker != 0xFE) {
+                        keep(segment)
                         if (marker == 0xDA) {
                             // Image data runs until a marker that is neither a
                             // stuffed zero, fill nor a restart.
                             val start = i
                             while (i < data.size - 1 && !startsMarker(data, i)) i += 1
-                            kept.add(start until i)
+                            if (i > start) keep(start until i)
                         }
                     }
                 }
@@ -77,11 +77,33 @@ object JpegMetadata {
         }
         require(ended) { "Malformed JPEG" }
 
-        val out = ByteArrayOutputStream(data.size)
+        val out = ByteArrayOutputStream(body.size() + 38)
         out.write(byteArrayOf(0xFF.toByte(), 0xD8.toByte()))
         orientation?.let { out.write(orientationSegment(it)) }
-        kept.forEach { out.write(data, it.first, it.last - it.first + 1) }
+        body.writeTo(out)
         return out.toByteArray()
+    }
+
+    /**
+     * What to keep of an APPn segment, or null for nothing: a JFIF header
+     * without its thumbnail, an ICC color profile and the Adobe color
+     * transform. The same markers also carry thumbnails with their own EXIF and
+     * other private data.
+     */
+    private fun keptAppSegment(segment: ByteArray): ByteArray? {
+        val payload = segment.drop(4)
+        fun startsWith(name: String) = payload.take(name.length) == name.map { it.code.toByte() }
+        fun header(marker: Int, length: Int) = listOf(0xFF, marker, 0x00, length).map { it.toByte() }
+        return when (segment.u8(1)) {
+            0xE0 -> if (startsWith("JFIF\u0000") && payload.size >= 14) {
+                (header(0xE0, 0x10) + payload.take(12) + listOf<Byte>(0, 0)).toByteArray()
+            } else null
+            0xE2 -> segment.takeIf { startsWith("ICC_PROFILE\u0000") }
+            0xEE -> if (startsWith("Adobe") && payload.size >= 12) {
+                (header(0xEE, 0x0E) + payload.take(12)).toByteArray()
+            } else null
+            else -> null
+        }
     }
 
     private fun startsMarker(data: ByteArray, i: Int): Boolean {

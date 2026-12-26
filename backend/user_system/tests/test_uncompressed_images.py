@@ -4,6 +4,7 @@ import io
 import os
 from unittest.mock import MagicMock, patch
 
+from django.test import SimpleTestCase
 from django.urls import reverse
 from PIL import Image
 
@@ -18,8 +19,10 @@ from ..constants import (
 )
 from ..image_metadata import canonicalize_jpeg
 from ..models import Post
+from ..uncompressed_images import _server_only_key
 from ..views import get_user_with_username
 
+SERVER_ONLY_KEY = 'user_system.uncompressed_images._server_only_key'
 S3_CLIENT = 'user_system.uncompressed_images._s3_client'
 
 
@@ -44,6 +47,11 @@ class UncompressedImageTests(PositiveOnlySocialTestCase):
         self.header = {'HTTP_AUTHORIZATION': f'Bearer {self.session_management_token}'}
         self.image_url = f'https://test-bucket.s3.amazonaws.com/{self.user.id}/{POSITIVE_IMAGE_FILENAME}'
         self.photo = canonicalize_jpeg(make_jpeg())
+        # The test classifier judges an image by its file name.
+        self.stored_key = f'{self.user.id}/stored-{POSITIVE_IMAGE_FILENAME}'
+        patcher = patch(SERVER_ONLY_KEY, return_value=self.stored_key)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def share(self, s3, **fields):
         data = {'image_url': self.image_url, 'caption': POSITIVE_TEXT, **fields}
@@ -71,7 +79,10 @@ class UncompressedImageTests(PositiveOnlySocialTestCase):
         post = Post.objects.get(pk=response.json()[Fields.post_identifier])
         self.assertTrue(post.is_uncompressed)
         self.assertEqual(post.image_sha256, sha256(self.photo))
-        s3.put_object.assert_not_called()
+        # The post uses a copy the author holds no upload URL for.
+        self.assertEqual(post.image_url, f'https://test-bucket.s3.amazonaws.com/{self.stored_key}')
+        self.assertEqual(s3.put_object.call_args.kwargs['Key'], self.stored_key)
+        self.assertEqual(s3.put_object.call_args.kwargs['Body'], self.photo)
 
         details = self.client.get(reverse('get_post_details', args=[post.pk]), **self.header).json()
         self.assertIs(details[Fields.is_uncompressed], True)
@@ -88,8 +99,8 @@ class UncompressedImageTests(PositiveOnlySocialTestCase):
         self.assertEqual(pixels(stored), pixels(dirty))
         self.assertEqual(Post.objects.get(pk=response.json()[Fields.post_identifier]).image_sha256, sha256(stored))
 
-    def test_metadata_that_cannot_be_stripped_refuses_the_post(self):
-        s3 = s3_holding(make_jpeg(make='SpyCam'))
+    def test_photo_that_cannot_be_stored_refuses_the_post(self):
+        s3 = s3_holding(self.photo)
         s3.put_object.side_effect = RuntimeError('denied')
         self.assertRefused(self.share(s3, uncompressed=True), 'try again', status=503)
 
@@ -184,14 +195,22 @@ class UncompressedImageTests(PositiveOnlySocialTestCase):
         """The limit is re-read once the author's row is locked."""
         self.user.uncompressed_image_limit = 1
         self.user.save()
-        with patch('user_system.views.verify_uncompressed_upload',
-                   side_effect=lambda *a: self.hold_slots(1) or 'a' * 64):
+        with patch('user_system.views.store_verified_upload',
+                   side_effect=lambda url, _: self.hold_slots(1) or (url, 'a' * 64)):
             self.assertRefused(self.share(s3_holding(self.photo), uncompressed=True), 'all 1')
 
     def test_only_posts_that_still_have_their_image_hold_a_slot(self):
         self.hold_slots(1, hidden=True, hidden_reason=HIDDEN_REASON_CLASSIFIER)
         self.hold_slots(1, hidden=True, hidden_reason=HIDDEN_REASON_CLASSIFIER_FINAL)
         self.assertEqual(self.quota()[Fields.uncompressed_images_used], 1)
+
+
+class ServerOnlyKeyTests(SimpleTestCase):
+
+    def test_key_is_new_each_time_and_stays_with_the_author(self):
+        first, second = _server_only_key('u1/a.jpeg'), _server_only_key('u1/a.jpeg')
+        self.assertRegex(first, r'^u1/[0-9a-f-]{36}\.jpeg$')
+        self.assertEqual(len({first, second, 'u1/a.jpeg'}), 3)
 
 
 class UncompressedModerationTests(PositiveOnlySocialTestCase):

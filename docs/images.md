@@ -127,8 +127,15 @@ someone opens it from the indicator.
   can open, so in most browsers a HEIC photo is refused with a message asking for
   a JPEG or PNG, for ordinary posts too. The apps convert HEIC themselves.
 - **Metadata** is always removed, keeping only the orientation. Clients strip it
-  before uploading, and the backend strips and rewrites anything that arrives
-  with some left. If that rewrite fails, the post is refused.
+  before uploading, and the backend strips anything that arrives
+  with some left. JFIF, ICC and Adobe blocks are kept only as far as rendering
+  needs: embedded thumbnails (which can hold their own EXIF), FlashPix and
+  multi-picture data go.
+- **Stored copy.** The post uses a new object the backend writes from the bytes
+  it checked, not the uploaded one, which the author's upload URL can overwrite
+  for a few minutes more. The upload is left to the
+  [sweeper](#post-image-cleanup). If the copy can't be written, the post is
+  refused.
 - **Ordinary posts** whose image is over 10 MB are refused, so an original can't
   be stored without using a slot. If S3 can't be reached for that check, the post
   goes through.
@@ -182,8 +189,8 @@ without EXIF, so the compressed bucket is metadata-free too.
 Images uploaded before clients stripped metadata can be cleaned in place with
 the `strip_image_metadata` management command. It sweeps both buckets and
 rewrites, losslessly (pixel data is copied verbatim, never re-encoded), any
-JPEG that carries metadata: EXIF/XMP, IPTC, comments, and post-EOI trailers
-are dropped, keeping only the EXIF Orientation tag so old photos — whose
+JPEG that carries metadata: EXIF/XMP, IPTC, comments, embedded thumbnails and
+post-EOI trailers are dropped, keeping only the EXIF Orientation tag so old photos — whose
 pixels were never rotated upright by a client — still display correctly.
 Already-clean objects are left untouched, so re-running it is cheap and safe.
 Use `--dry-run` to preview. It needs the backend's AWS credentials with

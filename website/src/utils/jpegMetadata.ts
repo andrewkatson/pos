@@ -3,8 +3,6 @@
 // result is hashed, and the hash only identifies a photo if every client and
 // the server produce identical bytes for it. Change all four together.
 
-/** JFIF, ICC color profile and Adobe transform: needed to render correctly. */
-const KEPT_APP_MARKERS = new Set([0xe0, 0xe2, 0xee])
 const ORIENTATION_TAG = 0x0112
 
 export function isJpeg(data: Uint8Array): boolean {
@@ -32,6 +30,29 @@ function readOrientation(segment: Uint8Array): number | null {
     }
   }
   return null
+}
+
+/**
+ * What to keep of an APPn segment, or null for nothing: a JFIF header without
+ * its thumbnail, an ICC color profile and the Adobe color transform. The same
+ * markers also carry thumbnails with their own EXIF and other private data.
+ */
+function keptAppSegment(segment: Uint8Array): Uint8Array | null {
+  const payload = segment.subarray(4)
+  const startsWith = (name: string) =>
+    String.fromCharCode(...payload.subarray(0, name.length)) === name
+  switch (segment[1]) {
+    case 0xe0:
+      if (!startsWith('JFIF\0') || payload.length < 14) return null
+      return Uint8Array.of(0xff, 0xe0, 0x00, 0x10, ...payload.subarray(0, 12), 0, 0)
+    case 0xe2:
+      return startsWith('ICC_PROFILE\0') ? segment : null
+    case 0xee:
+      if (!startsWith('Adobe') || payload.length < 12) return null
+      return Uint8Array.of(0xff, 0xee, 0x00, 0x0e, ...payload.subarray(0, 12))
+    default:
+      return null
+  }
 }
 
 /** An APP1 segment whose EXIF block holds nothing but the orientation. */
@@ -76,9 +97,12 @@ export function stripJpegMetadata(data: Uint8Array): Uint8Array<ArrayBuffer> {
       const segment = data.subarray(i, i + 2 + length)
       i += 2 + length
       if (marker === 0xe1) orientation ??= readOrientation(segment)
-      const isMetadata =
-        (marker >= 0xe0 && marker <= 0xef && !KEPT_APP_MARKERS.has(marker)) || marker === 0xfe
-      if (isMetadata) continue
+      if (marker === 0xfe) continue
+      if (marker >= 0xe0 && marker <= 0xef) {
+        const app = keptAppSegment(segment)
+        if (app) kept.push(app)
+        continue
+      }
       kept.push(segment)
       if (marker === 0xda) {
         // Image data runs until a marker that is neither a stuffed zero, fill

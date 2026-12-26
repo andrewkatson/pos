@@ -40,9 +40,6 @@ enum OriginalPhoto {
 
     // MARK: - Metadata
 
-    /// JFIF, ICC color profile and Adobe transform: needed to render correctly.
-    private static let keptAppMarkers: Set<UInt8> = [0xE0, 0xE2, 0xEE]
-
     /// Returns the JPEG without its metadata (EXIF, GPS, comments, trailing
     /// data), keeping only the orientation. The image data is copied untouched.
     /// Throws if the file can't be parsed, so nothing unstripped is let through.
@@ -56,7 +53,7 @@ enum OriginalPhoto {
         let malformed = ImageUploadError.imageProcessingFailed
         guard isJPEG(data) else { throw malformed }
 
-        var kept: [Range<Int>] = []
+        var kept: [ArraySlice<UInt8>] = []
         var orientation: UInt8?
         var ended = false
         var i = 2
@@ -65,15 +62,15 @@ enum OriginalPhoto {
             let marker = bytes[i + 1]
             switch marker {
             case 0xFF: // fill byte
-                kept.append(i..<i + 1)
+                kept.append(bytes[i..<i + 1])
                 i += 1
             case 0xD8:
                 throw malformed
             case 0xD9:
-                kept.append(i..<i + 2)
+                kept.append(bytes[i..<i + 2])
                 ended = true
             case 0x01, 0xD0...0xD7:
-                kept.append(i..<i + 2)
+                kept.append(bytes[i..<i + 2])
                 i += 2
             default:
                 guard i + 4 <= count else { throw malformed }
@@ -84,9 +81,12 @@ enum OriginalPhoto {
                 if marker == 0xE1, orientation == nil {
                     orientation = readOrientation(Array(bytes[segment]))
                 }
-                let isApp = (0xE0...0xEF).contains(marker)
-                if (isApp && !keptAppMarkers.contains(marker)) || marker == 0xFE { continue }
-                kept.append(segment)
+                if marker == 0xFE { continue }
+                if (0xE0...0xEF).contains(marker) {
+                    kept.append(keptAppSegment(bytes[segment]))
+                    continue
+                }
+                kept.append(bytes[segment])
                 if marker == 0xDA {
                     // Image data runs until a marker that is neither a stuffed
                     // zero, fill nor a restart.
@@ -96,7 +96,7 @@ enum OriginalPhoto {
                         if bytes[i] == 0xFF, next != 0x00, next != 0xFF, !(0xD0...0xD7).contains(next) { break }
                         i += 1
                     }
-                    kept.append(start..<i)
+                    kept.append(bytes[start..<i])
                 }
             }
         }
@@ -104,8 +104,27 @@ enum OriginalPhoto {
 
         var out = Data([0xFF, 0xD8])
         if let orientation { out.append(contentsOf: orientationSegment(orientation)) }
-        for range in kept { out.append(contentsOf: bytes[range]) }
+        for part in kept { out.append(contentsOf: part) }
         return out
+    }
+
+    /// What to keep of an APPn segment, possibly nothing: a JFIF header without
+    /// its thumbnail, an ICC color profile and the Adobe color transform. The
+    /// same markers also carry thumbnails with their own EXIF and other private
+    /// data.
+    private static func keptAppSegment(_ segment: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
+        let marker = segment[segment.startIndex + 1]
+        let payload = segment.dropFirst(4)
+        switch marker {
+        case 0xE0 where payload.starts(with: "JFIF\0".utf8) && payload.count >= 14:
+            return [0xFF, 0xE0, 0x00, 0x10] + payload.prefix(12) + [0, 0]
+        case 0xE2 where payload.starts(with: "ICC_PROFILE\0".utf8):
+            return segment
+        case 0xEE where payload.starts(with: "Adobe".utf8) && payload.count >= 12:
+            return [0xFF, 0xEE, 0x00, 0x0E] + payload.prefix(12)
+        default:
+            return []
+        }
     }
 
     /// The orientation (2-8) held in an APP1 segment, or nil if it has none.

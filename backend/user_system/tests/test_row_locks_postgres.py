@@ -301,7 +301,7 @@ class RowLockOrderTests(PositiveOnlySocialTransactionTestCase):
                 data={Fields.image_url: image_url, Fields.caption: POSITIVE_TEXT, Fields.uncompressed: True},
                 content_type='application/json', **self.author_header)
 
-        with patch('user_system.views.verify_uncompressed_upload', return_value='a' * 64):
+        with patch('user_system.views.store_verified_upload', return_value=(image_url, 'a' * 64)):
             first, second = self._run_second_while_first_holds_lock(share, USER_ROW_LOCK, share)
         self.assertEqual((first.status_code, second.status_code), (201, 400))
         self.assertEqual(author.post_set.filter(is_uncompressed=True).count(), 1)

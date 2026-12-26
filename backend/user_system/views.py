@@ -76,7 +76,7 @@ from .s3 import delete_image, generate_presigned_upload, image_url_to_key, is_so
     strip_query_and_fragment
 from .tags import set_post_tags
 from .uncompressed_images import UncompressedImageError, exceeds_compressed_limit, has_free_slot, \
-    is_valid_sha256, uncompressed_images_used, verify_uncompressed_upload
+    is_valid_sha256, store_verified_upload, uncompressed_images_used
 from .visibility import audience_admits, can_view_post, in_same_age_band, privacy_admits, \
     searchable_users, searchable_users_q, \
     visible_comment_threads, visible_comments, visible_posts, PUBLIC_VIEWER
@@ -2821,7 +2821,7 @@ def make_post(request):
         if not has_free_slot(request.user):
             return _uncompressed_limit_response(request.user)
         try:
-            image_sha256 = verify_uncompressed_upload(image_url, image_sha256)
+            image_url, image_sha256 = store_verified_upload(image_url, image_sha256)
         except UncompressedImageError as e:
             return log_and_return_json("make_post", {'error': str(e)}, status=e.status)
     elif image_url and exceeds_compressed_limit(image_url):
