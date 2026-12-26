@@ -16,6 +16,7 @@ import { CaptionText } from '../components/CaptionText'
 import Avatar from '../components/Avatar'
 import AuthorMood from '../components/AuthorMood'
 import AudienceBadge from '../components/AudienceBadge'
+import UncompressedBadge from '../components/UncompressedBadge'
 import AnchoredMenu, { AnchoredMenuItem } from '../components/AnchoredMenu'
 import { anchorFrom, type MenuAnchor } from '../components/menuAnchor'
 import FormattedText from '../components/FormattedText'
@@ -875,6 +876,7 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
           ) : (
             <span className="detail-likes">{postLikeCount} likes</span>
           )}
+          {post.is_uncompressed && <UncompressedBadge href={post.original_image_url} />}
           {/* Who can see this post, shown to its author only (issue #518). */}
           {isOwnPost && <AudienceBadge audience={post.audience} />}
           {postReported && (

@@ -108,6 +108,9 @@ struct PostDetailView: View {
                                     .font(.headline)
                                     .accessibilityIdentifier("PostLikesText")
                             }
+                            if post.isUncompressed {
+                                UncompressedBadgeView(originalURL: post.originalImageURL.flatMap { URL(string: $0) })
+                            }
                             // Who can see this post, shown to its author only
                             // (issue #518).
                             if viewModel.isOwnPost {

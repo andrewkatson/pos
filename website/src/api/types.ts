@@ -276,6 +276,13 @@ export interface ChangePasswordRequest {
   new_password: string
 }
 
+/** The caller's uncompressed photo allowance (issue #651). */
+export interface UncompressedQuota {
+  uncompressed_images_used: number
+  uncompressed_image_limit: number
+  max_uncompressed_image_bytes: number
+}
+
 export interface CreateUploadUrlResponse {
   /** Short-lived presigned S3 PUT URL to send the JPEG bytes to. */
   upload_url: string
@@ -348,6 +355,12 @@ export interface CreatePostRequest {
   /** Turn off commenting on this post from the moment it's created (issue
    * #492). Omitted/false means comments are allowed, matching prior clients. */
   comments_disabled?: boolean
+  /** The uploaded photo is an uncompressed original (issue #651); uses one of
+   * the author's slots. */
+  uncompressed?: boolean
+  /** SHA-256 (hex) of the original photo without its metadata, so it can be
+   * recognized if uploaded again later (issue #651). */
+  image_sha256?: string
 }
 
 /**
@@ -514,6 +527,9 @@ export interface FeedPost extends AuthorAvatarFields {
    * instead of a grey square. Null for text-only posts and until the async
    * classification worker has computed it; older responses omit it. */
   image_blurhash?: string | null
+  /** Whether the photo was kept uncompressed (issue #651), in which case
+   * `original_image_url` is the author's original. Older responses omit it. */
+  is_uncompressed?: boolean
   author_username: string
   caption: string
   /** Hashtags parsed from the caption (issue #379), normalized to lowercase and
@@ -580,6 +596,9 @@ export interface PostDetails extends AuthorAvatarFields {
   /** A BlurHash string decoded into a blurred preview shown while the image
    * loads (issue #387; see `FeedPost.image_blurhash`). */
   image_blurhash?: string | null
+  /** Whether the photo was kept uncompressed (issue #651), in which case
+   * `original_image_url` is the author's original. Older responses omit it. */
+  is_uncompressed?: boolean
   caption: string
   /** ISO-8601 timestamp of when the post was created. The backend column is
    * nullable, so this can be null; older responses that predate the field

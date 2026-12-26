@@ -47,6 +47,7 @@ import type {
   CreatePostRequest,
   CreatePostResponse,
   CreateUploadUrlResponse,
+  UncompressedQuota,
   CurrentUser,
   DisableTotpRequest,
   DisableTotpResponse,
@@ -265,6 +266,8 @@ interface PostMock {
   /** Whether the author has turned off commenting on this post (issue #492),
    * either at creation or afterward via lockComments/unlockComments. */
   commentsDisabled: boolean
+  /** Whether the photo was kept uncompressed (issue #651). */
+  isUncompressed: boolean
   /** Public reason code recorded by the (stubbed) async classifier (#282). */
   reasonCode: string | null
   likes: Set<string>
@@ -1109,8 +1112,23 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     return { upload_url: `${imageUrl}?X-Amz-Signature=stub`, image_url: imageUrl }
   }
 
+  async getUncompressedQuota(): Promise<UncompressedQuota> {
+    const user = this.requireUser()
+    return {
+      uncompressed_images_used: this.posts.filter(p => p.authorId === user.id && p.isUncompressed).length,
+      uncompressed_image_limit: 25,
+      max_uncompressed_image_bytes: 25 * 1024 * 1024,
+    }
+  }
+
   async createPost(body: CreatePostRequest): Promise<CreatePostResponse> {
     const user = this.requireUser()
+    if (body.uncompressed) {
+      const quota = await this.getUncompressedQuota()
+      if (quota.uncompressed_images_used >= quota.uncompressed_image_limit) {
+        throw new ApiError(400, 'You are already using all 25 of your uncompressed photos. Delete one to free it up, or share this photo compressed.')
+      }
+    }
     // Stub pre-filter, mirroring the backend's cheap inline check (#282): a
     // blatant hit is rejected immediately and the post is never created.
     if (body.caption.includes('negative')) {
@@ -1129,6 +1147,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       hiddenReason: 'pending_classification',
       audience: body.audience ?? 'public',
       commentsDisabled: body.comments_disabled ?? false,
+      isUncompressed: body.uncompressed ?? false,
       reasonCode: null,
       likes: new Set(),
       reports: new Map(),
@@ -1400,6 +1419,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       // Mirrors the backend: the full-resolution original, used as a client-side
       // fallback when the compressed image isn't available yet (issues #252/#254).
       original_image_url: post.imageUrl,
+      is_uncompressed: post.isUncompressed,
       author_username: author ? author.username : '',
       caption: post.caption,
       edited_time: post.editedTime ? new Date(post.editedTime).toISOString() : null,
@@ -1637,6 +1657,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       post_identifier: post.postIdentifier,
       image_url: post.imageUrl,
       original_image_url: post.imageUrl,
+      is_uncompressed: post.isUncompressed,
       caption: post.caption,
       caption_font: post.captionFont,
       background_color: post.backgroundColor,
@@ -1720,6 +1741,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       post_identifier: post.postIdentifier,
       image_url: post.imageUrl,
       original_image_url: post.imageUrl,
+      is_uncompressed: post.isUncompressed,
       caption: post.caption,
       caption_font: post.captionFont,
       background_color: post.backgroundColor,
@@ -1798,6 +1820,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
         post_identifier: post.postIdentifier,
         image_url: post.imageUrl,
         original_image_url: post.imageUrl,
+      is_uncompressed: post.isUncompressed,
         author_username: author ? author.username : '',
         caption: post.caption,
         audience: post.audience,

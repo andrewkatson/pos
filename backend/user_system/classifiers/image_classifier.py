@@ -2,7 +2,7 @@ import os
 import boto3
 import logging
 from botocore.config import Config
-from PIL import Image
+from PIL import Image, ImageOps
 from io import BytesIO
 from urllib.parse import urlparse
 from .classifier_constants import (
@@ -107,6 +107,9 @@ def load_image_from_url(image_url):
     image_data = response['Body'].read()
     image = Image.open(BytesIO(image_data))
     logger.debug("PIL image opened — size=%s mode=%s", image.size, image.mode)
+    # An uncompressed photo (issue #651) keeps its EXIF orientation instead of
+    # having it baked in, so turn it upright: judge what viewers will see.
+    image = ImageOps.exif_transpose(image)
     return image
 
 

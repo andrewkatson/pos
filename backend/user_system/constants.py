@@ -418,6 +418,8 @@ class Params:
     enabled = "ENABLED"
     id_token = "ID_TOKEN"
     comments_disabled = "COMMENTS_DISABLED"
+    uncompressed = "UNCOMPRESSED"
+    image_sha256 = "IMAGE_SHA256"
 
 class Fields:
     is_adult = 'is_adult'
@@ -433,6 +435,14 @@ class Fields:
     # classification worker has computed it.
     image_blurhash = "image_blurhash"
     upload_url = "upload_url"
+    # Uncompressed post images (issue #651). `uncompressed` asks for one when
+    # posting; `is_uncompressed` marks one in every post payload.
+    uncompressed = "uncompressed"
+    is_uncompressed = "is_uncompressed"
+    image_sha256 = "image_sha256"
+    uncompressed_images_used = "uncompressed_images_used"
+    uncompressed_image_limit = "uncompressed_image_limit"
+    max_uncompressed_image_bytes = "max_uncompressed_image_bytes"
     # A user's own profile photo (the approved, live one) and, for the owner,
     # the pending/rejected state of a photo still under async review.
     profile_image_url = "profile_image_url"
@@ -640,6 +650,16 @@ MAX_CAPTION_LENGTH = 125
 MAX_COMMENT_LENGTH = 500
 MAX_APPEAL_REASON_LENGTH = 1000
 MAX_BIO_LENGTH = 500
+
+# Uncompressed post images (issue #651). How many an account may hold at once
+# unless its own `uncompressed_image_limit` says otherwise, and how large one
+# may be. The pixel cap leaves room for a 48 MP phone photo while keeping what
+# the workers have to decode bounded.
+DEFAULT_UNCOMPRESSED_IMAGE_LIMIT = 25
+MAX_UNCOMPRESSED_IMAGE_BYTES = 25 * 1024 * 1024
+MAX_UNCOMPRESSED_IMAGE_PIXELS = 50_000_000
+# What every client compresses an ordinary post image down to before uploading.
+MAX_COMPRESSED_IMAGE_BYTES = 10 * 1024 * 1024
 
 # Profile "mood" (issue #628): a short line — usually an emoji and a word —
 # shown next to the username on a profile and beside the author's name on

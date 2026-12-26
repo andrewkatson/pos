@@ -1,0 +1,202 @@
+"""Uncompressed post images (issue #651)."""
+import hashlib
+import io
+import os
+from unittest.mock import MagicMock, patch
+
+from django.urls import reverse
+from PIL import Image
+
+from .test_parent_case import PositiveOnlySocialTestCase
+from .test_strip_image_metadata import exif_of, make_jpeg, pixels
+from ..classifiers.classifier_constants import POSITIVE_IMAGE_FILENAME, POSITIVE_TEXT
+from ..classifiers.classifier_utils import _MAX_MODEL_IMAGE_DIMENSION, _image_to_base64_png
+from ..classifiers.image_classifier import load_image_from_url
+from ..constants import (
+    DEFAULT_UNCOMPRESSED_IMAGE_LIMIT, Fields, HIDDEN_REASON_CLASSIFIER, HIDDEN_REASON_CLASSIFIER_FINAL,
+    MAX_COMPRESSED_IMAGE_BYTES, MAX_UNCOMPRESSED_IMAGE_BYTES,
+)
+from ..image_metadata import canonicalize_jpeg
+from ..models import Post
+from ..views import get_user_with_username
+
+S3_CLIENT = 'user_system.uncompressed_images._s3_client'
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def s3_holding(data, size=None):
+    client = MagicMock()
+    size = len(data) if size is None else size
+    client.get_object.return_value = {'ContentLength': size, 'Body': io.BytesIO(data)}
+    client.head_object.return_value = {'ContentLength': size}
+    return client
+
+
+class UncompressedImageTests(PositiveOnlySocialTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.register_user_and_setup_local_fields()
+        self.user = get_user_with_username(self.local_username)
+        self.header = {'HTTP_AUTHORIZATION': f'Bearer {self.session_management_token}'}
+        self.image_url = f'https://test-bucket.s3.amazonaws.com/{self.user.id}/{POSITIVE_IMAGE_FILENAME}'
+        self.photo = canonicalize_jpeg(make_jpeg())
+
+    def share(self, s3, **fields):
+        data = {'image_url': self.image_url, 'caption': POSITIVE_TEXT, **fields}
+        with patch(S3_CLIENT, return_value=s3):
+            return self.client.post(reverse('make_post'), data=data, content_type='application/json', **self.header)
+
+    def hold_slots(self, count, **fields):
+        for _ in range(count):
+            self.user.post_set.create(caption='x', image_url=self.image_url, is_uncompressed=True, **fields)
+
+    def quota(self):
+        return self.client.get(reverse('get_uncompressed_quota'), **self.header).json()
+
+    def assertRefused(self, response, text, status=400):
+        self.assertEqual(response.status_code, status)
+        self.assertIn(text, response.json()['error'])
+        self.assertFalse(Post.objects.filter(caption=POSITIVE_TEXT).exists())
+
+    # --- posting ---------------------------------------------------------
+
+    def test_uncompressed_post_is_marked_and_hashed(self):
+        s3 = s3_holding(self.photo)
+        response = self.share(s3, uncompressed=True, image_sha256=sha256(self.photo))
+        self.assertEqual(response.status_code, 201)
+        post = Post.objects.get(pk=response.json()[Fields.post_identifier])
+        self.assertTrue(post.is_uncompressed)
+        self.assertEqual(post.image_sha256, sha256(self.photo))
+        s3.put_object.assert_not_called()
+
+        details = self.client.get(reverse('get_post_details', args=[post.pk]), **self.header).json()
+        self.assertIs(details[Fields.is_uncompressed], True)
+        self.assertNotIn(Fields.image_sha256, details)
+
+    def test_leftover_metadata_is_stripped_and_the_clean_file_is_hashed(self):
+        dirty = make_jpeg(orientation=6, make='SpyCam', trailer=b'location')
+        s3 = s3_holding(dirty)
+        response = self.share(s3, uncompressed=True, image_sha256=sha256(dirty))
+        self.assertEqual(response.status_code, 201)
+        stored = s3.put_object.call_args.kwargs['Body']
+        self.assertEqual(dict(exif_of(stored)), {0x0112: 6})
+        self.assertNotIn(b'location', stored)
+        self.assertEqual(pixels(stored), pixels(dirty))
+        self.assertEqual(Post.objects.get(pk=response.json()[Fields.post_identifier]).image_sha256, sha256(stored))
+
+    def test_metadata_that_cannot_be_stripped_refuses_the_post(self):
+        s3 = s3_holding(make_jpeg(make='SpyCam'))
+        s3.put_object.side_effect = RuntimeError('denied')
+        self.assertRefused(self.share(s3, uncompressed=True), 'try again', status=503)
+
+    def test_hash_mismatch_is_refused(self):
+        self.assertRefused(self.share(s3_holding(self.photo), uncompressed=True, image_sha256='0' * 64),
+                           'did not upload correctly')
+
+    def test_oversized_original_is_refused_without_reading_it(self):
+        s3 = s3_holding(self.photo, size=MAX_UNCOMPRESSED_IMAGE_BYTES + 1)
+        self.assertRefused(self.share(s3, uncompressed=True), '25 MB')
+        self.assertEqual(s3.get_object.return_value['Body'].tell(), 0)
+
+    def test_too_many_pixels_is_refused(self):
+        with patch('user_system.uncompressed_images.MAX_UNCOMPRESSED_IMAGE_PIXELS', 31):
+            self.assertRefused(self.share(s3_holding(self.photo), uncompressed=True), 'megapixels')
+
+    def test_non_jpeg_is_refused(self):
+        self.assertRefused(self.share(s3_holding(b'not a jpeg'), uncompressed=True), 'not a valid JPEG')
+
+    def test_unreachable_storage_refuses_an_uncompressed_post(self):
+        self.assertRefused(self.share(None, uncompressed=True), 'try again', status=503)
+
+    def test_invalid_fields(self):
+        for fields in ({'uncompressed': 'yes'}, {'image_sha256': 'ABC'}, {'image_sha256': 5},
+                       {'image_sha256': sha256(b'') + '\n'},
+                       {'uncompressed': True, 'image_url': None},
+                       {'image_sha256': sha256(b''), 'image_url': None}):
+            with self.subTest(fields=fields):
+                self.assertRefused(self.share(s3_holding(self.photo), **fields), 'Invalid fields')
+
+    # --- ordinary posts --------------------------------------------------
+
+    def test_ordinary_post_keeps_the_claimed_hash(self):
+        response = self.share(s3_holding(self.photo), image_sha256='a' * 64)
+        post = Post.objects.get(pk=response.json()[Fields.post_identifier])
+        self.assertFalse(post.is_uncompressed)
+        self.assertEqual(post.image_sha256, 'a' * 64)
+
+    def test_ordinary_post_from_an_older_client_has_no_hash(self):
+        response = self.share(s3_holding(self.photo))
+        self.assertEqual(response.status_code, 201)
+        self.assertIsNone(Post.objects.get(pk=response.json()[Fields.post_identifier]).image_sha256)
+
+    def test_original_cannot_be_sent_as_an_ordinary_post(self):
+        self.assertEqual(self.share(s3_holding(self.photo, size=MAX_COMPRESSED_IMAGE_BYTES)).status_code, 201)
+        Post.objects.all().delete()
+        self.assertRefused(self.share(s3_holding(self.photo, size=MAX_COMPRESSED_IMAGE_BYTES + 1)), 'too large')
+
+    def test_ordinary_post_survives_a_failed_size_check(self):
+        s3 = MagicMock()
+        s3.head_object.side_effect = RuntimeError('down')
+        self.assertEqual(self.share(s3).status_code, 201)
+
+    # --- slots -----------------------------------------------------------
+
+    def test_quota_defaults(self):
+        self.assertEqual(self.quota(), {
+            Fields.uncompressed_images_used: 0,
+            Fields.uncompressed_image_limit: DEFAULT_UNCOMPRESSED_IMAGE_LIMIT,
+            Fields.max_uncompressed_image_bytes: MAX_UNCOMPRESSED_IMAGE_BYTES,
+        })
+
+    def test_full_account_is_refused_until_a_post_is_deleted(self):
+        self.hold_slots(DEFAULT_UNCOMPRESSED_IMAGE_LIMIT)
+        s3 = s3_holding(self.photo)
+        self.assertRefused(self.share(s3, uncompressed=True), 'all 25')
+        s3.get_object.assert_not_called()
+        # Ordinary posts are unaffected.
+        self.assertEqual(self.share(s3).status_code, 201)
+
+        held = self.user.post_set.filter(is_uncompressed=True).first()
+        self.client.post(reverse('delete_post', args=[held.pk]), **self.header)
+        self.assertEqual(self.share(s3_holding(self.photo), uncompressed=True).status_code, 201)
+        self.assertEqual(self.quota()[Fields.uncompressed_images_used], DEFAULT_UNCOMPRESSED_IMAGE_LIMIT)
+
+    def test_limit_is_per_account(self):
+        self.user.uncompressed_image_limit = 0
+        self.user.save()
+        self.assertRefused(self.share(s3_holding(self.photo), uncompressed=True), 'all 0')
+
+    def test_slot_taken_while_the_photo_was_being_checked(self):
+        """The limit is re-read once the author's row is locked."""
+        self.user.uncompressed_image_limit = 1
+        self.user.save()
+        with patch('user_system.views.verify_uncompressed_upload',
+                   side_effect=lambda *a: self.hold_slots(1) or 'a' * 64):
+            self.assertRefused(self.share(s3_holding(self.photo), uncompressed=True), 'all 1')
+
+    def test_only_posts_that_still_have_their_image_hold_a_slot(self):
+        self.hold_slots(1, hidden=True, hidden_reason=HIDDEN_REASON_CLASSIFIER)
+        self.hold_slots(1, hidden=True, hidden_reason=HIDDEN_REASON_CLASSIFIER_FINAL)
+        self.assertEqual(self.quota()[Fields.uncompressed_images_used], 1)
+
+
+class UncompressedModerationTests(PositiveOnlySocialTestCase):
+
+    @patch.dict(os.environ, {'AWS_ACCESS_KEY_ID': 'k', 'AWS_SECRET_ACCESS_KEY': 's',
+                             'AWS_STORAGE_BUCKET_NAME': 'test-bucket'})
+    def test_classifier_sees_the_photo_upright(self):
+        with patch('user_system.classifiers.image_classifier.boto3.client',
+                   return_value=s3_holding(make_jpeg(orientation=6))):
+            image = load_image_from_url('https://test-bucket.s3.amazonaws.com/u/a.jpeg')
+        self.assertEqual(image.size, (4, 8))
+
+    def test_huge_photo_is_scaled_down_for_the_model_only(self):
+        big = Image.new('RGB', (_MAX_MODEL_IMAGE_DIMENSION * 2, 10))
+        with patch.object(Image.Image, 'save', autospec=True) as save:
+            _image_to_base64_png(big)
+        self.assertEqual(save.call_args.args[0].size, (_MAX_MODEL_IMAGE_DIMENSION, 5))
+        self.assertEqual(big.size, (_MAX_MODEL_IMAGE_DIMENSION * 2, 10))

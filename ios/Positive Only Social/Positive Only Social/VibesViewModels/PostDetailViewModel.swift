@@ -269,6 +269,7 @@ final class PostDetailViewModel: ObservableObject {
                     reportReason: postFields.report_reason,
                     audience: postFields.audience,
                     commentsDisabled: postFields.comments_disabled ?? false,
+                    isUncompressed: postFields.is_uncompressed ?? false,
                     isEdited: postFields.edited_time != nil,
                     isHidden: postFields.hidden ?? false,
                     editedTime: postFields.edited_time
@@ -412,6 +413,7 @@ final class PostDetailViewModel: ObservableObject {
                 reportReason: post.reportReason,
                 audience: post.audience,
                 commentsDisabled: post.commentsDisabled,
+                isUncompressed: post.isUncompressed,
                 isEdited: post.isEdited,
                 isHidden: post.isHidden,
                 editedTime: post.editedTime
@@ -460,6 +462,7 @@ final class PostDetailViewModel: ObservableObject {
                 reportReason: post.reportReason,
                 audience: post.audience,
                 commentsDisabled: post.commentsDisabled,
+                isUncompressed: post.isUncompressed,
                 isEdited: post.isEdited,
                 isHidden: post.isHidden,
                 editedTime: post.editedTime
@@ -1045,6 +1048,9 @@ final class PostDetailViewModel: ObservableObject {
         /// #492). Optional so responses that predate the field still decode
         /// as comments allowed.
         let comments_disabled: Bool?
+        /// Whether the photo was kept uncompressed (issue #651); absent on
+        /// older responses.
+        let is_uncompressed: Bool?
         /// When the caption was last edited (issue #462); nil if never, and
         /// absent on older responses.
         let edited_time: String?

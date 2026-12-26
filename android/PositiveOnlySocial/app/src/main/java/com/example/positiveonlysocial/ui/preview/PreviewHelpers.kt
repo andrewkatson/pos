@@ -362,6 +362,10 @@ class MockPositiveOnlySocialAPI : PositiveOnlySocialAPI {
         )
     }
 
+    override suspend fun getUncompressedQuota(token: String): Response<UncompressedQuota> {
+        return Response.success(UncompressedQuota(used = 3, limit = 25, maxBytes = 25L * 1024 * 1024))
+    }
+
     override suspend fun makePost(
         token: String,
         request: CreatePostRequest

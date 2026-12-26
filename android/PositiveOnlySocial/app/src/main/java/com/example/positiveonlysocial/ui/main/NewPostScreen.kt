@@ -30,10 +30,12 @@ import com.example.positiveonlysocial.api.PositiveOnlySocialAPI
 import com.example.positiveonlysocial.data.constants.Constants
 import com.example.positiveonlysocial.data.model.CreatePostRequest
 import com.example.positiveonlysocial.data.model.PostAudience
+import com.example.positiveonlysocial.data.model.UncompressedQuota
 import com.example.positiveonlysocial.ui.components.CharacterCounter
 import com.example.positiveonlysocial.ui.components.isWithinLength
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
 import com.example.positiveonlysocial.data.uploader.ImageUploader
+import com.example.positiveonlysocial.data.uploader.JpegMetadata
 import com.example.positiveonlysocial.di.DependencyProvider
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.navigation.compose.rememberNavController
@@ -68,6 +70,10 @@ fun NewPostScreen(
         var audienceMenuExpanded by remember { mutableStateOf(false) }
         // Turn off commenting from the moment the post is created (issue #492).
         var commentsDisabled by remember { mutableStateOf(false) }
+        // Keep the photo as it is instead of compressing it (issue #651). The
+        // option is offered only once the member's allowance is known.
+        var keepUncompressed by remember { mutableStateOf(false) }
+        var uncompressedQuota by remember { mutableStateOf<UncompressedQuota?>(null) }
         // Whole-caption font + whole-tile background color keys (issue #318).
         var captionFont by remember { mutableStateOf("default") }
         var backgroundColor by remember { mutableStateOf("default") }
@@ -109,6 +115,7 @@ fun NewPostScreen(
                         caption = ""
                         selectedAudience = PostAudience.PUBLIC
                         commentsDisabled = false
+                        keepUncompressed = false
                         captionFont = "default"
                         backgroundColor = "default"
                         selectedImageUri = null
@@ -137,6 +144,22 @@ fun NewPostScreen(
         }
 
         val isImagePost = postType == NewPostType.IMAGE
+        val uncompressed = isImagePost && keepUncompressed && (uncompressedQuota?.remaining ?: 0) > 0
+        LaunchedEffect(isImagePost) {
+            if (!isImagePost) return@LaunchedEffect
+            uncompressedQuota = try {
+                keychainHelper.load(
+                    com.example.positiveonlysocial.data.model.UserSession::class.java,
+                    "positive-only-social.Positive-Only-Social",
+                    "userSessionToken"
+                )?.let { api.getUncompressedQuota(it.sessionToken).body() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Without an answer the option just isn't shown; posting still works.
+                null
+            }
+        }
         // The photo only counts on the Image tab: a picked image is kept across
         // a tab switch (so flipping back doesn't lose it) but a text post never
         // sends it.
@@ -267,6 +290,34 @@ fun NewPostScreen(
                 }
             }
 
+            uncompressedQuota?.takeIf { isImagePost }?.let { quota ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("KeepUncompressedToggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Keep uncompressed")
+                        Text(
+                            text = if (quota.remaining > 0) {
+                                "${quota.used} of ${quota.limit} used. Location data is always removed."
+                            } else {
+                                "All ${quota.limit} used. Delete an uncompressed post to free one up."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = uncompressed,
+                        onCheckedChange = { keepUncompressed = it },
+                        enabled = !isLoading && quota.remaining > 0
+                    )
+                }
+            }
+
             // Let the author turn off commenting from the moment the post
             // goes up (issue #492), instead of only being able to lock it
             // afterward.
@@ -378,6 +429,8 @@ fun NewPostScreen(
                                 // post is created (#307).
                                 val uri = photoUri
                                 var imageUrl: String? = null
+                                var imageSha256: String? = null
+                                val keepOriginal = uncompressed
                                 if (uri != null) {
                                     // Reading the picked photo can throw (e.g. a
                                     // SecurityException on a lapsed picker grant),
@@ -409,6 +462,28 @@ fun NewPostScreen(
                                     // (issue #310).
                                     var uploadedImageUrl = "https://picsum.photos/id/237/400/400"
                                     if (!DependencyProvider.isUITesting) {
+                                        val uploader = ImageUploader()
+                                        val maxBytes = uncompressedQuota?.maxBytes ?: 0
+                                        val original = try {
+                                            uploader.originalJpeg(bytes, if (keepOriginal) maxBytes else Long.MAX_VALUE)
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            android.util.Log.w("NewPostScreen", "Could not prepare the original photo", e)
+                                            null
+                                        }
+                                        // For a compressed post the original is only hashed, to
+                                        // help a future re-upload; never lose a post over it.
+                                        if (keepOriginal && (original == null || original.size > maxBytes)) {
+                                            failureMessage = if (original == null) {
+                                                "This photo can't be kept uncompressed. Turn off \u201cKeep uncompressed\u201d to share it."
+                                            } else {
+                                                "This photo is larger than ${maxBytes / (1024 * 1024)} MB. Turn off \u201cKeep uncompressed\u201d to share it."
+                                            }
+                                            showFailureAlert = true
+                                            return@launch
+                                        }
+                                        imageSha256 = original?.let(JpegMetadata::sha256)
                                         try {
                                             val uploadUrlResponse = api.createUploadUrl(token = session.sessionToken)
                                             val uploadUrlBody = uploadUrlResponse.body()
@@ -418,7 +493,11 @@ fun NewPostScreen(
                                                 showFailureAlert = true
                                                 return@launch
                                             }
-                                            ImageUploader().upload(bytes, uploadUrlBody.uploadUrl)
+                                            if (keepOriginal && original != null) {
+                                                uploader.uploadOriginal(original, uploadUrlBody.uploadUrl)
+                                            } else {
+                                                uploader.upload(bytes, uploadUrlBody.uploadUrl)
+                                            }
                                             uploadedImageUrl = uploadUrlBody.imageUrl
                                         } catch (e: CancellationException) {
                                             throw e
@@ -438,7 +517,9 @@ fun NewPostScreen(
                                     audience = selectedAudience.value,
                                     captionFont = captionFont,
                                     backgroundColor = effectiveBackgroundColor,
-                                    commentsDisabled = commentsDisabled
+                                    commentsDisabled = commentsDisabled,
+                                    uncompressed = keepOriginal,
+                                    imageSha256 = imageSha256
                                 )
                                 val response = api.makePost(
                                     token = session.sessionToken,

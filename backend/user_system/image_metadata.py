@@ -116,6 +116,14 @@ def _rebuild(data, orientation):
     raise ValueError("no EOI marker found")
 
 
+def canonicalize_jpeg(data):
+    """strip_jpeg_metadata, but raising ValueError on anything that is not a
+    parseable JPEG, for callers that must not let metadata through."""
+    if not _is_jpeg(data):
+        raise ValueError("not a JPEG")
+    return _rebuild(data, _orientation(data))
+
+
 def strip_jpeg_metadata(data):
     """Return `data` with all metadata removed except the EXIF Orientation tag.
 

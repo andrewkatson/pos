@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { apiClient } from '../api/client'
 import type { ApiError } from '../api/client'
-import type { BackgroundColor, CaptionFont, PostAudience } from '../api/types'
+import type { BackgroundColor, CaptionFont, PostAudience, UncompressedQuota } from '../api/types'
 import { getCurrentUserId, getCurrentUsername } from '../api/session'
-import { uploadImage } from '../api/s3Uploader'
+import { uploadPostImage } from '../api/s3Uploader'
 import { isWithinLimit, MAX_CAPTION_LENGTH } from '../auth/requirements'
 import CharacterCounter from './CharacterCounter'
 import Avatar from './Avatar'
@@ -73,6 +73,10 @@ function NewPostTab({ onPosted }: NewPostTabProps) {
   const [audience, setAudience] = useState<PostAudience>('public')
   // Turn off commenting from the moment the post is created (issue #492).
   const [commentsDisabled, setCommentsDisabled] = useState(false)
+  // Keep the photo as it is instead of compressing it (issue #651). The option
+  // is offered only once the member's allowance is known.
+  const [keepUncompressed, setKeepUncompressed] = useState(false)
+  const [quota, setQuota] = useState<UncompressedQuota | null>(null)
   const [captionFont, setCaptionFont] = useState<CaptionFont>('default')
   const [backgroundColor, setBackgroundColor] = useState<BackgroundColor>('default')
   const [isLoading, setIsLoading] = useState(false)
@@ -99,6 +103,22 @@ function NewPostTab({ onPosted }: NewPostTabProps) {
   }
 
   const isImagePost = postType === 'image'
+
+  useEffect(() => {
+    if (!isImagePost) return
+    let current = true
+    apiClient
+      .getUncompressedQuota()
+      .then(next => current && setQuota(next))
+      // Without it the option just isn't shown; posting still works.
+      .catch(() => current && setQuota(null))
+    return () => {
+      current = false
+    }
+  }, [isImagePost])
+
+  const slotsLeft = quota ? quota.uncompressed_image_limit - quota.uncompressed_images_used : 0
+  const uncompressed = isImagePost && keepUncompressed && slotsLeft > 0
 
   // The photo only counts on the Image tab: a picked file is kept in state
   // across a tab switch (so flipping back doesn't lose it) but a Text post
@@ -140,7 +160,12 @@ function NewPostTab({ onPosted }: NewPostTabProps) {
     setErrorMessage(null)
     setSuccessMessage(null)
     try {
-      const imageUrl = photo ? await uploadImage(photo) : undefined
+      const uploaded = photo
+        ? await uploadPostImage(
+            photo,
+            uncompressed ? quota?.max_uncompressed_image_bytes : undefined,
+          )
+        : undefined
       const base = {
         caption: caption.trim(),
         audience,
@@ -149,7 +174,14 @@ function NewPostTab({ onPosted }: NewPostTabProps) {
         background_color: effectiveBackgroundColor,
       }
       const result = await apiClient.createPost(
-        imageUrl ? { ...base, image_url: imageUrl } : base,
+        uploaded
+          ? {
+              ...base,
+              image_url: uploaded.imageUrl,
+              uncompressed,
+              ...(uploaded.imageSha256 && { image_sha256: uploaded.imageSha256 }),
+            }
+          : base,
       )
       // Back to a fresh composer, including the Text tab and its expanded
       // formatting group — otherwise a second post would open on an empty
@@ -161,6 +193,7 @@ function NewPostTab({ onPosted }: NewPostTabProps) {
       setCaption('')
       setAudience('public')
       setCommentsDisabled(false)
+      setKeepUncompressed(false)
       setCaptionFont('default')
       setBackgroundColor('default')
       // Classification is asynchronous (issue #282): the backend accepts the
@@ -273,6 +306,28 @@ function NewPostTab({ onPosted }: NewPostTabProps) {
             }}
             disabled={isLoading}
           />
+        </div>
+      )}
+
+      {isImagePost && quota && (
+        <div className="auth-toggle-row">
+          <span>
+            <span className="auth-label">Keep uncompressed</span>
+            <span className="uncompressed-hint">
+              {slotsLeft > 0
+                ? `${quota.uncompressed_images_used} of ${quota.uncompressed_image_limit} used. Location data is always removed.`
+                : `All ${quota.uncompressed_image_limit} used. Delete an uncompressed post to free one up.`}
+            </span>
+          </span>
+          <label className="toggle" aria-label="Keep this photo uncompressed">
+            <input
+              type="checkbox"
+              checked={uncompressed}
+              onChange={e => setKeepUncompressed(e.target.checked)}
+              disabled={isLoading || slotsLeft <= 0}
+            />
+            <span className="toggle__track" />
+          </label>
         </div>
       )}
 

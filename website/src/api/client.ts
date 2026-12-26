@@ -26,6 +26,7 @@ import type {
   AcceptPoliciesResponse,
   CreatePostResponse,
   CreateUploadUrlResponse,
+  UncompressedQuota,
   DisableTotpRequest,
   DisableTotpResponse,
   EditCommentResponse,
@@ -606,6 +607,10 @@ export class ApiClient implements PositiveOnlySocialAPI {
 
   createUploadUrl(): Promise<CreateUploadUrlResponse> {
     return this.request<CreateUploadUrlResponse>('POST', '/posts/upload-url/', { auth: true })
+  }
+
+  getUncompressedQuota(): Promise<UncompressedQuota> {
+    return this.request<UncompressedQuota>('GET', '/posts/uncompressed-quota/', { auth: true })
   }
 
   createPost(body: CreatePostRequest): Promise<CreatePostResponse> {

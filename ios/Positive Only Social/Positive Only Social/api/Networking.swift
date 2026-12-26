@@ -141,11 +141,17 @@ protocol Networking {
     /// (the backend scopes the object key to the authenticated user).
     func createUploadUrl(sessionManagementToken: String) async throws -> Data
 
+    /// The caller's uncompressed photo allowance (issue #651).
+    func getUncompressedQuota(sessionManagementToken: String) async throws -> Data
+
     /// Creates and stores a new post. A nil `imageURL` creates a text-only post
     /// (#307). A nil `audience` defaults to public (issue #392). `captionFont` /
     /// `backgroundColor` are curated style keys (issue #318). `commentsDisabled`
     /// turns off commenting from the moment the post is created (issue #492).
-    func makePost(sessionManagementToken: String, imageURL: String?, caption: String, audience: String?, captionFont: String, backgroundColor: String, commentsDisabled: Bool) async throws -> Data
+    /// `uncompressed` says the uploaded image is the author's original, which
+    /// uses one of their slots, and `imageSHA256` is that original's hash
+    /// whichever version was uploaded (issue #651).
+    func makePost(sessionManagementToken: String, imageURL: String?, caption: String, audience: String?, captionFont: String, backgroundColor: String, commentsDisabled: Bool, uncompressed: Bool, imageSHA256: String?) async throws -> Data
 
     /// Deletes a post.
     func deletePost(sessionManagementToken: String, postIdentifier: String) async throws -> Data

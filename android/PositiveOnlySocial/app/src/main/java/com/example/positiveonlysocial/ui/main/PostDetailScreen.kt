@@ -39,6 +39,7 @@ import com.example.positiveonlysocial.data.model.CommentThreadViewData
 import com.example.positiveonlysocial.data.model.FollowCategory
 import com.example.positiveonlysocial.data.model.PostAudience
 import com.example.positiveonlysocial.ui.components.AudienceBadge
+import com.example.positiveonlysocial.ui.components.UncompressedBadge
 import com.example.positiveonlysocial.ui.components.AuthorMoodPill
 import com.example.positiveonlysocial.ui.components.CaptionTile
 import com.example.positiveonlysocial.ui.components.CharacterCounter
@@ -353,6 +354,17 @@ fun PostDetailScreen(
                                     )
                                 } else {
                                     Text("${post.likeCount} likes", fontWeight = FontWeight.Bold)
+                                }
+                                if (post.isUncompressed == true) {
+                                    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                                    val original = post.originalImageUrl
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    UncompressedBadge(
+                                        onOpen = original?.let { url ->
+                                            // No app to open it with is no reason to crash.
+                                            { runCatching { uriHandler.openUri(url) } }
+                                        }
+                                    )
                                 }
                                 // Who can see this post, shown to its author
                                 // only (issue #518).

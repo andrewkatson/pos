@@ -121,7 +121,8 @@
 
 .post-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  /* minmax(0, …) keeps the columns equal however wide a tile's actions are. */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   /* The page background shows through the 1px gaps as thin borders between posts,
      and behind any empty slots in a partial last row — so those empties blend with
      the screen instead of painting black boxes next to posts (#415). */
@@ -228,6 +229,34 @@
 /* Icon only, for the third-of-the-screen profile-grid tiles. */
 .audience-badge--compact {
   padding: 0.2rem 0.3rem;
+}
+
+/* An own post in a tile can carry both badges, so pack the row tighter there and
+   wrap rather than spill out when a phone is too narrow for it. */
+.post-grid .post-actions {
+  flex-wrap: wrap;
+  gap: 0.2rem;
+  padding: 0.3rem 0.25rem;
+}
+
+.post-grid .post-actions__count {
+  white-space: nowrap;
+}
+
+.post-grid .audience-badge--compact {
+  padding: 0.2rem 0.1rem;
+  background: none;
+}
+
+a.audience-badge {
+  text-decoration: none;
+}
+
+/* How many uncompressed photos are used, under the composer's toggle (#651). */
+.uncompressed-hint {
+  display: block;
+  font-size: 0.75rem;
+  color: #8e8e8e;
 }
 
 .post-actions__menu {

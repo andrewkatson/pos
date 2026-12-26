@@ -54,7 +54,7 @@ changes.
 ## Infrastructure and operations
 
 - [Images](images.md) — S3 buckets, CloudFront-signed URLs, BlurHash
-  placeholders, metadata stripping, and orphan cleanup.
+  placeholders, uncompressed photos, metadata stripping, and orphan cleanup.
 - [Deploying and restarting services](deployment.md) — systemd units, queue
   vs. eager mode, gunicorn keepalive tuning, and backend log rotation.
 

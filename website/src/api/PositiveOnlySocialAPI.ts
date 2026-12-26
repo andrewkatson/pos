@@ -17,6 +17,7 @@ import type {
   CreatePostRequest,
   CreatePostResponse,
   CreateUploadUrlResponse,
+  UncompressedQuota,
   CurrentUser,
   AcceptPoliciesRequest,
   AcceptPoliciesResponse,
@@ -124,6 +125,7 @@ export interface PositiveOnlySocialAPI {
 
   // Posts
   createUploadUrl(): Promise<CreateUploadUrlResponse>
+  getUncompressedQuota(): Promise<UncompressedQuota>
   createPost(body: CreatePostRequest): Promise<CreatePostResponse>
   deletePost(postIdentifier: string): Promise<MessageResponse>
   /** Owner-only: replace a live post's caption (issue #462). The new caption is
