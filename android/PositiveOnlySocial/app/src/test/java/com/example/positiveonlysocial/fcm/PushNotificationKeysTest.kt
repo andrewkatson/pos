@@ -3,6 +3,7 @@ package com.example.positiveonlysocial.fcm
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PushNotificationKeysTest {
@@ -20,6 +21,12 @@ class PushNotificationKeysTest {
         assertNotEquals(
             PushNotificationKeys.tagFor("new_like", "post-1", null),
             PushNotificationKeys.tagFor("new_comment", "post-1", null))
+    }
+
+    @Test
+    fun mentionsAreActivityThatOpensThePost() {
+        assertEquals("new_mention:post-1", PushNotificationKeys.tagFor("new_mention", "post-1", null))
+        assertTrue("new_mention" in PosFirebaseMessagingService.POST_TYPES)
     }
 
     @Test

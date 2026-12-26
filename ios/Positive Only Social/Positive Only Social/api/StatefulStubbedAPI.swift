@@ -3003,6 +3003,8 @@ final class StatefulStubbedAPI: Networking {
         tree.append(contentsOf: sources("new_post", withOther: false))
         tree.append(("new_comment", "Comments and replies", "all"))
         tree.append(contentsOf: sources("new_comment", withOther: true))
+        tree.append(("new_mention", "Mentions", "all"))
+        tree.append(contentsOf: sources("new_mention", withOther: true))
         tree.append(("new_like", "Likes", "all"))
         tree.append(contentsOf: sources("new_like", withOther: true))
         tree.append(("new_follower", "New followers", "all"))

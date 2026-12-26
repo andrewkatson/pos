@@ -2,7 +2,8 @@
 
 Beyond the post-rejection push (#342), a user can be told when someone they
 follow publishes a post, when someone comments on their post or replies to
-their comment, and when someone likes their post or comment — and, for follow
+their comment, when someone tags them with @username in a post or comment
+(issue #635), and when someone likes their post or comment — and, for follow
 activity (issue #604), when someone asks to follow their private account,
 starts following their public one, or accepts their follow request. Each recipient
 filters these in Settings by kind and by who the activity came from (the
@@ -30,9 +31,10 @@ from . import push
 from .constants import (
     AUDIENCE_ALLOWED_CATEGORIES, BAN_TYPE_SHADOW, POST_AUDIENCE_PUBLIC, PUSH_SOURCE_OTHER,
     PUSH_TYPE_NEW_POST, PUSH_TYPE_NEW_COMMENT, PUSH_TYPE_NEW_LIKE,
-    PUSH_TYPE_FOLLOW_REQUEST, PUSH_TYPE_NEW_FOLLOWER, PUSH_TYPE_FOLLOW_ACCEPTED,
+    PUSH_TYPE_NEW_MENTION, PUSH_TYPE_FOLLOW_REQUEST, PUSH_TYPE_NEW_FOLLOWER, PUSH_TYPE_FOLLOW_ACCEPTED,
     push_source_type,
 )
+from .mentions import extract_mention_names, users_for_mention_names
 from .models import (
     Comment, CommentLike, DeviceToken, FollowRequest, Post, PostLike, UserBan, UserBlock,
     UserFollow,
@@ -52,6 +54,10 @@ LIKE_PUSH_DEDUPE_SECONDS = 24 * 60 * 60
 # The same for follow activity (issue #604): follow/unfollow/follow, or
 # request/cancel/request, tells the other person once per window.
 FOLLOW_PUSH_DEDUPE_SECONDS = 24 * 60 * 60
+
+# And for mentions (issue #635): editing a tag out and back in tells the person
+# once per window.
+MENTION_PUSH_DEDUPE_SECONDS = 24 * 60 * 60
 
 # Followers one new-post job notifies. Each follower costs a few queries and a
 # provider round trip, so a job stays well inside JOB_TIMEOUT_SECONDS; a larger
@@ -102,6 +108,25 @@ def notify_new_comment(comment):
     _enqueue('push_new_comment', str(comment.comment_identifier))
 
 
+def notify_post_mentions(post, previous_text=None):
+    """A post was just approved, or its caption edited from `previous_text`:
+    tell the people it tags (after an edit, only those newly tagged)."""
+    _enqueue_mentions('push_post_mentions', post.post_identifier, post.caption, previous_text)
+
+
+def notify_edited_comment_mentions(comment, previous_text):
+    """A comment was just edited: tell the people the new text newly tags. A new
+    comment needs no call of its own — push_new_comment covers its mentions."""
+    _enqueue_mentions('push_comment_mentions', comment.comment_identifier, comment.body, previous_text)
+
+
+def _enqueue_mentions(job_name, identifier, text, previous_text):
+    """Queue a mention job, unless the text tags nobody new."""
+    previous_names = extract_mention_names(previous_text)
+    if set(extract_mention_names(text)) - set(previous_names):
+        _enqueue(job_name, str(identifier), previous_names)
+
+
 def notify_post_like(post, liker):
     _enqueue('push_post_like', str(post.post_identifier), liker.pk)
 
@@ -150,8 +175,12 @@ def _may_notify(recipient, actor):
         return False
     if _is_shadow_banned(actor):
         return False
-    return not UserBlock.objects.filter(
-        Q(user_blocker=recipient, user_blocked=actor) | Q(user_blocker=actor, user_blocked=recipient)
+    return not _blocked_either_way(recipient, actor)
+
+
+def _blocked_either_way(user_a, user_b):
+    return UserBlock.objects.filter(
+        Q(user_blocker=user_a, user_blocked=user_b) | Q(user_blocker=user_b, user_blocked=user_a)
     ).exists()
 
 
@@ -184,6 +213,37 @@ def _first_follow(kind, actor_id, recipient_id):
     return cache.add(f"push:follow:{kind}:{actor_id}:{recipient_id}", True, FOLLOW_PUSH_DEDUPE_SECONDS)
 
 
+def _push_mentions(actor, post, text, comment=None, previous_names=()):
+    """Tell everyone `text` tags that `actor` mentioned them, and return the ids
+    of those told, so the caller can skip a second push about the same content.
+
+    `text` is the post's caption, or the body of `comment` on it. People tagged
+    by `previous_names` (the text before an edit) were told already. Each
+    recipient must be able to see the content, and for a comment must not be
+    across a block from the post's author either. Someone who turned mentions
+    off is not counted as told, so they still get, say, the comment push.
+    """
+    content, where = (post, 'post') if comment is None else (comment, 'comment')
+    told = set()
+    names = [name for name in extract_mention_names(text) if name not in previous_names]
+    for recipient in users_for_mention_names(names):
+        if not _may_notify(recipient, actor) or not can_view_post(post, recipient):
+            continue
+        if comment is not None and (
+                not audience_admits(comment, recipient) or _blocked_either_way(recipient, post.author)):
+            continue
+        notification_type = push_source_type(PUSH_TYPE_NEW_MENTION, _source(recipient, actor))
+        if not push.is_push_type_enabled(recipient, notification_type):
+            continue
+        if not cache.add(f"push:mention:{where}:{content.pk}:{recipient.pk}", True, MENTION_PUSH_DEDUPE_SECONDS):
+            continue
+        payload = push.build_activity_payload(
+            PUSH_TYPE_NEW_MENTION, post, f"{actor.username} mentioned you in a {where}", text)
+        _send(recipient, payload, notification_type)
+        told.add(recipient.pk)
+    return told
+
+
 # ---------------------------------------------------------------------------
 # Jobs
 # ---------------------------------------------------------------------------
@@ -207,6 +267,9 @@ def push_new_post(post_identifier, after_follow_id=None):
     each read for the whole batch. Together with the age-band check these are
     exactly can_view_post plus _may_notify — privacy needs no check, since
     every recipient follows the author.
+
+    A follower the caption tags is left to push_post_mentions, which applies
+    the same checks, unless they turned mentions off.
     """
     post = Post.objects.select_related('author').filter(post_identifier=post_identifier).first()
     if post is None or post.hidden:
@@ -236,6 +299,7 @@ def push_new_post(post_identifier, after_follow_id=None):
             category__in=AUDIENCE_ALLOWED_CATEGORIES.get(post.audience, []),
         ).values_list('user_to_id', flat=True))
     disabled = push.disabled_push_types(follower_ids)
+    mentioned_ids = {user.pk for user in users_for_mention_names(extract_mention_names(post.caption))}
     tokens_by_user = {}
     for row in DeviceToken.objects.filter(user_id__in=follower_ids):
         tokens_by_user.setdefault(row.user_id, []).append(row)
@@ -248,7 +312,11 @@ def push_new_post(post_identifier, after_follow_id=None):
                 or not in_same_age_band(follower, author)):
             continue
         notification_type = push_source_type(PUSH_TYPE_NEW_POST, edge.category)
-        if not push.push_type_enabled_in(disabled.get(follower.pk, ()), notification_type):
+        disabled_types = disabled.get(follower.pk, ())
+        if not push.push_type_enabled_in(disabled_types, notification_type):
+            continue
+        if follower.pk in mentioned_ids and push.push_type_enabled_in(
+                disabled_types, push_source_type(PUSH_TYPE_NEW_MENTION, edge.category)):
             continue
         tokens = tokens_by_user.get(follower.pk)
         if not tokens:
@@ -256,13 +324,33 @@ def push_new_post(post_identifier, after_follow_id=None):
         _send(follower, payload, notification_type, tokens=tokens)
 
 
+def push_post_mentions(post_identifier, previous_names=()):
+    """Tell the people a post's caption tags with @username (issue #635)."""
+    post = Post.objects.select_related('author').filter(post_identifier=post_identifier).first()
+    if post is None or post.hidden:
+        return
+    _push_mentions(post.author, post, post.caption, previous_names=previous_names)
+
+
+def push_comment_mentions(comment_identifier, previous_names=()):
+    """Tell the people an edited comment newly tags with @username (issue #635)."""
+    comment = (Comment.objects
+               .select_related('author', 'comment_thread__post__author')
+               .filter(comment_identifier=comment_identifier).first())
+    if comment is None or comment.hidden:
+        return
+    _push_mentions(comment.author, comment.comment_thread.post, comment.body,
+                   comment=comment, previous_names=previous_names)
+
+
 def push_new_comment(comment_identifier):
     """Tell the people a new comment or reply concerns.
 
     A top-level comment notifies the post's author. A reply notifies the
     thread's starter ("replied to your comment") and, when that is someone
-    else, the post's author too. Each recipient must be able to see both the
-    post and the comment (its audience may exclude them).
+    else, the post's author too. Anyone the comment tags with @username is told
+    of the mention instead, never both. Each recipient must be able to see both
+    the post and the comment (its audience may exclude them).
     """
     comment = (Comment.objects
                .select_related('author', 'comment_thread__post__author')
@@ -283,7 +371,10 @@ def push_new_comment(comment_identifier):
     else:
         recipients.append((post.author, f"{actor.username} commented on your post"))
 
+    told = _push_mentions(actor, post, comment.body, comment=comment)
     for recipient, title in recipients:
+        if recipient.pk in told:
+            continue
         if not _may_notify(recipient, actor):
             continue
         if not can_view_post(post, recipient) or not audience_admits(comment, recipient):
