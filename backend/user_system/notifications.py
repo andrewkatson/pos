@@ -218,15 +218,20 @@ def _push_mentions(actor, post, text, comment=None, previous_names=()):
     of those told, so the caller can skip a second push about the same content.
 
     `text` is the post's caption, or the body of `comment` on it. People tagged
-    by `previous_names` (the text before an edit) were told already. Each
+    by `previous_names` (the text before an edit) were told already, even if the
+    edit swaps a former username for their current one. Each
     recipient must be able to see the content, and for a comment must not be
     across a block from the post's author either. Someone who turned mentions
-    off is not counted as told, so they still get, say, the comment push.
+    off is not counted as told, so they still get, say, the comment push; someone
+    another job already told (an edit's job can overtake the new comment's) is.
     """
     content, where = (post, 'post') if comment is None else (comment, 'comment')
     told = set()
     names = [name for name in extract_mention_names(text) if name not in previous_names]
+    previous_ids = {user.pk for user in users_for_mention_names(previous_names)}
     for recipient in users_for_mention_names(names):
+        if recipient.pk in previous_ids:
+            continue
         if not _may_notify(recipient, actor) or not can_view_post(post, recipient):
             continue
         if comment is not None and (
@@ -235,12 +240,12 @@ def _push_mentions(actor, post, text, comment=None, previous_names=()):
         notification_type = push_source_type(PUSH_TYPE_NEW_MENTION, _source(recipient, actor))
         if not push.is_push_type_enabled(recipient, notification_type):
             continue
+        told.add(recipient.pk)
         if not cache.add(f"push:mention:{where}:{content.pk}:{recipient.pk}", True, MENTION_PUSH_DEDUPE_SECONDS):
             continue
         payload = push.build_activity_payload(
             PUSH_TYPE_NEW_MENTION, post, f"{actor.username} mentioned you in a {where}", text)
         _send(recipient, payload, notification_type)
-        told.add(recipient.pk)
     return told
 
 

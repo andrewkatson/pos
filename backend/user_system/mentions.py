@@ -13,9 +13,14 @@ from .constants import MAX_MENTIONS_PER_TEXT, MAX_USERNAME_LENGTH
 from .models import UsernameHold
 
 # An '@' followed by the characters a username is made of (Patterns.username).
-# The '@' must not follow a word character, '/' or another '@', so an email
-# address (sam@example.com) or a profile URL (site.com/@sam) tags nobody.
+# The '@' must not follow a word character, '/' or another '@', so a profile
+# URL (site.com/@sam) tags nobody.
 _MENTION_RE = re.compile(r'(?<![\w/@])@(\w+)')
+
+# A whole email address, dropped before looking for mentions: its local part may
+# end in punctuation (sam-@example.com), which _MENTION_RE alone would accept.
+# The local part needs a word character, so a sign-off like "-@sam" still counts.
+_EMAIL_RE = re.compile(r"(?<![\w.+%'-])(?=[.+%'-]*\w)[\w.+%'-]+@[\w-]+(?:\.[\w-]+)+")
 
 
 def extract_mention_names(text):
@@ -26,7 +31,7 @@ def extract_mention_names(text):
     usernames differing only in case can belong to different people.
     """
     names = []
-    for name in _MENTION_RE.findall(text or ''):
+    for name in _MENTION_RE.findall(_EMAIL_RE.sub(' ', text or '')):
         if len(name) > MAX_USERNAME_LENGTH or name in names:
             continue
         names.append(name)

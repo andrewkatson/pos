@@ -27,6 +27,13 @@ class ExtractMentionNamesTests(SimpleTestCase):
     def test_emails_urls_and_bare_ats_are_not_mentions(self):
         self.assertEqual(extract_mention_names('a@example.com https://x.com/@sam @ @@sam'), [])
 
+    def test_emails_with_punctuation_before_the_at_are_not_mentions(self):
+        for text in ('sam-@example.com', 'sam+@example.co.uk', '-sam.@example.com', 'mail sam-@example.com.'):
+            self.assertEqual(extract_mention_names(text), [], text)
+
+    def test_punctuation_alone_before_the_at_is_still_a_mention(self):
+        self.assertEqual(extract_mention_names('-@sam. Thanks...@zoe!'), ['sam', 'zoe'])
+
     def test_empty(self):
         self.assertEqual(extract_mention_names(None), [])
         self.assertEqual(extract_mention_names(''), [])
@@ -157,6 +164,12 @@ class PostMentionPushTests(MentionPushTestCase):
         self._push_post(['tagged'])
         self.assertEqual({user for user, _ in _sent(send_push)}, {'newcomer'})
 
+    def test_edit_from_former_to_current_username_is_silent(self, send_push):
+        UsernameHold.objects.create(
+            username='old_name', user=self.tagged, expires=timezone.now() + timedelta(days=1))
+        self._push_post(['old_name'])
+        send_push.assert_not_called()
+
     def test_mentions_turned_off_is_silent(self, send_push):
         self._turn_off_mentions(self.tagged)
         self._push_post()
@@ -192,6 +205,12 @@ class CommentMentionPushTests(MentionPushTestCase):
             self._user('replier'), thread=first.comment_thread, body='@tagged @author'))
         self.assertEqual(sorted(call.args[2] for call in send_push.call_args_list),
                          ['new_mention_other', 'new_mention_other'])
+
+    def test_edit_job_running_first_still_replaces_the_comment_push(self, send_push):
+        comment = self._comment(self._user('commenter'), body='hi @author')
+        notifications.push_comment_mentions(str(comment.comment_identifier))
+        self._push_comment(comment)
+        self.assertEqual([call.args[2] for call in send_push.call_args_list], ['new_mention_other'])
 
     def test_mentions_off_still_gets_the_comment_push(self, send_push):
         self._turn_off_mentions(self.author)
