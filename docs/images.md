@@ -135,7 +135,8 @@ someone opens it from the indicator.
   object the backend writes from the bytes it checked, not the uploaded one,
   which the author's upload URL can overwrite for a few minutes more. The upload
   is left to the [sweeper](#post-image-cleanup). If the copy can't be written,
-  the post is refused with a 503.
+  the post is refused with a 503. The S3 calls use short timeouts and no retries,
+  so a stalled S3 can't hold a gunicorn worker past its 30-second limit.
 - **Ordinary posts** whose image is over 10 MB are refused, so an original can't
   be stored without using a slot.
 - **Indicator.** Every post payload carries `is_uncompressed`. Clients show a

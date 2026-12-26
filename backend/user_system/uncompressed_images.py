@@ -17,6 +17,7 @@ import logging
 import re
 import uuid
 
+from botocore.config import Config
 from django.conf import settings
 from PIL import Image
 
@@ -31,6 +32,10 @@ logger = logging.getLogger(__name__)
 
 _SHA256_PATTERN = re.compile(r'[0-9a-f]{64}')
 _MB = 1024 * 1024
+# These calls run inside a request, and gunicorn kills a worker (one of three)
+# after 30 seconds. A stalled S3 can cost a connect, a wait for the headers and a
+# wait for the body, then a connect and a wait for the PUT: 22 seconds in all.
+_REQUEST_S3_CONFIG = Config(connect_timeout=2, read_timeout=6, retries={'total_max_attempts': 1})
 _TRY_AGAIN = "Could not check the uploaded photo. Please try again."
 
 
@@ -104,7 +109,7 @@ def store_verified_upload(image_url, claimed_sha256=None):
     must not get a photo's GPS position published, so anything left over is
     stripped here. Raises UncompressedImageError.
     """
-    client = _s3_client()
+    client = _s3_client(_REQUEST_S3_CONFIG)
     if client is None:
         raise UncompressedImageError(_TRY_AGAIN, status=503)
     key = image_url_to_key(image_url)
@@ -144,7 +149,7 @@ def store_compressed_upload(image_url):
     Refuses one bigger than any of our clients would upload, i.e. an original
     sent without spending a slot on it. Raises UncompressedImageError.
     """
-    client = _s3_client()
+    client = _s3_client(_REQUEST_S3_CONFIG)
     if client is None:
         # Only without AWS credentials (local development and tests), when no
         # upload URL can have been signed either.

@@ -2,9 +2,11 @@
 import hashlib
 import io
 import os
+import socket
 from unittest.mock import MagicMock, patch
 
-from django.test import SimpleTestCase
+from botocore.config import Config
+from django.test import SimpleTestCase, override_settings
 from django.urls import reverse
 from PIL import Image
 
@@ -19,7 +21,9 @@ from ..constants import (
 )
 from ..image_metadata import canonicalize_jpeg
 from ..models import Post
-from ..uncompressed_images import _server_only_key
+from ..uncompressed_images import (
+    _REQUEST_S3_CONFIG, UncompressedImageError, _server_only_key, store_compressed_upload,
+)
 from ..views import get_user_with_username
 
 SERVER_ONLY_KEY = 'user_system.uncompressed_images._server_only_key'
@@ -217,6 +221,30 @@ class UncompressedImageTests(PositiveOnlySocialTestCase):
         self.hold_slots(1, hidden=True, hidden_reason=HIDDEN_REASON_CLASSIFIER)
         self.hold_slots(1, hidden=True, hidden_reason=HIDDEN_REASON_CLASSIFIER_FINAL)
         self.assertEqual(self.quota()[Fields.uncompressed_images_used], 1)
+
+
+class StalledStorageTests(SimpleTestCase):
+
+    @patch.dict(os.environ, {'AWS_ACCESS_KEY_ID': 'k', 'AWS_SECRET_ACCESS_KEY': 's'})
+    def test_storage_that_never_answers_gives_up_without_retrying(self):
+        with socket.create_server(('127.0.0.1', 0)) as server:
+            server.settimeout(5)
+            endpoint = f'http://127.0.0.1:{server.getsockname()[1]}'
+            impatient = _REQUEST_S3_CONFIG.merge(Config(read_timeout=0.2))
+            with patch.dict(os.environ, {'AWS_ENDPOINT_URL_S3': endpoint}), \
+                    patch('user_system.uncompressed_images._REQUEST_S3_CONFIG', impatient), \
+                    override_settings(AWS_STORAGE_BUCKET_NAME='test-bucket'), \
+                    self.assertRaises(UncompressedImageError) as raised:
+                store_compressed_upload('https://test-bucket.s3.amazonaws.com/u/a.jpeg')
+            self.assertEqual(raised.exception.status, 503)
+            server.accept()[0].close()
+            server.settimeout(0.5)
+            with self.assertRaises(TimeoutError):
+                server.accept()  # no second attempt
+
+    def test_worst_case_fits_the_worker_timeout(self):
+        config = _REQUEST_S3_CONFIG
+        self.assertLess(2 * config.connect_timeout + 3 * config.read_timeout, 30)
 
 
 class ServerOnlyKeyTests(SimpleTestCase):
