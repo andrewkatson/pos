@@ -213,6 +213,20 @@ def _first_follow(kind, actor_id, recipient_id):
     return cache.add(f"push:follow:{kind}:{actor_id}:{recipient_id}", True, FOLLOW_PUSH_DEDUPE_SECONDS)
 
 
+def _mention_key(content, recipient_id):
+    """Cache key marking that `recipient_id` was told `content` (a post or a
+    comment) mentions them. Identifiers are UUIDs, so the two never collide."""
+    return f"push:mention:{content.pk}:{recipient_id}"
+
+
+def _already_told_of_mention(content, recipient_ids):
+    """Which of these users were told of a mention in `content` inside the
+    dedupe window, whatever its text says now: an edit may have removed the tag
+    since. One cache round trip."""
+    keys = {_mention_key(content, recipient_id): recipient_id for recipient_id in recipient_ids}
+    return {keys[key] for key in cache.get_many(keys)}
+
+
 def _push_mentions(actor, post, text, comment=None, previous_names=()):
     """Tell everyone `text` tags that `actor` mentioned them, and return the ids
     of those told, so the caller can skip a second push about the same content.
@@ -241,7 +255,7 @@ def _push_mentions(actor, post, text, comment=None, previous_names=()):
         if not push.is_push_type_enabled(recipient, notification_type):
             continue
         told.add(recipient.pk)
-        if not cache.add(f"push:mention:{where}:{content.pk}:{recipient.pk}", True, MENTION_PUSH_DEDUPE_SECONDS):
+        if not cache.add(_mention_key(content, recipient.pk), True, MENTION_PUSH_DEDUPE_SECONDS):
             continue
         payload = push.build_activity_payload(
             PUSH_TYPE_NEW_MENTION, post, f"{actor.username} mentioned you in a {where}", text)
@@ -305,6 +319,7 @@ def push_new_post(post_identifier, after_follow_id=None):
         ).values_list('user_to_id', flat=True))
     disabled = push.disabled_push_types(follower_ids)
     mentioned_ids = {user.pk for user in users_for_mention_names(extract_mention_names(post.caption))}
+    told_of_mention = _already_told_of_mention(post, follower_ids)
     tokens_by_user = {}
     for row in DeviceToken.objects.filter(user_id__in=follower_ids):
         tokens_by_user.setdefault(row.user_id, []).append(row)
@@ -319,6 +334,8 @@ def push_new_post(post_identifier, after_follow_id=None):
         notification_type = push_source_type(PUSH_TYPE_NEW_POST, edge.category)
         disabled_types = disabled.get(follower.pk, ())
         if not push.push_type_enabled_in(disabled_types, notification_type):
+            continue
+        if follower.pk in told_of_mention:
             continue
         if follower.pk in mentioned_ids and push.push_type_enabled_in(
                 disabled_types, push_source_type(PUSH_TYPE_NEW_MENTION, edge.category)):
@@ -377,6 +394,7 @@ def push_new_comment(comment_identifier):
         recipients.append((post.author, f"{actor.username} commented on your post"))
 
     told = _push_mentions(actor, post, comment.body, comment=comment)
+    told |= _already_told_of_mention(comment, [recipient.pk for recipient, _ in recipients])
     for recipient, title in recipients:
         if recipient.pk in told:
             continue

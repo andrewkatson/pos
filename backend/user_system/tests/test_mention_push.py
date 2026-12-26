@@ -182,6 +182,14 @@ class PostMentionPushTests(MentionPushTestCase):
         self._push_post()
         self.assertEqual(set(_sent(send_push)), {('fan', 'new_post_following'), ('tagged', 'new_mention_following')})
 
+    def test_tag_removed_before_the_fan_out_does_not_add_a_new_post_push(self, send_push):
+        self._follow(self.tagged, self.author)
+        self._push_post()
+        self._set_caption('Sunny day')
+        notifications.push_new_post(str(self.post.post_identifier))
+        self.assertEqual(set(_sent(send_push)), {('tagged', 'new_mention_following')})
+        self.assertEqual(send_push.call_count, 1)
+
     def test_tagged_follower_with_mentions_off_gets_the_new_post(self, send_push):
         self._follow(self.tagged, self.author)
         self._turn_off_mentions(self.tagged)
@@ -209,6 +217,14 @@ class CommentMentionPushTests(MentionPushTestCase):
     def test_edit_job_running_first_still_replaces_the_comment_push(self, send_push):
         comment = self._comment(self._user('commenter'), body='hi @author')
         notifications.push_comment_mentions(str(comment.comment_identifier))
+        self._push_comment(comment)
+        self.assertEqual([call.args[2] for call in send_push.call_args_list], ['new_mention_other'])
+
+    def test_tag_removed_before_the_comment_job_does_not_add_a_comment_push(self, send_push):
+        comment = self._comment(self._user('commenter'), body='hi @author')
+        notifications.push_comment_mentions(str(comment.comment_identifier))
+        comment.body = 'hi'
+        comment.save()
         self._push_comment(comment)
         self.assertEqual([call.args[2] for call in send_push.call_args_list], ['new_mention_other'])
 
