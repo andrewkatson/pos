@@ -1026,7 +1026,7 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
         </div>
 
         {post.image_replacement && (
-          <p className="muted" role="status">
+          <p className="detail-photo-status" role="status">
             {post.image_replacement.message}
           </p>
         )}

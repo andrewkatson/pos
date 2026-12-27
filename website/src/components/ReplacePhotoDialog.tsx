@@ -56,7 +56,7 @@ export default function ReplacePhotoDialog({ postId, onCancel, onSent }: Replace
       body="Choose the original of the photo in this post. Once it has been checked it takes the place of the compressed one. Likes and comments stay."
     >
       {quota && (
-        <p className="muted">
+        <p className="modal__body">
           {slotsLeft > 0
             ? `${quota.uncompressed_images_used} of ${quota.uncompressed_image_limit} used. Location data is always removed.`
             : `All ${quota.uncompressed_image_limit} used. Delete an uncompressed post to free one up.`}
