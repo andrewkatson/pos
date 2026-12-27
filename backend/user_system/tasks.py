@@ -745,7 +745,8 @@ def _check_claimed_replacement(replacement, pending):
         drop(IMAGE_REPLACEMENT_FAILED)
         return
     logger.info("classify_image_replacement: post %s now shows the original.", post_identifier)
-    delete_image(post.image_url)
+    # The old photo is left to cleanup_orphan_images, which checks what else uses
+    # it: an older post can share its upload with another post or an avatar.
 
 
 def _notify_author_of_review_hide(post, text_result, image_result):

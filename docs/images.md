@@ -164,7 +164,9 @@ post, stores a `PostImageReplacement` and returns 202. A worker then:
    refused.
 2. **Moderates it**, through the same image cascade as a new post, even when the
    hash matches: that hash was only the client's claim.
-3. **Swaps it** with the post locked, and deletes the old image.
+3. **Swaps it** with the post locked. The old image is left to the
+   [sweeper](#post-image-cleanup), since an older post can share its upload with
+   another post or a profile photo.
 
 - The post keeps its current photo until all three pass, and for good if any
   fails. A failure never hides the post or counts against the author.

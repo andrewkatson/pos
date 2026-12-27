@@ -115,7 +115,7 @@ class ReplacePostImageTests(PositiveOnlySocialTestCase):
         self.assertEqual(self.post.image_blurhash, 'newblur')
         self.assertIsNone(self.post.edited_time)
         self.assertEqual(self.post.postlike_set.count(), 1)
-        self.delete_image.assert_called_once_with(BUCKET + self.old_key)
+        self.delete_image.assert_not_called()
         self.assertEqual(uncompressed_images_used(self.user), 1)
         self.assertFalse(PostImageReplacement.objects.exists())
 
@@ -243,9 +243,9 @@ class ReplacePostImageTests(PositiveOnlySocialTestCase):
         self.run_while_classifying(lambda: tasks.classify_image_replacement(self.post.pk))
         self.post.refresh_from_db()
         self.assertTrue(self.post.is_uncompressed)
-        self.delete_image.assert_called_once_with(BUCKET + self.old_key)
+        self.delete_image.assert_not_called()
         tasks.classify_image_replacement(self.post.pk)
-        self.delete_image.assert_called_once()
+        self.delete_image.assert_not_called()
 
     def test_duplicate_of_the_last_attempt_leaves_it_running(self):
         """The duplicate must not take the spent attempts as a reason to give up."""
@@ -262,7 +262,7 @@ class ReplacePostImageTests(PositiveOnlySocialTestCase):
             tasks.classify_image_replacement(self.post.pk)
         self.post.refresh_from_db()
         self.assertTrue(self.post.is_uncompressed)
-        self.delete_image.assert_called_once_with(BUCKET + self.old_key)
+        self.delete_image.assert_not_called()
 
     def test_claim_of_a_dead_worker_runs_out(self):
         self.leave_pending()
@@ -373,3 +373,13 @@ class ReplacePostImageTests(PositiveOnlySocialTestCase):
         self.post.refresh_from_db()
         self.assertEqual(self.post.image_url, BUCKET + self.stored_key)
         self.assertNotIn(self.stored_key, deleted)
+
+    def test_replaced_photo_is_only_cleaned_up_once_nothing_uses_it(self):
+        """Older posts can share one upload with each other or with an avatar."""
+        sharing = self.make_post_row()
+        self.replace()
+        self.post.refresh_from_db()
+        self.assertTrue(self.post.is_uncompressed)
+        self.assertEqual(self.cleaned_up(), [self.upload_key])
+        sharing.delete()
+        self.assertEqual(self.cleaned_up(), [self.upload_key, self.old_key])
