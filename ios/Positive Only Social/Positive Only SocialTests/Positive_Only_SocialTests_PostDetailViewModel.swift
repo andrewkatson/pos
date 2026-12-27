@@ -888,6 +888,43 @@ struct Positive_Only_SocialTests_PostDetailViewModel {
         #expect(sut.photoReplacement == nil)
     }
 
+    @Test func testReplacePhoto_LoadSentBeforeTheSwapNeitherHidesNorUndoesIt() async throws {
+        let (sut, _, postID) = try await setupPhotoPost(account: "replacePhotoStaleLoad_account")
+        let pending = ImageReplacement(status: "pending", message: "Being checked")
+        stubAPI.nextImageReplacement = pending
+        /// Starts a load whose answer is decided now but arrives on `finish`.
+        func startSlowLoad() async -> (load: Task<Void, Never>, finish: AsyncStream<Void>.Continuation) {
+            let (gate, finish) = AsyncStream<Void>.makeStream()
+            let (held, isHeld) = AsyncStream<Void>.makeStream()
+            stubAPI.beforeNextPostDetails = {
+                isHeld.finish()
+                for await _ in gate {}
+            }
+            let load = Task { await sut.refresh() }
+            for await _ in held {}
+            return (load, finish)
+        }
+
+        // Slow enough that the check doesn't finish before the second load.
+        sut.photoCheckInterval = .milliseconds(300)
+        let first = await startSlowLoad()
+        try await sut.replacePhoto(with: try original(), maxBytes: 1_000_000)
+        first.finish.finish()
+        await first.load.value
+        #expect(sut.photoReplacement == pending)
+
+        // The check finishes while another load is still under way.
+        let second = await startSlowLoad()
+        stubAPI.finishImageReplacement(postIdentifier: postID, as: nil)
+        for _ in 0..<100 where sut.postDetail?.isUncompressed != true { try await Task.sleep(for: .milliseconds(30)) }
+        #expect(sut.isLoading)
+        #expect(sut.postDetail?.isUncompressed == true)
+        second.finish.finish()
+        await second.load.value
+        #expect(sut.postDetail?.isUncompressed == true)
+        #expect(sut.photoReplacement == nil)
+    }
+
     @Test func testReplacePhoto_TurnedDownSaysWhyAndCanBeRetried() async throws {
         let (sut, _, _) = try await setupPhotoPost(account: "replacePhotoDifferent_account")
         let different = ImageReplacement(status: "different_photo", message: "Another photo")

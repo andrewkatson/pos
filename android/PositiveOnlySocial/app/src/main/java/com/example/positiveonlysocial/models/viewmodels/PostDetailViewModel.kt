@@ -179,6 +179,10 @@ class PostDetailViewModel(
 
     private var photoCheck: Job? = null
 
+    // Counts the changes to the post's photo or its replacement seen here, so a
+    // load sent before the latest one keeps what it brought.
+    private var photoVersion = 0
+
     // Edits saved on this screen (issue #462). A load whose request went out
     // before a save can land after it with the old text, so every load
     // re-applies these over anything older (see savedEditIsNewer).
@@ -347,6 +351,7 @@ class PostDetailViewModel(
 
     private suspend fun loadAllDataInternal() {
         val audienceMark = AudienceSaves.mark()
+        val photoMark = photoVersion
         try {
             // These authenticated GETs need the session token so the backend can
             // report whether the current user has liked the post / each comment.
@@ -362,8 +367,14 @@ class PostDetailViewModel(
             // 1. Fetch the main post details
             val postResponse = api.getPostDetails(token, postIdentifier)
             if (postResponse.isSuccessful) {
-                _postDetail.value = postResponse.body()?.let { applySavedEdit(it).withSavedAudience(audienceMark) }
-                watchPhotoReplacement()
+                val shown = _postDetail.value
+                val loaded = postResponse.body()?.let { applySavedEdit(it).withSavedAudience(audienceMark) }
+                if (shown != null && photoVersion != photoMark) {
+                    _postDetail.value = loaded?.withPhotoOf(shown)
+                } else {
+                    _postDetail.value = loaded
+                    watchPhotoReplacement()
+                }
             } else {
                 throw Exception("Failed to load post details")
             }
@@ -1034,36 +1045,52 @@ class PostDetailViewModel(
         val response = api.replacePostImage(token, postIdentifier, ReplacePostImageRequest(upload.imageUrl, sha256))
         val result = response.body()
             ?: return ApiErrors.messageFor(response, fallback = "Failed to replace the photo. Please try again.")
-        if (result.imageReplacement == null) {
-            refresh()
-        } else {
-            _postDetail.value = _postDetail.value?.copy(imageReplacement = result.imageReplacement)
+        photoVersion++
+        _postDetail.value = _postDetail.value?.copy(imageReplacement = result.imageReplacement)
+        if (result.imageReplacement != null) {
             watchPhotoReplacement()
+        } else if (!showCheckedPhoto()) {
+            refresh()
         }
         return null
     }
 
+    /** Shows the outcome of the latest replacement. False if it is still being
+     * checked, or can't be fetched. Not a [refresh], which is skipped while the
+     * page is loading. */
+    private suspend fun showCheckedPhoto(): Boolean {
+        val latest = try {
+            keychainHelper.load(UserSession::class.java, service, account)
+                ?.let { api.getPostDetails(it.sessionToken, postIdentifier).body() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not check on the replacement photo", e)
+            null
+        }
+        if (latest == null || latest.imageReplacement?.isPending == true) return false
+        photoVersion++
+        _postDetail.value = _postDetail.value?.withPhotoOf(latest)
+        return true
+    }
+
+    private fun Post.withPhotoOf(other: Post) = copy(
+        imageUrl = other.imageUrl,
+        originalImageUrl = other.originalImageUrl,
+        blurHash = other.blurHash,
+        isUncompressed = other.isUncompressed,
+        imageReplacement = other.imageReplacement
+    )
+
     /** While a replacement is being checked, asks now and then whether it is
-     * done, then reloads. */
+     * done. */
     private fun watchPhotoReplacement() {
         photoCheck?.cancel()
         if (_postDetail.value?.imageReplacement?.isPending != true) return
         photoCheck = viewModelScope.launch {
             repeat(MAX_PHOTO_CHECKS) {
                 delay(PHOTO_CHECK_INTERVAL_MS)
-                val latest = try {
-                    keychainHelper.load(UserSession::class.java, service, account)
-                        ?.let { api.getPostDetails(it.sessionToken, postIdentifier).body() }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "Could not check on the replacement photo", e)
-                    null
-                }
-                if (latest != null && latest.imageReplacement?.isPending != true) {
-                    refresh()
-                    return@launch
-                }
+                if (showCheckedPhoto()) return@launch
             }
         }
     }

@@ -1181,11 +1181,11 @@ struct UserSession: Codable, Equatable {
 struct PostDisplayData: Identifiable, Equatable {
     let id: String // postIdentifier
     /// Nil for a text-only post (#307).
-    let imageURL: String?
+    var imageURL: String?
     /// The full-resolution original image URL, used as a fallback when the
     /// compressed `imageURL` fails to load (see `Post.originalImageUrl`).
     /// Optional for backward compatibility with responses that predate the field.
-    let originalImageURL: String?
+    var originalImageURL: String?
     /// `var` so a saved caption edit (issue #462) can update it in place.
     var caption: String
     /// Caption font + background color keys (issue #318); "default" is normal.

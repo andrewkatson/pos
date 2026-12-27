@@ -96,6 +96,9 @@ final class PostDetailViewModel: ObservableObject {
     /// #651): being checked, or why it didn't go through. Nil otherwise.
     @Published private(set) var photoReplacement: ImageReplacement?
     private var photoCheck: Task<Void, Never>?
+    /// Counts the changes to the post's photo or its replacement seen here, so
+    /// a load sent before the latest one keeps what it brought.
+    private var photoVersion = 0
     /// Replaced in tests, along with the upload to S3.
     var photoCheckInterval: Duration = .seconds(5)
     var uploadOriginal: (Data, URL) async throws -> Void = { try await S3Uploader().uploadOriginal($0, to: $1) }
@@ -259,6 +262,7 @@ final class PostDetailViewModel: ObservableObject {
 
     private func performLoad() async {
             let audienceMark = SavedAudience.mark
+            let photoMark = photoVersion
             do {
                 // These authenticated GETs need the session token so the backend can
                 // report whether the current user has liked the post / each comment.
@@ -275,6 +279,7 @@ final class PostDetailViewModel: ObservableObject {
                 let postData = try await api.getPostDetails(sessionManagementToken: token, postIdentifier: postIdentifier)
                 let postFields = try self.decodeSingle(from: postData, type: PostDetailsFields.self)
 
+                let shown = self.postDetail
                 self.postDetail = self.applyingSavedEdit(to: PostDisplayData(
                     id: postFields.post_identifier,
                     imageURL: postFields.image_url,
@@ -299,8 +304,14 @@ final class PostDetailViewModel: ObservableObject {
                     isHidden: postFields.hidden ?? false,
                     editedTime: postFields.edited_time
                 ), fetchedEditedTime: postFields.edited_time)
-                self.photoReplacement = postFields.image_replacement
-                self.watchPhotoReplacement()
+                if let shown, self.photoVersion != photoMark {
+                    self.postDetail?.imageURL = shown.imageURL
+                    self.postDetail?.originalImageURL = shown.originalImageURL
+                    self.postDetail?.isUncompressed = shown.isUncompressed
+                } else {
+                    self.photoReplacement = postFields.image_replacement
+                    self.watchPhotoReplacement()
+                }
                 // Server truth for the reported flag, so it survives reloads.
                 self.isPostReported = postFields.is_reported ?? false
 
@@ -1051,10 +1062,11 @@ final class PostDetailViewModel: ObservableObject {
             sessionManagementToken: token, postIdentifier: postIdentifier,
             imageURL: upload.imageUrl, imageSHA256: original.sha256)
         photoReplacement = try decodeSingle(from: response, type: ReplacePostImageResponse.self).imageReplacement
-        if photoReplacement == nil {
-            await refresh()
-        } else {
+        photoVersion += 1
+        if photoReplacement != nil {
             watchPhotoReplacement()
+        } else if !(await showCheckedPhoto()) {
+            await refresh()
         }
     }
 
@@ -1066,8 +1078,8 @@ final class PostDetailViewModel: ObservableObject {
     }
 
     /// While a replacement is being checked, asks now and then whether it is
-    /// done and then reloads. Gives up after two minutes; opening the post
-    /// again shows the outcome too.
+    /// done. Gives up after two minutes; opening the post again shows the
+    /// outcome too.
     private func watchPhotoReplacement() {
         photoCheck?.cancel()
         guard photoReplacement?.isPending == true else { return }
@@ -1075,20 +1087,26 @@ final class PostDetailViewModel: ObservableObject {
             for _ in 0..<24 {
                 try? await Task.sleep(for: photoCheckInterval)
                 guard !Task.isCancelled, let self else { return }
-                if await self.isPhotoChecked() {
-                    // Not from this task, which the reload cancels.
-                    Task { await self.refresh() }
-                    return
-                }
+                if await self.showCheckedPhoto() { return }
             }
         }
     }
 
-    private func isPhotoChecked() async -> Bool {
+    /// Shows the outcome of the latest replacement. False if it is still being
+    /// checked, or can't be fetched. Not a `refresh()`, which is skipped while
+    /// the page is loading.
+    private func showCheckedPhoto() async -> Bool {
         guard let token = try? sessionToken(),
               let data = try? await api.getPostDetails(sessionManagementToken: token, postIdentifier: postIdentifier),
-              let fields = try? decodeSingle(from: data, type: PostDetailsFields.self) else { return false }
-        return fields.image_replacement?.isPending != true
+              let fields = try? decodeSingle(from: data, type: PostDetailsFields.self),
+              // Cancelled means a newer load or attempt has taken over.
+              !Task.isCancelled, fields.image_replacement?.isPending != true else { return false }
+        photoVersion += 1
+        postDetail?.imageURL = fields.image_url
+        postDetail?.originalImageURL = fields.original_image_url
+        postDetail?.isUncompressed = fields.is_uncompressed ?? false
+        photoReplacement = fields.image_replacement
+        return true
     }
 
     // MARK: - Changing the audience (issue #650)

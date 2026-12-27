@@ -100,6 +100,15 @@ const COMMENT_BATCH_SIZE = 30
 const PHOTO_CHECK_INTERVAL_MS = 5000
 const MAX_PHOTO_CHECKS = 24
 
+/** The parts of a post that swapping its photo changes. */
+const photoOf = (post: PostDetails) => ({
+  image_url: post.image_url,
+  original_image_url: post.original_image_url,
+  image_blurhash: post.image_blurhash,
+  is_uncompressed: post.is_uncompressed,
+  image_replacement: post.image_replacement,
+})
+
 type ReportTarget = { type: 'post' } | { type: 'comment'; comment: CommentView }
 type AudienceTarget = { type: 'post' } | { type: 'comment'; comment: CommentView }
 type DeleteTarget = { type: 'post' } | { type: 'comment'; comment: CommentView }
@@ -258,6 +267,10 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
     Map<string, { body: string; formatting: CommentFormatSpan[] | null; editedTime: string | null }>
   >(new Map())
 
+  // Counts the changes to the post's photo or its replacement seen on this page
+  // (issue #651), so a load sent before the latest one keeps what it brought.
+  const photoVersion = useRef(0)
+
   // Audiences saved on this page (issue #650), likewise laid over any load sent
   // before the save finished.
   // Keyed by post or comment id.
@@ -278,6 +291,7 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
 
     const performLoad = async () => {
       const mark = audienceMark()
+      const photoMark = photoVersion.current
       const toView = (c: Comment, threadId: string): CommentView => ({
         id: c.comment_identifier,
         threadId,
@@ -322,10 +336,12 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
           edited_time: savedCaption.editedTime,
         }
       }
-      setPost({
+      const isPhotoStale = photoVersion.current !== photoMark
+      setPost(prev => ({
         ...details,
         audience: currentAudience(savedAudiences.current.get(postId), { audience: details.audience, mark }),
-      })
+        ...(prev && isPhotoStale ? photoOf(prev) : {}),
+      }))
       setPostLikeCount(details.post_likes)
       // Like/report state comes from the server so it survives reloads; older
       // responses without the fields leave the current local state alone.
@@ -662,6 +678,7 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
 
   function photoSent(replacement: ImageReplacement | null) {
     setReplacePhotoOpen(false)
+    photoVersion.current += 1
     if (replacement) setPost(prev => (prev ? { ...prev, image_replacement: replacement } : prev))
     else void loadAll()
   }
@@ -679,19 +696,9 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
         .getPostDetails(postId)
         .then(details => {
           if (isStale || details.image_replacement?.status === 'pending') return
+          photoVersion.current += 1
           // Only what the swap changes, so nothing else on the page moves.
-          setPost(prev =>
-            prev
-              ? {
-                  ...prev,
-                  image_url: details.image_url,
-                  original_image_url: details.original_image_url,
-                  image_blurhash: details.image_blurhash,
-                  is_uncompressed: details.is_uncompressed,
-                  image_replacement: details.image_replacement,
-                }
-              : prev,
-          )
+          setPost(prev => (prev ? { ...prev, ...photoOf(details) } : prev))
         })
         // The next check, or opening the post again, will tell.
         .catch(() => {})

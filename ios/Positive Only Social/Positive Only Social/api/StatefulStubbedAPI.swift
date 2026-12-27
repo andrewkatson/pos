@@ -1887,6 +1887,10 @@ final class StatefulStubbedAPI: Networking {
         return try createSerializedListResponse(fieldsList: fieldObjects)
     }
 
+    /// Holds back the next `getPostDetails` answer, which by then is decided,
+    /// so tests can have something happen in between.
+    public var beforeNextPostDetails: (() async -> Void)?
+
     func getPostDetails(sessionManagementToken: String, postIdentifier: String) async throws -> Data {
         await simulateNetwork()
         guard let user = findUser(bySessionToken: sessionManagementToken) else { throw APIError.badServerResponse(statusCode: 401) }
@@ -1956,6 +1960,10 @@ final class StatefulStubbedAPI: Networking {
             author_mood: authorMood(forUserId: post.authorId),
             edited_time: post.editedDate.map { ISO8601DateFormatter().string(from: $0) }
         )
+        if let hold = beforeNextPostDetails {
+            beforeNextPostDetails = nil
+            await hold()
+        }
         return try createSerializedResponse(fields: fields)
     }
 

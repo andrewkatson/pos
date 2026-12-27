@@ -1508,6 +1508,35 @@ test('own post: sends the original and shows the swap once it is checked', async
   }
 })
 
+test('own post: a load sent before the swap does not hide its progress', async () => {
+  localStorage.setItem('username', 'ada')
+  allowance(3)
+  mockGetDetails.mockResolvedValue({ ...post, image_replacement: null })
+  mockUpload.mockReset().mockResolvedValue({ imageUrl: 'http://img/new.jpg', imageSha256: 'abc' })
+  mockReplace.mockReset().mockResolvedValue({ image_replacement: checking })
+  renderDetail()
+  await openPostMenu()
+  await userEvent.click(screen.getByRole('menuitem', { name: REPLACE }))
+  const dialog = screen.getByRole('dialog', { name: REPLACE })
+  await within(dialog).findByText(/3 of 25 used/)
+  await userEvent.upload(
+    within(dialog).getByLabelText('Original photo'),
+    new File(['x'], 'original.jpg', { type: 'image/jpeg' }),
+  )
+
+  let answerSlowly!: (details: typeof post & { image_replacement: null }) => void
+  const calls = mockGetDetails.mock.calls.length
+  mockGetDetails.mockReturnValueOnce(new Promise(resolve => (answerSlowly = resolve)))
+  await userEvent.selectOptions(screen.getByLabelText('Filter comments by group'), 'friend')
+  await waitFor(() => expect(mockGetDetails).toHaveBeenCalledTimes(calls + 1))
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Replace' }))
+  expect(await screen.findByText(checking.message)).toBeInTheDocument()
+
+  await act(async () => answerSlowly({ ...post, caption: 'Reloaded', image_replacement: null }))
+  expect(screen.getByText('Reloaded')).toBeInTheDocument()
+  expect(screen.getByText(checking.message)).toBeInTheDocument()
+})
+
 test('own post: a slow check does not overwrite a newer attempt', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   try {

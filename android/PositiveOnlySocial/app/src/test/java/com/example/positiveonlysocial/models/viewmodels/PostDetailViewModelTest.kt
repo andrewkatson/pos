@@ -511,6 +511,40 @@ class PostDetailViewModelTest {
     }
 
     @Test
+    fun `a load sent before the swap neither hides its progress nor undoes it (#651)`() = runTest {
+        val own = openReplaceDialog()
+        whenever(api.replacePostImage(any(), any(), any()))
+            .thenReturn(Response.success(ReplacePostImageResponse(checking)))
+        val respond = List(2) { kotlinx.coroutines.CompletableDeferred<Unit>() }
+        // Stubbed once: stubbing over an answer that waits would itself wait.
+        var answer: suspend () -> Post = { ownPhoto() }
+        whenever(api.getPostDetails("token123", postIdentifier)).doSuspendableAnswer { Response.success(answer()) }
+        val scheduler = mainDispatcherRule.testDispatcher.scheduler
+
+        answer = { respond[0].await(); ownPhoto() }
+        own.refresh()
+        own.replacePhoto { byteArrayOf(9) }
+        own.awaitReplacement()
+        respond[0].complete(Unit)
+        scheduler.runCurrent()
+        assertFalse(own.isRefreshing.value)
+        assertEquals(checking, own.postDetail.value?.imageReplacement)
+
+        // The check finishes while another load is still under way.
+        answer = { respond[1].await(); ownPhoto(replacement = checking) }
+        own.refresh()
+        answer = { ownPhoto(isUncompressed = true) }
+        scheduler.advanceTimeBy(PHOTO_CHECK_INTERVAL_MS + 1)
+        assertTrue(own.isRefreshing.value)
+        assertEquals(true, own.postDetail.value?.isUncompressed)
+        respond[1].complete(Unit)
+        scheduler.runCurrent()
+        assertFalse(own.isRefreshing.value)
+        assertEquals(true, own.postDetail.value?.isUncompressed)
+        assertNull(own.postDetail.value?.imageReplacement)
+    }
+
+    @Test
     fun `replacePhoto refuses a photo over the limit before uploading (#651)`() = runTest {
         val own = openReplaceDialog(maxBytes = 2)
 
