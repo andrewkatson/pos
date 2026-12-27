@@ -64,6 +64,7 @@
 				VibesHelpers/ShareURL.swift,
 				VibesHelpers/VibesRelativeTime.swift,
 				VibesNetworkManager/AWSManager.swift,
+				VibesNetworkManager/OriginalPhoto.swift,
 				VibesViewModels/AppealsViewModel.swift,
 				VibesViewModels/BlockedUsersViewModel.swift,
 				VibesViewModels/FeedViewModel.swift,
@@ -109,6 +110,7 @@
 				VibesViews/ShareActivityView.swift,
 				VibesViews/TagFeedView.swift,
 				VibesViews/TermsOfServiceView.swift,
+				VibesViews/UncompressedBadgeView.swift,
 				VibesViews/VerifyResetView.swift,
 				VibesViews/VibesAnimatedGradientView.swift,
 			);
@@ -140,6 +142,7 @@
 				VibesHelpers/ShareURL.swift,
 				VibesHelpers/VibesRelativeTime.swift,
 				VibesNetworkManager/AWSManager.swift,
+				VibesNetworkManager/OriginalPhoto.swift,
 				VibesViewModels/AppealsViewModel.swift,
 				VibesViewModels/BlockedUsersViewModel.swift,
 				VibesViewModels/FeedViewModel.swift,
@@ -185,6 +188,7 @@
 				VibesViews/ShareActivityView.swift,
 				VibesViews/TagFeedView.swift,
 				VibesViews/TermsOfServiceView.swift,
+				VibesViews/UncompressedBadgeView.swift,
 				VibesViews/VerifyResetView.swift,
 				VibesViews/VibesAnimatedGradientView.swift,
 			);

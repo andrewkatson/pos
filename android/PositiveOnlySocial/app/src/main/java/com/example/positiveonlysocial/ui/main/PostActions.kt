@@ -28,12 +28,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.example.positiveonlysocial.data.model.Post
 import com.example.positiveonlysocial.models.viewmodels.LikesTarget
 import com.example.positiveonlysocial.models.viewmodels.PostListActions
 import com.example.positiveonlysocial.ui.components.AudienceBadge
+import com.example.positiveonlysocial.ui.components.UncompressedBadge
 import com.example.positiveonlysocial.util.ShareLinks
 
 /**
@@ -109,9 +111,13 @@ fun PostActionBar(
             Text(
                 text = "$likeCount likes",
                 style = likeCountStyle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 // The text already says what it counts; the click label is what
                 // tells TalkBack that tapping it opens anything.
+                // In a tile the count gives way before the ⋯ button would.
                 modifier = Modifier
+                    .then(if (compact) Modifier.weight(1f, fill = false) else Modifier)
                     .clickable(onClickLabel = "See who liked this") { onOpenLikes() }
                     .testTag("postLikesCount")
             )
@@ -120,6 +126,11 @@ fun PostActionBar(
                 text = if (isOwnPost) "$likeCount likes" else "$likeCount",
                 style = likeCountStyle
             )
+        }
+
+        if (post.isUncompressed == true) {
+            Spacer(modifier = Modifier.width(if (compact) 2.dp else 8.dp))
+            UncompressedBadge(compact = compact)
         }
 
         // Who can see this post, on your own posts only (issue #518). The

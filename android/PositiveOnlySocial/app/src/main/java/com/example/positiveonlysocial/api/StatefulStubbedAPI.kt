@@ -196,6 +196,8 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         // Whether the author has turned off commenting on this post (issue
         // #492), either at creation or afterward via lockComments/unlockComments.
         var commentsDisabled: Boolean = false,
+        // Whether the photo was kept uncompressed (issue #651).
+        val isUncompressed: Boolean = false,
         val likes: MutableSet<String> = mutableSetOf(), // Set of User IDs
         // User ids who saved this post (issue #193/#412).
         val savers: MutableSet<String> = mutableSetOf(),
@@ -992,6 +994,19 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         }
     }
 
+    // Uncompressed photos each account may hold (issue #651); tests can lower it.
+    var uncompressedImageLimit = 25
+
+    private fun uncompressedUsed(userId: String): Int =
+        posts.count { it.authorId == userId && it.isUncompressed }
+
+    override suspend fun getUncompressedQuota(token: String): Response<UncompressedQuota> {
+        val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Unauthorized")
+        return Response.success(
+            UncompressedQuota(uncompressedUsed(user.id), uncompressedImageLimit, 25L * 1024 * 1024)
+        )
+    }
+
     override suspend fun makePost(token: String, request: CreatePostRequest): Response<CreatePostResponse> {
         val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Unauthorized")
 
@@ -1002,9 +1017,14 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             return errorGeneric(400, "Text is not positive")
         }
 
+        if (request.uncompressed && uncompressedUsed(user.id) >= uncompressedImageLimit) {
+            return errorGeneric(400, "You are already using all $uncompressedImageLimit of your uncompressed photos. Delete one to free it up, or share this photo compressed.")
+        }
+
         val newPost = PostMock(
             authorId = user.id,
             imageUrl = request.imageUrl,
+            isUncompressed = request.uncompressed,
             caption = request.caption,
             tags = extractTags(request.caption),
             captionFont = request.captionFont,
@@ -1424,6 +1444,8 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             tags = post.tags,
             audience = post.audience,
             commentsDisabled = post.commentsDisabled,
+            originalImageUrl = post.imageUrl,
+            isUncompressed = post.isUncompressed,
             // Lists carry the edit time too, so PostListActions can tell a
             // refreshed row from an older one (issue #462).
             editedTime = post.editedTime?.toString(),
@@ -1478,6 +1500,8 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             tags = post.tags,
             audience = post.audience,
             commentsDisabled = post.commentsDisabled,
+            originalImageUrl = post.imageUrl,
+            isUncompressed = post.isUncompressed,
             editedTime = post.editedTime?.toString(),
             authorMood = author.mood
         ))

@@ -199,6 +199,7 @@ import Foundation
     static let pathSegmentThreads = "threads"
     static let pathSegmentUnblock = "unblock"
     static let pathSegmentUploadUrl = "upload-url"
+    static let pathSegmentUncompressedQuota = "uncompressed-quota"
     static let pathSegmentUncomment = "uncomment"
     static let pathSegmentUnfollow = "unfollow"
     static let pathSegmentUnfollowed = "followed"

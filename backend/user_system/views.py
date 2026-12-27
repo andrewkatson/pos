@@ -33,6 +33,7 @@ from .classifiers.classifier_utils import get_available_apis
 from .classifiers.prefilter import prefilter_text
 from .constants import Patterns, Params, POST_BATCH_SIZE, \
     MAX_CAPTION_LENGTH, MAX_COMMENT_LENGTH, MAX_BIO_LENGTH, MAX_MOOD_LENGTH, MOOD_PRESETS, \
+    MAX_UNCOMPRESSED_IMAGE_BYTES, \
     COMMENT_BATCH_SIZE, Fields, COMMENT_THREAD_BATCH_SIZE, LIKE_BATCH_SIZE, FOLLOW_REQUEST_BATCH_SIZE, \
     VERIFY_RESET_MAX_ATTEMPTS, VERIFY_RESET_LOCKOUT_MINUTES, \
     ACCOUNT_BANNED, EMAIL_NOT_VERIFIED, EMAIL_VERIFICATION_TOKEN_HOURS, BAN_TYPE_OUTRIGHT, \
@@ -74,6 +75,9 @@ from .cloudfront import sign_compressed_url, sign_original_url
 from .s3 import delete_image, generate_presigned_upload, image_url_to_key, is_source_bucket_url, \
     strip_query_and_fragment
 from .tags import set_post_tags
+from .uncompressed_images import UncompressedImageError, has_free_slot, \
+    is_valid_sha256, store_compressed_upload, store_verified_upload, \
+    uncompressed_images_used
 from .visibility import audience_admits, can_view_post, in_same_age_band, privacy_admits, \
     searchable_users, searchable_users_q, \
     visible_comment_threads, visible_comments, visible_posts, PUBLIC_VIEWER
@@ -2641,6 +2645,20 @@ def create_upload_url(request):
     })
 
 
+@api_login_required
+@ratelimit(key='user', rate='60/m', block=True)
+@require_GET
+def get_uncompressed_quota(request):
+    """How many uncompressed image slots the caller holds and may hold, and how
+    large one may be (issue #651)."""
+    logger.info("Endpoint get_uncompressed_quota invoked by IP or User")
+    return log_and_return_json("get_uncompressed_quota", {
+        Fields.uncompressed_images_used: uncompressed_images_used(request.user),
+        Fields.uncompressed_image_limit: request.user.uncompressed_image_limit,
+        Fields.max_uncompressed_image_bytes: MAX_UNCOMPRESSED_IMAGE_BYTES,
+    })
+
+
 def _is_valid_caption(caption):
     """Whether `caption` passes the character rules a post caption must meet,
     on create and on edit alike. Length is checked separately so it can carry
@@ -2690,6 +2708,12 @@ def _rejected_edit_response(view_name, what, text_result):
         Fields.reason_code: text_result.public_reason_code(),
         Fields.appealable: False,
     }, status=400)
+
+
+def _uncompressed_limit_response(user):
+    return log_and_return_json("make_post", {
+        'error': f"You are already using all {user.uncompressed_image_limit} of your uncompressed photos. "
+                 "Delete one to free it up, or share this photo compressed."}, status=400)
 
 
 @csrf_exempt
@@ -2764,6 +2788,18 @@ def make_post(request):
         comments_disabled = False
         invalid_fields.append(Params.comments_disabled)
 
+    # Whether the uploaded photo is an uncompressed original (issue #651), and
+    # the hash of that original. Both are absent from older clients, and neither
+    # means anything without an image.
+    uncompressed = data.get(Fields.uncompressed)
+    if uncompressed is None:
+        uncompressed = False
+    elif not isinstance(uncompressed, bool) or (uncompressed and image_url is None):
+        invalid_fields.append(Params.uncompressed)
+    image_sha256 = data.get(Fields.image_sha256)
+    if image_sha256 is not None and (image_url is None or not is_valid_sha256(image_sha256)):
+        invalid_fields.append(Params.image_sha256)
+
     if len(invalid_fields) > 0:
         logger.warning(f"Make post failed: Invalid fields {invalid_fields} for user_id: {request.user.id}")
         return log_and_return_json("make_post", {'error': f"Invalid fields {invalid_fields}"}, status=400)
@@ -2789,16 +2825,37 @@ def make_post(request):
             Fields.status: POST_STATUS_REJECTED_FINAL,
         }, status=400)
 
+    # Checked again under a lock below; this just avoids fetching a large image
+    # for someone who plainly has no slot for it.
+    if uncompressed and not has_free_slot(request.user):
+        return _uncompressed_limit_response(request.user)
+    # From here on the post uses a copy only the backend can write, so what is
+    # classified below is what gets shown.
+    try:
+        if uncompressed:
+            image_url, image_sha256 = store_verified_upload(image_url, image_sha256)
+        elif image_url:
+            image_url = store_compressed_upload(image_url)
+    except UncompressedImageError as e:
+        return log_and_return_json("make_post", {'error': str(e)}, status=e.status)
+
     # Create the post hidden in the pending state and hand classification to
     # the worker. visible_posts() already shows authors their own hidden posts
     # while hiding them from everyone else, so a pending post is visible only
     # to its author with no extra wiring; the worker later flips it to visible,
     # or to hidden + appealable, or to a final-rejection tombstone.
-    new_post = request.user.post_set.create(
-        image_url=image_url, caption=caption,
-        caption_font=caption_font, background_color=background_color,
-        audience=audience, comments_disabled=comments_disabled,
-        hidden=True, hidden_reason=HIDDEN_REASON_PENDING_CLASSIFICATION)
+    with transaction.atomic():
+        if uncompressed:
+            # Two posts sent at once must not both take the last slot.
+            author = get_user_model().objects.select_for_update(no_key=True).get(pk=request.user.pk)
+            if not has_free_slot(author):
+                return _uncompressed_limit_response(author)
+        new_post = request.user.post_set.create(
+            image_url=image_url, caption=caption,
+            is_uncompressed=uncompressed, image_sha256=image_sha256,
+            caption_font=caption_font, background_color=background_color,
+            audience=audience, comments_disabled=comments_disabled,
+            hidden=True, hidden_reason=HIDDEN_REASON_PENDING_CLASSIFICATION)
     # Harvest #hashtags now (issue #379). Tagging a pending post is safe: the
     # post stays author-only until classification clears it, and visible_posts
     # keeps a hidden/rejected post out of everyone else's tag feed regardless.
@@ -3407,6 +3464,7 @@ def get_saved_posts(request, batch):
                 # Lambda-generated compressed copy is still missing (#252/#254).
                 Fields.original_image_url: sign_original_url(post.image_url),
                 Fields.image_blurhash: post.image_blurhash,
+                Fields.is_uncompressed: post.is_uncompressed,
                 Fields.author_username: post.author.username,
                 **_author_identity_fields(post.author),
                 Fields.caption: post.caption,
@@ -3645,6 +3703,7 @@ def get_posts_in_feed(request, batch):
                 # Lambda-generated compressed copy is still missing (#252/#254).
                 Fields.original_image_url: sign_original_url(post.image_url),
                 Fields.image_blurhash: post.image_blurhash,
+                Fields.is_uncompressed: post.is_uncompressed,
                 Fields.author_username: post.author.username,
                 **_author_identity_fields(post.author),
                 Fields.caption: post.caption,
@@ -3714,6 +3773,7 @@ def get_posts_for_followed_users(request, batch):
             # Lambda-generated compressed copy is still missing (#252/#254).
             Fields.original_image_url: sign_original_url(post.image_url),
             Fields.image_blurhash: post.image_blurhash,
+            Fields.is_uncompressed: post.is_uncompressed,
             Fields.author_username: post.author.username,
             **_author_identity_fields(post.author),
             Fields.caption: post.caption,
@@ -3808,6 +3868,7 @@ def get_top_posts(request, batch):
             # Lambda-generated compressed copy is still missing (#252/#254).
             Fields.original_image_url: sign_original_url(post.image_url),
             Fields.image_blurhash: post.image_blurhash,
+            Fields.is_uncompressed: post.is_uncompressed,
             Fields.author_username: post.author.username,
             **_author_identity_fields(post.author),
             Fields.caption: post.caption,
@@ -3924,6 +3985,7 @@ def get_posts_for_user(request, username, batch):
                 # user re-logs in. See issues #252 and #254.
                 Fields.original_image_url: sign_original_url(post.image_url),
                 Fields.image_blurhash: post.image_blurhash,
+                Fields.is_uncompressed: post.is_uncompressed,
                 Fields.caption: post.caption,
                 **_caption_style_fields(post),
                 Fields.author_username: target_user.username,
@@ -3965,6 +4027,7 @@ def get_post_details(request, post_identifier):
             # Lambda-generated compressed copy is still missing (#252/#254).
             Fields.original_image_url: sign_original_url(post.image_url),
             Fields.image_blurhash: post.image_blurhash,
+            Fields.is_uncompressed: post.is_uncompressed,
             Fields.caption: post.caption,
             **_caption_style_fields(post),
             Fields.creation_time: post.creation_time,
@@ -4036,6 +4099,7 @@ def get_posts_for_tag(request, tag, batch):
                 # Lambda-generated compressed copy is still missing (#252/#254).
                 Fields.original_image_url: sign_original_url(post.image_url),
                 Fields.image_blurhash: post.image_blurhash,
+                Fields.is_uncompressed: post.is_uncompressed,
                 Fields.author_username: post.author.username,
                 **_author_identity_fields(post.author),
                 Fields.caption: post.caption,
@@ -4985,6 +5049,7 @@ def _public_post_fields(post, post_likes=None):
         # Lambda-generated compressed copy is still missing (#252/#254).
         Fields.original_image_url: sign_original_url(post.image_url),
         Fields.image_blurhash: post.image_blurhash,
+        Fields.is_uncompressed: post.is_uncompressed,
         Fields.caption: post.caption,
         **_caption_style_fields(post),
         Fields.creation_time: post.creation_time,
@@ -6966,6 +7031,7 @@ def get_hidden_posts(request, batch):
             Fields.post_identifier: post.post_identifier,
             Fields.image_url: sign_compressed_url(post.image_url),
             Fields.image_blurhash: post.image_blurhash,
+            Fields.is_uncompressed: post.is_uncompressed,
             Fields.caption: post.caption,
             **_caption_style_fields(post),
             Fields.hidden_reason: post.hidden_reason,

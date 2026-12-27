@@ -267,7 +267,8 @@ struct PostActionBar: View {
 
     var body: some View {
         let state = postActions.state(for: post)
-        HStack(spacing: 6) {
+        // Tighter in a tile, where an own post can carry two badges.
+        HStack(spacing: showsPostDetails ? 6 : 3) {
             // The backend rejects liking your own post, so it has no heart —
             // matching PostDetailView.
             if !state.isOwn {
@@ -287,7 +288,13 @@ struct PostActionBar: View {
             // (issue #476).
             Text(state.isOwn ? "\(state.likeCount) likes" : "\(state.likeCount)")
                 .foregroundColor(.secondary)
+                // Shrinks before anything beside it is squeezed out.
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 .accessibilityIdentifier("PostListLikeCount")
+            if post.isUncompressed {
+                UncompressedBadgeView(compact: !showsPostDetails)
+            }
             // Who can see this post, on your own posts only (issue #518). The
             // profile-grid tiles are a third of the screen wide, so they get
             // just the icon; feed rows have room for the label too.

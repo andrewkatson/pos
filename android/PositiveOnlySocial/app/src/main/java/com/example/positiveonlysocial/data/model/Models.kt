@@ -280,8 +280,24 @@ data class CreatePostRequest(
     @SerializedName("background_color") val backgroundColor: String = "default",
     // Turns off commenting from the moment the post is created (issue #492).
     // False (the historical default) keeps comments allowed.
-    @SerializedName("comments_disabled") val commentsDisabled: Boolean = false
+    @SerializedName("comments_disabled") val commentsDisabled: Boolean = false,
+    // The uploaded image is the author's original, which uses one of their
+    // slots (issue #651).
+    val uncompressed: Boolean = false,
+    // That original's hash, whichever version was uploaded, so it can be
+    // recognized later. Gson omits it when null.
+    @SerializedName("image_sha256") val imageSha256: String? = null
 )
+
+/** The caller's uncompressed photo allowance (issue #651). */
+data class UncompressedQuota(
+    @SerializedName("uncompressed_images_used") val used: Int,
+    @SerializedName("uncompressed_image_limit") val limit: Int,
+    // The largest file accepted.
+    @SerializedName("max_uncompressed_image_bytes") val maxBytes: Long
+) {
+    val remaining: Int get() = maxOf(0, limit - used)
+}
 
 data class CreatePostResponse(
     @SerializedName("post_identifier") val postIdentifier: String,
@@ -431,7 +447,12 @@ data class Post(
     @SerializedName("edited_time") val editedTime: String? = null,
     // The author's mood (issue #628), shown beside their name. Nullable (Gson
     // ignores Kotlin defaults for absent JSON) and appended last.
-    @SerializedName("author_mood") val authorMood: String? = null
+    @SerializedName("author_mood") val authorMood: String? = null,
+    // Whether the photo was kept uncompressed (issue #651), in which case
+    // originalImageUrl is the author's original. Nullable because Gson ignores
+    // Kotlin defaults for absent JSON; read as `isUncompressed == true`.
+    // Appended last so positional constructions are unaffected.
+    @SerializedName("is_uncompressed") val isUncompressed: Boolean? = false
 )
 
 // --- Changing the audience (issue #650) ---

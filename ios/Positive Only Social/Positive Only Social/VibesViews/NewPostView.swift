@@ -37,6 +37,10 @@ struct NewPostView: View {
     @State private var selectedAudience: PostAudience = .public
     // Turn off commenting from the moment the post is created (issue #492).
     @State private var commentsDisabled = false
+    // Keep the photo as it is instead of compressing it (issue #651). The option
+    // is offered only once the member's allowance is known.
+    @State private var keepUncompressed = false
+    @State private var uncompressedQuota: UncompressedQuota?
     // Whole-caption font + whole-tile background color keys (issue #318).
     @State private var captionFont = "default"
     @State private var backgroundColor = "default"
@@ -101,6 +105,7 @@ struct NewPostView: View {
                     // Only an image post has a photo picker (issue #520).
                     if isImagePost {
                         photoControls
+                        uncompressedToggle
                     }
 
                     // TextEditor has no built-in placeholder, so overlay one that
@@ -239,6 +244,10 @@ struct NewPostView: View {
             .onChange(of: selectedImageData) {
                 selectedImage = selectedImageData.flatMap { UIImage(data: $0) }
             }
+            .task(id: postType) {
+                guard isImagePost else { return }
+                await loadUncompressedQuota()
+            }
             // Each tab has its own default for the formatting group: open for
             // text, collapsed behind "Advanced options" for image (issue #520).
             .onChange(of: postType) {
@@ -296,6 +305,9 @@ struct NewPostView: View {
             PhotosPicker(
                 selection: $selectedItem,
                 matching: .images,
+                // The file as it is in the library: an automatic conversion
+                // would change the photo we hash and may keep (issue #651).
+                preferredItemEncoding: .current,
                 photoLibrary: .shared()
             ) {
                 pickerLabel
@@ -304,6 +316,45 @@ struct NewPostView: View {
             .controlSize(.large)
             .accessibilityIdentifier("SelectAPhotoPicker")
         }
+    }
+
+    private var isUncompressed: Bool {
+        isImagePost && keepUncompressed && (uncompressedQuota?.remaining ?? 0) > 0
+    }
+
+    /// Offers to spend one of the member's uncompressed slots (issue #651).
+    @ViewBuilder
+    private var uncompressedToggle: some View {
+        if let quota = uncompressedQuota {
+            Toggle(isOn: Binding(get: { isUncompressed }, set: { keepUncompressed = $0 })) {
+                Text("Keep uncompressed")
+                Text(quota.remaining > 0
+                     ? "\(quota.used) of \(quota.limit) used. Location data is always removed."
+                     : "All \(quota.limit) used. Delete an uncompressed post to free one up.")
+            }
+            .disabled(isLoading || quota.remaining == 0)
+            .accessibilityIdentifier("KeepUncompressedToggle")
+        }
+    }
+
+    /// Without an answer the option just isn't shown; posting still works.
+    private func loadUncompressedQuota() async {
+        do {
+            guard let session = try keychainHelper.load(UserSession.self, from: GVOAppConstants.keychainService, account: "userSessionToken") else { return }
+            let data = try await api.getUncompressedQuota(sessionManagementToken: session.sessionToken)
+            uncompressedQuota = try JSONDecoder().decode(UncompressedQuota.self, from: data)
+        } catch {
+            uncompressedQuota = nil
+        }
+    }
+
+    /// The photo in full quality without its metadata, and its hash. Off the
+    /// main actor, since a large photo takes a moment.
+    private static func prepareOriginal(_ data: Data, maxBytes: Int) async throws -> (jpeg: Data, sha256: String) {
+        try await Task.detached(priority: .userInitiated) {
+            let jpeg = try OriginalPhoto.jpeg(from: data, maxBytes: maxBytes)
+            return (jpeg, OriginalPhoto.sha256(of: jpeg))
+        }.value
     }
 
     /// An image post as the feed lays it out: the photo (or a placeholder that
@@ -365,9 +416,26 @@ struct NewPostView: View {
                 // for a text post, so the upload is skipped entirely and a
                 // text-only post is created (#307).
                 var imageURLString: String? = nil
+                var imageSHA256: String? = nil
+                let uncompressed = isUncompressed
                 if let imageData = photoData {
                     var uploadedURLString = "https://picsum.photos/400/400"
                     if !isTesting() {
+                        // Checked before asking for an upload URL, so a photo
+                        // that is too large never uses one up.
+                        var original: Data?
+                        if uncompressed, let maxBytes = uncompressedQuota?.maxBytes {
+                            let prepared = try await Self.prepareOriginal(imageData, maxBytes: maxBytes)
+                            guard prepared.jpeg.count <= maxBytes else {
+                                throw ImageUploadError.tooLargeUncompressed(maxBytes: maxBytes)
+                            }
+                            original = prepared.jpeg
+                            imageSHA256 = prepared.sha256
+                        } else {
+                            // The hash only helps a future re-upload, so never
+                            // lose a post over it.
+                            imageSHA256 = try? await Self.prepareOriginal(imageData, maxBytes: .max).sha256
+                        }
                         let uploadUrlData = try await api.createUploadUrl(
                             sessionManagementToken: userSession.sessionToken
                         )
@@ -375,7 +443,11 @@ struct NewPostView: View {
                         guard let uploadURL = URL(string: uploadUrlResponse.uploadUrl) else {
                             throw ImageUploadError.invalidUploadURL
                         }
-                        try await s3Uploader.upload(data: imageData, to: uploadURL)
+                        if let original {
+                            try await s3Uploader.uploadOriginal(original, to: uploadURL)
+                        } else {
+                            try await s3Uploader.upload(data: imageData, to: uploadURL)
+                        }
                         uploadedURLString = uploadUrlResponse.imageUrl
                     }
                     imageURLString = uploadedURLString
@@ -390,7 +462,9 @@ struct NewPostView: View {
                     audience: selectedAudience.rawValue,
                     captionFont: captionFont,
                     backgroundColor: effectiveBackgroundColor,
-                    commentsDisabled: commentsDisabled
+                    commentsDisabled: commentsDisabled,
+                    uncompressed: uncompressed,
+                    imageSHA256: imageSHA256
                 )
 
                 // Reload the Profile tab's grid so the new post appears there
@@ -423,6 +497,7 @@ struct NewPostView: View {
                 isFormattingExpanded = true
                 caption = ""
                 commentsDisabled = false
+                keepUncompressed = false
                 captionFont = "default"
                 backgroundColor = "default"
                 selectedItem = nil

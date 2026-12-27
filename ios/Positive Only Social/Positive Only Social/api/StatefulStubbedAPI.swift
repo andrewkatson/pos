@@ -137,6 +137,8 @@ fileprivate struct MockPost {
     /// Whether the author has turned off commenting on this post (issue #492),
     /// either at creation or afterward via lockComments/unlockComments.
     var commentsDisabled: Bool = false
+    /// Whether the photo was kept uncompressed (issue #651).
+    var isUncompressed: Bool = false
     /// Hashtags parsed from the caption (issue #379), normalized and sorted.
     var tags: [String] = []
     let createdDate = Date()
@@ -150,6 +152,7 @@ fileprivate struct MockPost {
 fileprivate struct PostListingFields: Codable {
     let post_identifier: String
     let image_url: String?
+    let original_image_url: String?
     let caption: String
     let caption_font: String
     let background_color: String
@@ -182,6 +185,8 @@ fileprivate struct PostListingFields: Codable {
     let audience: String?
     /// Whether the author has turned off commenting on this post (issue #492).
     let comments_disabled: Bool
+    /// Whether the photo was kept uncompressed (issue #651).
+    let is_uncompressed: Bool
     /// Hashtags parsed from the caption (issue #379).
     let tags: [String]
     /// When the caption was last edited (issue #462).
@@ -414,6 +419,7 @@ final class StatefulStubbedAPI: Networking {
         return PostListingFields(
             post_identifier: post.postIdentifier,
             image_url: post.imageURL,
+            original_image_url: post.imageURL,
             caption: post.caption,
             caption_font: post.captionFont,
             background_color: post.backgroundColor,
@@ -442,6 +448,7 @@ final class StatefulStubbedAPI: Networking {
             appealable: isOwnGrid ? isAppealable(post) : nil,
             audience: post.audience,
             comments_disabled: post.commentsDisabled,
+            is_uncompressed: post.isUncompressed,
             tags: post.tags,
             edited_time: post.editedDate.map { ISO8601DateFormatter().string(from: $0) }
         )
@@ -1285,13 +1292,30 @@ final class StatefulStubbedAPI: Networking {
         return try createSerializedResponse(fields: Fields(upload_url: "\(imageUrl)?X-Amz-Signature=stub", image_url: imageUrl))
     }
 
-    func makePost(sessionManagementToken: String, imageURL: String?, caption: String, audience: String? = nil, captionFont: String = "default", backgroundColor: String = "default", commentsDisabled: Bool = false) async throws -> Data {
+    /// Uncompressed photos each account may hold (issue #651); tests can lower it.
+    public var uncompressedImageLimit = 25
+
+    private func uncompressedUsed(by userId: UUID) -> Int {
+        posts.filter { $0.authorId == userId && $0.isUncompressed }.count
+    }
+
+    func getUncompressedQuota(sessionManagementToken: String) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken) else { throw APIError.badServerResponse(statusCode: 400) }
+        return try createSerializedResponse(fields: UncompressedQuota(
+            used: uncompressedUsed(by: user.id), limit: uncompressedImageLimit, maxBytes: 25 * 1024 * 1024))
+    }
+
+    func makePost(sessionManagementToken: String, imageURL: String?, caption: String, audience: String? = nil, captionFont: String = "default", backgroundColor: String = "default", commentsDisabled: Bool = false, uncompressed: Bool = false, imageSHA256: String? = nil) async throws -> Data {
         await simulateNetwork()
         guard let user = findUser(bySessionToken: sessionManagementToken) else { throw APIError.badServerResponse(statusCode: 400) }
         // Stub pre-filter, mirroring the backend's cheap inline check (#282): a
         // blatant hit is rejected immediately and the post is never created.
         if caption.contains("negative") {
             throw APIError.serverError(statusCode: 400, serverMessage: "Text is not positive because your caption did not meet our positivity guidelines. This decision is final and cannot be appealed.")
+        }
+        if uncompressed, uncompressedUsed(by: user.id) >= uncompressedImageLimit {
+            throw APIError.serverError(statusCode: 400, serverMessage: "You are already using all \(uncompressedImageLimit) of your uncompressed photos. Delete one to free it up, or share this photo compressed.")
         }
         var newPost = MockPost(authorId: user.id, imageURL: imageURL, caption: caption)
         newPost.captionFont = captionFont
@@ -1301,6 +1325,7 @@ final class StatefulStubbedAPI: Networking {
         // Nil / unknown audience falls back to public, matching the backend (#392).
         newPost.audience = PostAudience(rawValue: audience ?? "").map { $0.rawValue } ?? PostAudience.public.rawValue
         newPost.commentsDisabled = commentsDisabled
+        newPost.isUncompressed = uncompressed
         newPost.tags = Self.extractTags(from: caption)
         // The real backend classifies asynchronously in a worker; the stub
         // resolves instantly (like the backend's eager dev mode) but still
@@ -1847,6 +1872,7 @@ final class StatefulStubbedAPI: Networking {
         struct Fields: Codable {
             let post_identifier: String
             let image_url: String?
+            let original_image_url: String?
             let caption: String
             let caption_font: String
             let background_color: String
@@ -1860,6 +1886,7 @@ final class StatefulStubbedAPI: Networking {
             let author_username: String
             let audience: String?
             let comments_disabled: Bool
+            let is_uncompressed: Bool
             let tags: [String]
             let author_profile_image_url: String?
             let author_profile_image_original_url: String?
@@ -1871,6 +1898,7 @@ final class StatefulStubbedAPI: Networking {
         let fields = Fields(
             post_identifier: post.postIdentifier,
             image_url: post.imageURL,
+            original_image_url: post.imageURL,
             caption: post.caption,
             caption_font: post.captionFont,
             background_color: post.backgroundColor,
@@ -1890,6 +1918,7 @@ final class StatefulStubbedAPI: Networking {
             author_username: users.first(where: {$0.id == post.authorId})?.username ?? "Unknown User",
             audience: post.audience,
             comments_disabled: post.commentsDisabled,
+            is_uncompressed: post.isUncompressed,
             tags: post.tags,
             author_profile_image_url: authorAvatar,
             author_profile_image_original_url: authorAvatar,
