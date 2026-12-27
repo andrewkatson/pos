@@ -64,10 +64,11 @@ final class NotificationSettingsViewModel: ObservableObject {
 
     /// Turns one push type on or off. Optimistic: the toggle flips immediately
     /// and reverts (with an error) if the save fails. Returns the save, or nil
-    /// when one is already in flight for this type.
+    /// when it is ignored: one is already in flight for this type, or the list
+    /// is reloading and the response would overwrite the change.
     @discardableResult
     func update(_ pref: NotificationPreference, enabled: Bool) -> Task<Void, Never>? {
-        guard !savingTypes.contains(pref.type) else { return nil }
+        guard !isLoading, !savingTypes.contains(pref.type) else { return nil }
         errorMessage = nil
         setLocal(type: pref.type, enabled: enabled)
         savingTypes.insert(pref.type)

@@ -110,4 +110,13 @@ struct Positive_Only_SocialTests_NotificationSettingsViewModel {
         #expect(firstVisit.savingTypes.isEmpty, "The save finished before the load")
         #expect(try !pref("new_like", in: secondVisit).enabled)
     }
+
+    @Test func testUpdate_IgnoredWhileReloading() async throws {
+        let sut = try await makeSignedInSUT()
+        await sut.load()
+        sut.isLoading = true
+
+        #expect(sut.update(try pref("new_like", in: sut), enabled: false) == nil)
+        #expect(try pref("new_like", in: sut).enabled)
+    }
 }

@@ -22,6 +22,7 @@ import org.junit.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.mockito.kotlin.stub
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
@@ -178,5 +179,25 @@ class NotificationSettingsViewModelTest {
         gate.complete(Unit)
         verify(api, times(2)).getNotificationPreferences("token123")
         assertFalse(reopened.isLoading.value)
+    }
+
+    @Test
+    fun `update is ignored while the list is reloading`() = runTest {
+        load()
+        val gate = CompletableDeferred<Unit>()
+        api.stub {
+            onBlocking { getNotificationPreferences("token123") } doSuspendableAnswer {
+                gate.await()
+                Response.success(NotificationPreferencesResponse(prefs))
+            }
+        }
+        viewModel.load()
+
+        viewModel.update("new_like", false)
+
+        assertEquals(true, enabled("new_like"))
+        verify(api, never()).setNotificationPreference(any(), any())
+        gate.complete(Unit)
+        assertFalse(viewModel.isLoading.value)
     }
 }

@@ -90,10 +90,11 @@ class NotificationSettingsViewModel(
 
     /**
      * Turns one push type on or off. Optimistic: flips immediately and reverts
-     * (surfacing an error) if the save fails.
+     * (surfacing an error) if the save fails. Ignored while the list is
+     * reloading, since the response would overwrite the change.
      */
     fun update(type: String, enabled: Boolean) {
-        if (type in _savingTypes.value) return
+        if (_isLoading.value || type in _savingTypes.value) return
         // Only this type is reverted on failure, so a save of another type that
         // overlaps this one keeps its new value.
         val previous = _preferences.value.find { it.type == type }?.enabled

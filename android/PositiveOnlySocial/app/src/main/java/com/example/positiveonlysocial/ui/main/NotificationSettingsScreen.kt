@@ -92,9 +92,10 @@ fun NotificationSettingsScreen(
                         Text(label, modifier = Modifier.weight(1f))
                         Switch(
                             checked = pref.enabled ?: true,
-                            // Disabled while its save is in flight, so a rapid
-                            // re-toggle can't race (#342/#343).
-                            enabled = pref.type != null && pref.type !in savingTypes,
+                            // Disabled while its save or a reload (after a
+                            // rotation) is in flight, so neither can race a
+                            // re-toggle (#342/#343).
+                            enabled = !isLoading && pref.type != null && pref.type !in savingTypes,
                             onCheckedChange = { checked ->
                                 pref.type?.let { viewModel.update(it, checked) }
                             },

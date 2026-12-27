@@ -27,9 +27,9 @@ struct NotificationSettingsView: View {
                     get: { pref.enabled },
                     set: { viewModel.update(pref, enabled: $0) }
                 ))
-                // Disabled while its save is in flight, so a rapid re-toggle
-                // can't race (#342/#343).
-                .disabled(viewModel.savingTypes.contains(pref.type))
+                // Disabled while its save or a reload is in flight, so neither
+                // can race a re-toggle (#342/#343).
+                .disabled(viewModel.isLoading || viewModel.savingTypes.contains(pref.type))
                 .padding(.leading, CGFloat(row.depth) * 16)
                 .accessibilityIdentifier("NotificationToggle_\(pref.type)")
             }
