@@ -10,7 +10,8 @@ import SwiftUI
 // An enum to define our top tabs
 enum FeedType: String, CaseIterable {
     case forYou = "For You"
-    case following = "Following"
+    // Not "Following": that is one of the groups inside this feed (issue #652).
+    case following = "Keep Up With"
     case top = "Top"
 }
 
@@ -210,7 +211,7 @@ struct ForYouFeedView: View {
     }
 }
 
-/// The view for the "Following" feed.
+/// The view for the "Keep Up With" feed: posts from everyone you follow.
 struct FollowingFeedView: View {
     @ObservedObject var viewModel: FollowingFeedViewModel
     @ObservedObject var postActions: PostActionsViewModel

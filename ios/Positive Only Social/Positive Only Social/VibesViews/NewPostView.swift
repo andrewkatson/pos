@@ -86,7 +86,7 @@ struct NewPostView: View {
             Form {
                 Section(header: Text("New Post Details")) {
                     // Text vs. image post (issue #520): the same segmented
-                    // control as the feed's For You / Following switch.
+                    // control as the feed's For You / Keep Up With switch.
                     Picker("Post Type", selection: $postType) {
                         ForEach(PostType.allCases) { type in
                             Text(type.rawValue).tag(type).accessibilityIdentifier(type.rawValue)

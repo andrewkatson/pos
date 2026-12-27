@@ -1,6 +1,6 @@
 # Top posts scoreboard
 
-The Feed tab has a third segment, **Top**, beside For You and Following
+The Feed tab has a third segment, **Top**, beside For You and Keep Up With
 (issue #558). It is a scoreboard of the most-liked **public** posts across the
 whole app over a period the viewer picks: **Today**, **This week** (the
 default), **This month** or **This year**. Each row is numbered by its rank and
@@ -41,7 +41,7 @@ is a 400.
   row's appear hook can still request the next page.
 - **Switching feed.** The website shows one list for all three feeds, so it
   applies the same discard-and-clear handling when switching between For You,
-  Following and Top (and the Following group). iOS and Android keep a separate
+  Keep Up With and Top (and the Keep Up With group). iOS and Android keep a separate
   view model per feed, so switching feed leaves each feed's own list and any
   in-flight request in place; nothing from one feed can land in another.
 - **Depth.** The board stops at `TOP_POSTS_LIMIT` (100). Batches past it are
