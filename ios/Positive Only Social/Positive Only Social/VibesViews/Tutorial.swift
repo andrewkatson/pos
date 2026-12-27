@@ -173,10 +173,9 @@ struct TutorialOverlay: View {
                     .foregroundColor(.secondary)
                 text(title: step.title, body: step.body)
                 HStack(spacing: 16) {
-                    if !isLast {
-                        Button("Skip", action: onSkip)
-                            .accessibilityIdentifier("TutorialSkipButton")
-                    }
+                    // On the last step too: Skip stays on this tab, Done leaves it.
+                    Button("Skip", action: onSkip)
+                        .accessibilityIdentifier("TutorialSkipButton")
                     Spacer()
                     if index > 0 {
                         Button("Back", action: onBack)
@@ -190,16 +189,28 @@ struct TutorialOverlay: View {
         }
     }
 
-    @ViewBuilder private func text(title: String, body: String) -> some View {
-        Text(title)
-            .font(.headline)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityFocused($titleFocused)
-            .accessibilityIdentifier("TutorialTitle")
-        Text(body)
-            .font(.subheadline)
-            .foregroundColor(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+    /// Scrolls only when it doesn't fit (large Dynamic Type sizes), so the
+    /// buttons below always stay on screen.
+    private func text(title: String, body: String) -> some View {
+        ViewThatFits(in: .vertical) {
+            textContent(title: title, body: body)
+            ScrollView { textContent(title: title, body: body) }
+        }
+    }
+
+    private func textContent(title: String, body: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($titleFocused)
+                .accessibilityIdentifier("TutorialTitle")
+            Text(body)
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

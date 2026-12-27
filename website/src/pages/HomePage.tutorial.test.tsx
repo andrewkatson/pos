@@ -114,6 +114,16 @@ test('can be skipped part-way, by button or Escape, and is not offered again', a
   expect(isTutorialPending('u1')).toBe(false)
 })
 
+test('skipping the last step stays on Settings', async () => {
+  markTutorialPending('u1')
+  renderHome()
+  await click('Show Me Around')
+  for (let i = 1; i < TUTORIAL_STEPS.length; i++) await click('Next')
+  await click('Skip')
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.getByText('settings tab')).toBeInTheDocument()
+})
+
 test('Escape declines the offer', async () => {
   markTutorialPending('u1')
   renderHome()

@@ -36,7 +36,7 @@ Session and remember-me tokens are validated by the separate
 
 Someone who has just registered is offered a short tour the first time they
 reach the signed-in app. It is optional: the offer has **Not Now** and **Show Me
-Around**, and the tour can be skipped at any step. Its four steps follow the
+Around**, and the tour can be skipped at any step, the last included. Its four steps follow the
 bottom bar — Profile, Feed, Post, Settings — each a card above the bar with the
 tab it describes on show behind it. The app behind can't be used until the tour
 is answered. Finishing returns to Profile; skipping stays on the current tab.

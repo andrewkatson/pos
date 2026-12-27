@@ -30,6 +30,9 @@ struct HomeView: View {
     // The optional opening tutorial (issue #589): offered to a brand-new member
     // here, and started again from Settings.
     @StateObject private var tutorial = TutorialModel()
+    // Bumped when the tour starts, to rebuild the Feed tab without anything
+    // pushed onto its own navigation stack.
+    @State private var feedGeneration = 0
 
     init(api: Networking, keychainHelper: KeychainHelperProtocol) {
         // We use _viewModel because we are initializing a @StateObject property
@@ -51,6 +54,7 @@ struct HomeView: View {
             
             // Tab 2: Global feed view
             FeedView(api: api, keychainHelper: keychainHelper)
+                .id(feedGeneration)
                 .tabItem {
                     Label("Feed", systemImage: "list.bullet")
                 }.tag(1)
@@ -77,7 +81,8 @@ struct HomeView: View {
             // two never compete for the screen.
             if let position = tutorial.position,
                !authManager.isCheckingPrivacyPolicyAcceptance,
-               !authManager.needsPrivacyPolicyAcceptance {
+               !authManager.needsPrivacyPolicyAcceptance,
+               !authManager.isLoggingOut {
                 TutorialOverlay(
                     position: position,
                     onStart: { tutorial.start() },
@@ -95,8 +100,16 @@ struct HomeView: View {
         }
         .onAppear { tutorial.offerIfPending(userId: authManager.session?.userId) }
         // Each step describes a tab, so show it.
-        .onChange(of: tutorial.position) { _, position in
+        .onChange(of: tutorial.position) { previous, position in
             if case .step(let index) = position {
+                if previous == nil {
+                    // Replayed from Settings: the tabs may be showing a pushed
+                    // post or profile, or search results, instead of the
+                    // screens the steps describe.
+                    profilePath = NavigationPath()
+                    viewModel.searchText = ""
+                    feedGeneration += 1
+                }
                 currentTab = TutorialStep.all[index].tab
             }
         }

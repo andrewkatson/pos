@@ -29,7 +29,10 @@ fun MainScreen(
     rootNavController: NavController, // For navigating out of the main flow (e.g. logout)
     api: PositiveOnlySocialAPI,
     keychainHelper: KeychainHelperProtocol,
-    authManager: AuthenticationManager
+    authManager: AuthenticationManager,
+    // True while a declined privacy policy is logging the user out. Its flags
+    // clear before the session does, and the tutorial mustn't slip in between.
+    isLeaving: Boolean = false
 ) {
     val bottomNavController = rememberNavController()
 
@@ -58,7 +61,9 @@ fun MainScreen(
     fun showTab(route: String) {
         bottomNavController.navigate(route) {
             // Keep the tour's tabs off the back stack: back leaves for Profile.
-            popUpTo(Screen.Home.route)
+            // Profile itself is rebuilt, so it shows the member's own profile
+            // rather than a search they had left open there.
+            popUpTo(Screen.Home.route) { inclusive = route == Screen.Home.route }
             launchSingleTop = true
         }
     }
@@ -80,7 +85,7 @@ fun MainScreen(
     val isCheckingPrivacyPolicy by authManager.isCheckingPrivacyPolicyAcceptance.collectAsState()
 
     PositiveOnlySocialTheme {
-        tutorialPosition?.takeIf { !needsPrivacyPolicy && !isCheckingPrivacyPolicy }?.let { position ->
+        tutorialPosition?.takeIf { !needsPrivacyPolicy && !isCheckingPrivacyPolicy && !isLeaving }?.let { position ->
             Tutorial(
                 position = position,
                 onMove = ::moveTutorial,

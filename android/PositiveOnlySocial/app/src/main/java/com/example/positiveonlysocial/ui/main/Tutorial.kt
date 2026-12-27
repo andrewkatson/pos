@@ -177,7 +177,8 @@ private fun TutorialCard(
             }
             Spacer(Modifier.height(16.dp))
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (!isLast) TextButton(onClick = onSkip) { Text("Skip") }
+                // On the last step too: Skip stays on this tab, Done leaves it.
+                TextButton(onClick = onSkip) { Text("Skip") }
                 Spacer(Modifier.weight(1f))
                 if (position > 0) TextButton(onClick = { onMove(position - 1) }) { Text("Back") }
                 Button(onClick = { if (isLast) onFinish() else onMove(position + 1) }) {

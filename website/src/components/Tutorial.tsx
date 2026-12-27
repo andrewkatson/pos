@@ -77,15 +77,14 @@ function Tutorial({ position, onMove, onClose }: TutorialProps) {
           </p>
         </div>
         <div className="modal__actions">
-          {!isLast && (
-            <button
-              type="button"
-              className="modal__cancel tutorial__skip"
-              onClick={() => onClose(false)}
-            >
-              Skip
-            </button>
-          )}
+          {/* On the last step too: Skip stays on this tab, Done leaves it. */}
+          <button
+            type="button"
+            className="modal__cancel tutorial__skip"
+            onClick={() => onClose(false)}
+          >
+            Skip
+          </button>
           {position > 0 && (
             <button type="button" className="modal__cancel" onClick={() => onMove(position - 1)}>
               Back
