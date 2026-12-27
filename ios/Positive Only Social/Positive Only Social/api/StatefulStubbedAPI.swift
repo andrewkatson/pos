@@ -141,6 +141,8 @@ fileprivate struct MockPost {
     var isUncompressed: Bool = false
     /// The latest attempt to swap the photo for the original (issue #651).
     var imageReplacement: ImageReplacement?
+    /// The original that attempt puts in place once it is approved.
+    var replacementImageURL: String?
     /// Hashtags parsed from the caption (issue #379), normalized and sorted.
     var tags: [String] = []
     let createdDate = Date()
@@ -1297,8 +1299,9 @@ final class StatefulStubbedAPI: Networking {
     /// Uncompressed photos each account may hold (issue #651); tests can lower it.
     public var uncompressedImageLimit = 25
 
+    /// An original still being checked holds its slot already (issue #651).
     private func uncompressedUsed(by userId: UUID) -> Int {
-        posts.filter { $0.authorId == userId && $0.isUncompressed }.count
+        posts.filter { $0.authorId == userId && ($0.isUncompressed || $0.imageReplacement?.isPending == true) }.count
     }
 
     func getUncompressedQuota(sessionManagementToken: String) async throws -> Data {
@@ -1480,10 +1483,11 @@ final class StatefulStubbedAPI: Networking {
         guard uncompressedUsed(by: user.id) < uncompressedImageLimit else {
             throw APIError.serverError(statusCode: 400, serverMessage: "You are already using all \(uncompressedImageLimit) of your uncompressed photos. Delete one to free it up.")
         }
-        posts[postIndex].imageReplacement = nextImageReplacement
-        if nextImageReplacement == nil {
-            posts[postIndex].imageURL = imageURL
-            posts[postIndex].isUncompressed = true
+        posts[postIndex].replacementImageURL = imageURL
+        if nextImageReplacement?.isPending == true {
+            posts[postIndex].imageReplacement = nextImageReplacement
+        } else {
+            finishImageReplacement(postIdentifier: postIdentifier, as: nextImageReplacement)
         }
         return try createSerializedResponse(fields: ReplacePostImageResponse(imageReplacement: nextImageReplacement))
     }
@@ -1492,7 +1496,11 @@ final class StatefulStubbedAPI: Networking {
     public func finishImageReplacement(postIdentifier: String, as outcome: ImageReplacement?) {
         guard let postIndex = posts.firstIndex(where: { $0.postIdentifier == postIdentifier }) else { return }
         posts[postIndex].imageReplacement = outcome
-        if outcome == nil { posts[postIndex].isUncompressed = true }
+        if outcome == nil {
+            posts[postIndex].imageURL = posts[postIndex].replacementImageURL
+            posts[postIndex].isUncompressed = true
+        }
+        posts[postIndex].replacementImageURL = nil
     }
 
     /// Owner-only: changes who may see an existing post (issue #650).

@@ -5,6 +5,7 @@ import com.example.positiveonlysocial.data.model.CommentRequest
 import com.example.positiveonlysocial.data.model.CreatePostRequest
 import com.example.positiveonlysocial.data.model.EditCommentRequest
 import com.example.positiveonlysocial.data.model.EditPostRequest
+import com.example.positiveonlysocial.data.model.ImageReplacement
 import com.example.positiveonlysocial.data.model.RegisterRequest
 import com.example.positiveonlysocial.data.model.ReplacePostImageRequest
 import com.example.positiveonlysocial.data.model.SetAudienceRequest
@@ -84,6 +85,26 @@ class StatefulStubbedApiEditTest {
         assertEquals(true, details.isUncompressed)
         assertEquals(1, api.getUncompressedQuota(token).body()!!.used)
         assertFalse(api.replacePostImage(token, postId, request).isSuccessful)
+    }
+
+    @Test
+    fun `a pending replacement holds a slot and a failed one frees it (#651)`() = runTest {
+        val api = StatefulStubbedAPI().apply { uncompressedImageLimit = 1 }
+        val token = register(api, "author")
+        suspend fun post() =
+            api.makePost(token, CreatePostRequest(imageUrl = "old", caption = "sunny day")).body()!!.postIdentifier
+        val (first, second) = post() to post()
+        val request = ReplacePostImageRequest("new", "a".repeat(64))
+
+        api.nextImageReplacement = ImageReplacement("different_photo", "Another photo")
+        assertTrue(api.replacePostImage(token, first, request).isSuccessful)
+        assertEquals(0, api.getUncompressedQuota(token).body()!!.used)
+
+        api.nextImageReplacement = ImageReplacement("pending", "Being checked")
+        assertTrue(api.replacePostImage(token, first, request).isSuccessful)
+        assertEquals(1, api.getUncompressedQuota(token).body()!!.used)
+        assertFalse(api.replacePostImage(token, second, request).isSuccessful)
+        assertFalse(api.makePost(token, CreatePostRequest(imageUrl = "x", caption = "sunny", uncompressed = true)).isSuccessful)
     }
 
     @Test

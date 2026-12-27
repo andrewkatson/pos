@@ -881,7 +881,8 @@ struct Positive_Only_SocialTests_PostDetailViewModel {
     }
 
     @Test func testReplacePhoto_WaitsForTheCheckThenReloads() async throws {
-        let (sut, _, postID) = try await setupPhotoPost(account: "replacePhotoPending_account")
+        let (sut, token, postID) = try await setupPhotoPost(account: "replacePhotoPending_account")
+        stubAPI.uncompressedImageLimit = 1
         let pending = ImageReplacement(status: "pending", message: "Being checked")
         stubAPI.nextImageReplacement = pending
 
@@ -889,10 +890,15 @@ struct Positive_Only_SocialTests_PostDetailViewModel {
         #expect(sut.photoReplacement == pending)
         #expect(sut.postDetail?.isUncompressed == false)
         #expect(!sut.canReplacePhoto, "One attempt at a time")
+        #expect(try await sut.uncompressedQuota().used == 1, "A pending original holds a slot")
+        await #expect(throws: (any Error).self) {
+            try await self.stubAPI.makePost(sessionManagementToken: token, imageURL: "https://example.com/x.jpeg", caption: "Sunny", uncompressed: true)
+        }
 
         stubAPI.finishImageReplacement(postIdentifier: postID, as: nil)
         for _ in 0..<100 where sut.postDetail?.isUncompressed != true { try await Task.sleep(for: .milliseconds(30)) }
         #expect(sut.postDetail?.isUncompressed == true)
+        #expect(sut.postDetail?.imageURL != "https://example.com/old.jpeg")
         #expect(sut.photoReplacement == nil)
     }
 
@@ -930,6 +936,7 @@ struct Positive_Only_SocialTests_PostDetailViewModel {
         second.finish.finish()
         await second.load.value
         #expect(sut.postDetail?.isUncompressed == true)
+        #expect(sut.postDetail?.imageURL != "https://example.com/old.jpeg")
         #expect(sut.photoReplacement == nil)
     }
 
@@ -943,6 +950,8 @@ struct Positive_Only_SocialTests_PostDetailViewModel {
 
         #expect(sut.photoReplacement == different)
         #expect(sut.postDetail?.isUncompressed == false)
+        #expect(sut.postDetail?.imageURL == "https://example.com/old.jpeg")
+        #expect(try await sut.uncompressedQuota().used == 0, "Turned down, it frees its slot")
         #expect(sut.canReplacePhoto)
     }
 

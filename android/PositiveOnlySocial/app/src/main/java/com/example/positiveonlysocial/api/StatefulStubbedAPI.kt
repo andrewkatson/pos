@@ -999,8 +999,9 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
     // Uncompressed photos each account may hold (issue #651); tests can lower it.
     var uncompressedImageLimit = 25
 
+    // An original still being checked holds its slot already (issue #651).
     private fun uncompressedUsed(userId: String): Int =
-        posts.count { it.authorId == userId && it.isUncompressed }
+        posts.count { it.authorId == userId && (it.isUncompressed || it.imageReplacement?.isPending == true) }
 
     override suspend fun getUncompressedQuota(token: String): Response<UncompressedQuota> {
         val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Unauthorized")

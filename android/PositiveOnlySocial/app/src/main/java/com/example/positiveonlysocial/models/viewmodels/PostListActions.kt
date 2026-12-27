@@ -148,13 +148,11 @@ class PostListActions(
             }
         }
         // And the photo with one swapped for the original on the post detail
-        // screen (issue #651). That can't be undone, so only a row that is still
-        // compressed is older than it.
+        // screen (issue #651).
         scope.launch {
             PostEvents.uncompressedPhotos.collect { swapped ->
-                updatePost(swapped.postIdentifier) {
-                    if (it.isUncompressed == true) it else it.withPhotoOf(swapped)
-                }
+                swappedPhotos[swapped.postIdentifier] = swapped
+                reconcileSwappedPhotos()
             }
         }
         // And show a caption edited anywhere — this list included — in place
@@ -175,14 +173,31 @@ class PostListActions(
         // after it and replace the list with the old caption. Re-apply saved
         // edits to any row older than them whenever the list changes; a row at
         // least as new (a later edit made elsewhere, or a reload that already
-        // carries this one) wins.
+        // carries this one) wins. Likewise for a swapped photo.
         scope.launch {
-            posts.collect { reconcileCaptionEdits() }
+            posts.collect {
+                reconcileCaptionEdits()
+                reconcileSwappedPhotos()
+            }
         }
     }
 
     // Caption edits saved this session, keyed by post id (issue #462).
     private val captionEdits = mutableMapOf<String, CaptionEdit>()
+
+    // Posts whose photo was swapped for the original this session, by id (issue #651).
+    private val swappedPhotos = mutableMapOf<String, Post>()
+
+    /** A swap can't be undone, so a row that is still compressed was read before
+     * it. Any other row keeps its own photo URLs, which may be newer. */
+    private fun reconcileSwappedPhotos() {
+        val current = posts.value
+        val reconciled = current.map { post ->
+            val swapped = swappedPhotos[post.postIdentifier]
+            if (swapped != null && post.isUncompressed != true) post.withPhotoOf(swapped) else post
+        }
+        if (reconciled != current) posts.value = reconciled
+    }
 
     private fun reconcileCaptionEdits() {
         val current = posts.value
