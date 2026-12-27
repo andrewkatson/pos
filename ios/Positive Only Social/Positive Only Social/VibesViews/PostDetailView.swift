@@ -583,6 +583,8 @@ struct PostDetailImage: View {
                 .resizable()
                 .scaledToFit()
                 .aspectRatio(1, contentMode: .fit)
+                // Another photo (issue #651) gets its own try at the compressed copy.
+                .onChange(of: SignedImageURL.unsigned(imageUrl)) { useOriginal = false }
         } else {
             // A text-only post (#307): the caption is the tile,
             // with the same square footprint and gestures, styled with the

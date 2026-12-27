@@ -9,6 +9,7 @@ import com.example.positiveonlysocial.data.model.PostAudience
 import com.example.positiveonlysocial.data.model.ReportRequest
 import com.example.positiveonlysocial.data.model.SetAudienceRequest
 import com.example.positiveonlysocial.data.model.UserSession
+import com.example.positiveonlysocial.data.model.withPhotoOf
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
 import com.example.positiveonlysocial.util.CaptionEdit
 import com.example.positiveonlysocial.util.PostEvents
@@ -144,6 +145,16 @@ class PostListActions(
         scope.launch {
             PostEvents.audienceChanges.collect { (postId, audience) ->
                 updatePost(postId) { it.copy(audience = audience) }
+            }
+        }
+        // And the photo with one swapped for the original on the post detail
+        // screen (issue #651). That can't be undone, so only a row that is still
+        // compressed is older than it.
+        scope.launch {
+            PostEvents.uncompressedPhotos.collect { swapped ->
+                updatePost(swapped.postIdentifier) {
+                    if (it.isUncompressed == true) it else it.withPhotoOf(swapped)
+                }
             }
         }
         // And show a caption edited anywhere — this list included — in place

@@ -439,6 +439,23 @@ class PostListActionsTest {
     }
 
     @Test
+    fun `a photo swapped on the detail screen reaches the list (#651)`() = runTest {
+        loadFeed()
+        val swapped = ownPost.copy(imageUrl = "new", originalImageUrl = "newOriginal", isUncompressed = true, caption = "x")
+
+        PostEvents.photoUncompressed(swapped)
+        advanceUntilIdle()
+
+        val row = postWithId("2")
+        assertEquals(ownPost.copy(imageUrl = "new", originalImageUrl = "newOriginal", isUncompressed = true), row)
+
+        // A row that already has the original keeps its own, fresher URLs.
+        PostEvents.photoUncompressed(swapped.copy(imageUrl = "older"))
+        advanceUntilIdle()
+        assertEquals("new", postWithId("2").imageUrl)
+    }
+
+    @Test
     fun `editCaption shows the saved caption in place without reloading (#462)`() = runTest {
         loadFeed()
         whenever(api.editPost("token123", "2", EditPostRequest("still mine")))

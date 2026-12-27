@@ -471,6 +471,15 @@ data class ImageReplacement(
     val isPending: Boolean get() = status == "pending"
 }
 
+/** This post with the photo, and any replacement of it, that [other] has. */
+fun Post.withPhotoOf(other: Post) = copy(
+    imageUrl = other.imageUrl,
+    originalImageUrl = other.originalImageUrl,
+    blurHash = other.blurHash,
+    isUncompressed = other.isUncompressed,
+    imageReplacement = other.imageReplacement
+)
+
 data class ReplacePostImageRequest(
     @SerializedName("image_url") val imageUrl: String,
     @SerializedName("image_sha256") val imageSha256: String

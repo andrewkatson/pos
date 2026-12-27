@@ -966,6 +966,9 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
         )}
 
         <PostThumbnail
+          // A swapped photo (issue #651) gets its own try at the compressed copy.
+          // Without the signature, which every response renews.
+          key={post.image_url?.split('?')[0]}
           post={post}
           className="detail-image"
           variant="detail"

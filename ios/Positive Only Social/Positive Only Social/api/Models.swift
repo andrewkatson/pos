@@ -1177,6 +1177,13 @@ struct UserSession: Codable, Equatable {
     }
 }
 
+/// A post's photo as a list row shows it (issue #651).
+struct PostPhoto: Equatable {
+    var imageUrl: String?
+    var originalImageUrl: String?
+    var isUncompressed: Bool
+}
+
 // A simple, identifiable struct representing the post in the post detail view
 struct PostDisplayData: Identifiable, Equatable {
     let id: String // postIdentifier

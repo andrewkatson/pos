@@ -374,6 +374,7 @@ class PostDetailViewModel(
                 } else {
                     _postDetail.value = loaded
                     watchPhotoReplacement()
+                    announceUncompressedPhoto()
                 }
             } else {
                 throw Exception("Failed to load post details")
@@ -1071,16 +1072,15 @@ class PostDetailViewModel(
         if (latest == null || latest.imageReplacement?.isPending == true) return false
         photoVersion++
         _postDetail.value = _postDetail.value?.withPhotoOf(latest)
+        announceUncompressedPhoto()
         return true
     }
 
-    private fun Post.withPhotoOf(other: Post) = copy(
-        imageUrl = other.imageUrl,
-        originalImageUrl = other.originalImageUrl,
-        blurHash = other.blurHash,
-        isUncompressed = other.isUncompressed,
-        imageReplacement = other.imageReplacement
-    )
+    /** Lets lists loaded before a swap show the new photo. Also after a load, as
+     * the check may have finished while this screen was closed. */
+    private fun announceUncompressedPhoto() {
+        _postDetail.value?.takeIf { isOwnPost() && it.isUncompressed == true }?.let(PostEvents::photoUncompressed)
+    }
 
     /** While a replacement is being checked, asks now and then whether it is
      * done. */

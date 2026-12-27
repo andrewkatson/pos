@@ -144,8 +144,8 @@ struct ForYouFeedView: View {
                                 .aspectRatio(1, contentMode: .fit)
                                 .overlay {
                                     GridPostImage(
-                                        imageUrl: post.imageUrl,
-                                        originalImageUrl: post.originalImageUrl,
+                                        imageUrl: postActions.photo(for: post).imageUrl,
+                                        originalImageUrl: postActions.photo(for: post).originalImageUrl,
                                         blurHash: post.blurHash,
                                         caption: postActions.caption(for: post),
                                         captionFont: post.captionFont,
@@ -277,8 +277,8 @@ struct FollowingFeedView: View {
                                 .aspectRatio(1, contentMode: .fit)
                                 .overlay {
                                     GridPostImage(
-                                        imageUrl: post.imageUrl,
-                                        originalImageUrl: post.originalImageUrl,
+                                        imageUrl: postActions.photo(for: post).imageUrl,
+                                        originalImageUrl: postActions.photo(for: post).originalImageUrl,
                                         blurHash: post.blurHash,
                                         caption: postActions.caption(for: post),
                                         captionFont: post.captionFont,
@@ -437,8 +437,8 @@ struct TopFeedView: View {
                                 .aspectRatio(1, contentMode: .fit)
                                 .overlay {
                                     GridPostImage(
-                                        imageUrl: post.imageUrl,
-                                        originalImageUrl: post.originalImageUrl,
+                                        imageUrl: postActions.photo(for: post).imageUrl,
+                                        originalImageUrl: postActions.photo(for: post).originalImageUrl,
                                         blurHash: post.blurHash,
                                         caption: postActions.caption(for: post),
                                         captionFont: post.captionFont,

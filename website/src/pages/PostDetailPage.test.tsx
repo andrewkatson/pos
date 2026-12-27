@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router'
 import { vi, beforeEach, afterEach, test, expect } from 'vitest'
@@ -1491,8 +1491,11 @@ test('own post: sends the original and shows the swap once it is checked', async
 
     await act(() => vi.advanceTimersByTimeAsync(5000))
     expect(screen.getByText(checking.message)).toBeInTheDocument()
+    // The old photo had fallen back to its original; the new one starts over.
+    fireEvent.error(screen.getByRole('img', { name: post.caption }))
     mockGetDetails.mockResolvedValue({
       ...post,
+      image_url: 'http://img/new-small.jpg?signature=1',
       original_image_url: 'http://img/new.jpg',
       is_uncompressed: true,
       image_replacement: null,
@@ -1500,6 +1503,7 @@ test('own post: sends the original and shows the swap once it is checked', async
     await act(() => vi.advanceTimersByTimeAsync(5000))
     expect(screen.queryByText(checking.message)).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Uncompressed photo/ })).toHaveAttribute('href', 'http://img/new.jpg')
+    expect(screen.getByRole('img', { name: post.caption })).toHaveAttribute('src', 'http://img/new-small.jpg?signature=1')
 
     const calls = mockGetDetails.mock.calls.length
     await act(() => vi.advanceTimersByTimeAsync(20000))

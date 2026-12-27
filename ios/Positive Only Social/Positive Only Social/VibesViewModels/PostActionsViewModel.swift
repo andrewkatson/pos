@@ -67,6 +67,10 @@ final class PostActionsViewModel: ObservableObject {
     /// detail screen, keyed by post id. Rows show `audience(for:)`.
     @Published private(set) var audienceOverrides: [String: SavedAudience] = [:]
 
+    /// Photos swapped for the uncompressed original (issue #651), keyed by post
+    /// id. Rows show `photo(for:)`.
+    @Published private(set) var photoOverrides: [String: PostPhoto] = [:]
+
     /// A caption saved this session (issue #462) and the edit time the server
     /// stamped on it.
     struct CaptionOverride: Equatable {
@@ -110,6 +114,8 @@ final class PostActionsViewModel: ObservableObject {
     private var captionEditCancellable: AnyCancellable?
     // Listens for `.postAudienceChanged`, likewise for audience changes.
     private var audienceCancellable: AnyCancellable?
+    // Listens for `.postPhotoUncompressed`, likewise for swapped photos.
+    private var photoCancellable: AnyCancellable?
     // Listens for `.usernameChanged`, so ownership checks follow a rename.
     private var usernameChangedCancellable: AnyCancellable?
 
@@ -161,6 +167,13 @@ final class PostActionsViewModel: ObservableObject {
                 guard let postIdentifier = notification.object as? String,
                       let saved = notification.userInfo?["saved"] as? SavedAudience else { return }
                 self?.audienceOverrides[postIdentifier] = saved
+            }
+        photoCancellable = notificationCenter.publisher(for: .postPhotoUncompressed)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] notification in
+                guard let postIdentifier = notification.object as? String,
+                      let photo = notification.userInfo?["photo"] as? PostPhoto else { return }
+                self?.photoOverrides[postIdentifier] = photo
             }
         captionEditCancellable = notificationCenter.publisher(for: .postCaptionEdited)
             .receive(on: RunLoop.main)
@@ -222,6 +235,13 @@ final class PostActionsViewModel: ObservableObject {
         guard let saved = audienceOverrides[post.id],
               saved.isNewer(thanReadAt: post.audienceMark) else { return post.audience }
         return saved.audience
+    }
+
+    /// The photo a row should show (issue #651). A swap can't be undone, so a
+    /// row that is still compressed was read before it, and any other is newer.
+    func photo(for post: Post) -> PostPhoto {
+        if !post.isUncompressed, let swapped = photoOverrides[post.id] { return swapped }
+        return PostPhoto(imageUrl: post.imageUrl, originalImageUrl: post.originalImageUrl, isUncompressed: post.isUncompressed)
     }
 
     /// Edit is offered on your own post once it's live — a pending, rejected or
@@ -411,6 +431,7 @@ final class PostActionsViewModel: ObservableObject {
                 commentsDisabledOverrides[post.id] = nil
                 captionOverrides[post.id] = nil
                 audienceOverrides[post.id] = nil
+                photoOverrides[post.id] = nil
                 notificationCenter.post(name: .postDeleted, object: post.id)
             } catch {
                 NSLog("%@", "Failed to delete post: \(error)")

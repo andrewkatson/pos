@@ -41,6 +41,12 @@ extension Notification.Name {
     /// `userInfo["saved"]`, so every loaded list's badge follows.
     static let postAudienceChanged = Notification.Name("postAudienceChanged")
 
+    /// Posted when the post detail screen shows one of the user's posts with an
+    /// uncompressed photo (issue #651), with the post's identifier as the
+    /// `object` and the `PostPhoto` under `userInfo["photo"]`, so a list loaded
+    /// before the photo was swapped shows it too.
+    static let postPhotoUncompressed = Notification.Name("postPhotoUncompressed")
+
     /// Posted after a new post is successfully created. The signed-in user's own
     /// profile grid listens for this so the new post shows up there immediately,
     /// without waiting for a manual pull-to-refresh (issue #347).

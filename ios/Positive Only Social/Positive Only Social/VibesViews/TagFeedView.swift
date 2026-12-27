@@ -156,8 +156,8 @@ struct TagFeedView: View {
                                 .aspectRatio(1, contentMode: .fit)
                                 .overlay {
                                     GridPostImage(
-                                        imageUrl: post.imageUrl,
-                                        originalImageUrl: post.originalImageUrl,
+                                        imageUrl: postActions.photo(for: post).imageUrl,
+                                        originalImageUrl: postActions.photo(for: post).originalImageUrl,
                                         blurHash: post.blurHash,
                                         caption: postActions.caption(for: post),
                                         // A text-only post's tile keeps the

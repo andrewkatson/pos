@@ -311,6 +311,7 @@ final class PostDetailViewModel: ObservableObject {
                 } else {
                     self.photoReplacement = postFields.image_replacement
                     self.watchPhotoReplacement()
+                    self.announceUncompressedPhoto()
                 }
                 // Server truth for the reported flag, so it survives reloads.
                 self.isPostReported = postFields.is_reported ?? false
@@ -1106,7 +1107,16 @@ final class PostDetailViewModel: ObservableObject {
         postDetail?.originalImageURL = fields.original_image_url
         postDetail?.isUncompressed = fields.is_uncompressed ?? false
         photoReplacement = fields.image_replacement
+        announceUncompressedPhoto()
         return true
+    }
+
+    /// Lets lists loaded before a swap show the new photo. Also after a load, as
+    /// the check may have finished while this screen was closed.
+    private func announceUncompressedPhoto() {
+        guard isOwnPost, let post = postDetail, post.isUncompressed else { return }
+        let photo = PostPhoto(imageUrl: post.imageURL, originalImageUrl: post.originalImageURL, isUncompressed: true)
+        NotificationCenter.default.post(name: .postPhotoUncompressed, object: postIdentifier, userInfo: ["photo": photo])
     }
 
     // MARK: - Changing the audience (issue #650)

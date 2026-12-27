@@ -856,11 +856,15 @@ struct Positive_Only_SocialTests_PostDetailViewModel {
     }
 
     @Test func testReplacePhoto_SwapsItAndUsesASlot() async throws {
-        let (sut, _, _) = try await setupPhotoPost(account: "replacePhoto_account")
+        let (sut, token, _) = try await setupPhotoPost(account: "replacePhoto_account")
         #expect(sut.canReplacePhoto)
         var uploaded: Data?
         sut.uploadOriginal = { data, _ in uploaded = data }
         let photo = try original()
+        let list = PostActionsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: "replacePhoto_account")
+        let rows = try await stubAPI.getPostsForUser(sessionManagementToken: token, username: "author", batch: 0)
+        let row = try #require(try JSONDecoder().decode([Post].self, from: rows).first)
+        #expect(!list.photo(for: row).isUncompressed)
 
         try await sut.replacePhoto(with: photo, maxBytes: 1_000_000)
 
@@ -870,6 +874,10 @@ struct Positive_Only_SocialTests_PostDetailViewModel {
         #expect(sut.photoReplacement == nil)
         #expect(!sut.canReplacePhoto, "An uncompressed photo can't be replaced again")
         #expect(try await sut.uncompressedQuota().used == 1)
+        await yield()
+        #expect(list.photo(for: row) == PostPhoto(
+            imageUrl: sut.postDetail?.imageURL, originalImageUrl: sut.postDetail?.originalImageURL, isUncompressed: true),
+            "A list loaded before the swap shows the new photo")
     }
 
     @Test func testReplacePhoto_WaitsForTheCheckThenReloads() async throws {
