@@ -1600,8 +1600,11 @@ def delete_user(request):
         user_id = user_to_delete.id
         logout(request)  # Log out of Django session first
         with transaction.atomic():
-            # The posts before what they cascade to, as in delete_post.
-            list(user_to_delete.post_set.select_for_update().order_by('pk').values_list('pk', flat=True))
+            # The posts, then their author, before anything the delete cascades
+            # to: the order a photo swap locks them in. The posts with no_key, as
+            # a like or save holds the author's lock while it refers to the post.
+            list(user_to_delete.post_set.select_for_update(no_key=True).order_by('pk').values_list('pk', flat=True))
+            get_user_model().objects.select_for_update().filter(pk=user_id).first()
             user_to_delete.delete()  # This will cascade and delete sessions, posts, etc.
         logger.info(f"User deleted successfully: user_id: {user_id}")
         return log_and_return_json("delete_user", {'message': 'User deleted successfully'})

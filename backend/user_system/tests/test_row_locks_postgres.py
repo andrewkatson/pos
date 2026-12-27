@@ -378,3 +378,18 @@ class RowLockOrderTests(PositiveOnlySocialTransactionTestCase):
 
     def test_account_delete_waits_for_a_swap_without_deadlocking(self):
         self._delete_during_swap('delete_user')
+
+    def _delete_account_during(self, url_name):
+        """Likes and saves lock the author, then need the post; the delete needs
+        both."""
+        interacted, deleted = self._run_second_while_first_holds_lock(
+            lambda: Client().post(reverse(url_name, args=[self.post.pk]), **self.reporter_header),
+            USER_ROW_LOCK, lambda: Client().post(reverse('delete_user'), **self.author_header))
+        self.assertEqual((interacted.status_code, deleted.status_code), (200, 200), deleted.content)
+        self.assertFalse(Post.objects.filter(pk=self.post.pk).exists())
+
+    def test_account_delete_waits_for_a_like_without_deadlocking(self):
+        self._delete_account_during('like_post')
+
+    def test_account_delete_waits_for_a_save_without_deadlocking(self):
+        self._delete_account_during('save_post')
