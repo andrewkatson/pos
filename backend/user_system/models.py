@@ -648,6 +648,9 @@ class PostImageReplacement(models.Model):
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=IMAGE_REPLACEMENT_PENDING)
     reason_code = models.TextField(null=True, blank=True, default=None)
     attempts = models.IntegerField(default=0)
+    # Held by the worker checking it, so a duplicate job leaves it alone. Not
+    # the attempt count: that can't tell a running attempt from a finished one.
+    claimed_until = models.DateTimeField(null=True, blank=True, default=None)
     # Bumped by every attempt, so the sweep can tell stuck from busy.
     updated_time = models.DateTimeField(auto_now=True)
 

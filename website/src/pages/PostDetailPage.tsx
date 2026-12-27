@@ -670,13 +670,15 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
   useEffect(() => {
     if (!isCheckingPhoto) return
     let checks = 0
+    // A slow answer must not land on a later attempt.
+    let isStale = false
     const timer = setInterval(() => {
       checks += 1
       if (checks >= MAX_PHOTO_CHECKS) clearInterval(timer)
       apiClient
         .getPostDetails(postId)
         .then(details => {
-          if (!isMounted.current || details.image_replacement?.status === 'pending') return
+          if (isStale || details.image_replacement?.status === 'pending') return
           // Only what the swap changes, so nothing else on the page moves.
           setPost(prev =>
             prev
@@ -694,7 +696,10 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
         // The next check, or opening the post again, will tell.
         .catch(() => {})
     }, PHOTO_CHECK_INTERVAL_MS)
-    return () => clearInterval(timer)
+    return () => {
+      isStale = true
+      clearInterval(timer)
+    }
   }, [isCheckingPhoto, postId])
 
   // ---- The three-dots action menu (issue #304) ----

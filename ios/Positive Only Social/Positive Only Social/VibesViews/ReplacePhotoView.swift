@@ -29,7 +29,13 @@ struct ReplacePhotoView: View {
         NavigationStack {
             Form {
                 Section {
-                    PhotosPicker(selection: $selectedItem, matching: .images) {
+                    PhotosPicker(
+                        selection: $selectedItem,
+                        matching: .images,
+                        // The file as it is in the library; an automatic
+                        // conversion would not be the original.
+                        preferredItemEncoding: .current
+                    ) {
                         Label(imageData == nil ? "Select the Original" : "Change Photo",
                               systemImage: "photo.on.rectangle.angled")
                     }

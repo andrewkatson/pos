@@ -3071,7 +3071,7 @@ def replace_post_image(request, post_identifier):
             return refuse(*refusal)
         PostImageReplacement.objects.update_or_create(post=locked, defaults={
             'image_url': stored_url, 'image_sha256': stored_sha256,
-            'status': IMAGE_REPLACEMENT_PENDING, 'reason_code': None, 'attempts': 0,
+            'status': IMAGE_REPLACEMENT_PENDING, 'reason_code': None, 'attempts': 0, 'claimed_until': None,
         })
     tasks.enqueue_image_replacement(post.pk)
 

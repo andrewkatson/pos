@@ -247,6 +247,32 @@ class ReplacePostImageTests(PositiveOnlySocialTestCase):
         tasks.classify_image_replacement(self.post.pk)
         self.delete_image.assert_called_once()
 
+    def test_duplicate_of_the_last_attempt_leaves_it_running(self):
+        """The duplicate must not take the spent attempts as a reason to give up."""
+        self.leave_pending()
+        PostImageReplacement.objects.update(attempts=CLASSIFICATION_MAX_ATTEMPTS - 1)
+
+        def duplicate(*args, **kwargs):
+            with patch(IS_IMAGE_POSITIVE) as classifier:
+                tasks.classify_image_replacement(self.post.pk)
+            classifier.assert_not_called()
+            return ALLOWED
+
+        with patch(IS_IMAGE_POSITIVE, side_effect=duplicate):
+            tasks.classify_image_replacement(self.post.pk)
+        self.post.refresh_from_db()
+        self.assertTrue(self.post.is_uncompressed)
+        self.delete_image.assert_called_once_with(BUCKET + self.old_key)
+
+    def test_claim_of_a_dead_worker_runs_out(self):
+        self.leave_pending()
+        now = timezone.now()
+        for claimed_until, swapped in ((now + timedelta(minutes=1), False), (now - timedelta(seconds=1), True)):
+            PostImageReplacement.objects.update(claimed_until=claimed_until)
+            tasks.classify_image_replacement(self.post.pk)
+            self.post.refresh_from_db()
+            self.assertIs(self.post.is_uncompressed, swapped)
+
     # --- requests that are refused -----------------------------------------
 
     def test_someone_elses_post(self):

@@ -20,6 +20,7 @@ class Migration(migrations.Migration):
                 ('status', models.CharField(choices=[('pending', 'Being checked'), ('different_photo', 'A different photo'), ('rejected', 'Rejected by the classifier'), ('failed', 'Could not be checked')], default='pending', max_length=16)),
                 ('reason_code', models.TextField(blank=True, default=None, null=True)),
                 ('attempts', models.IntegerField(default=0)),
+                ('claimed_until', models.DateTimeField(blank=True, default=None, null=True)),
                 ('updated_time', models.DateTimeField(auto_now=True)),
                 ('post', models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, related_name='image_replacement', to='user_system.post')),
             ],

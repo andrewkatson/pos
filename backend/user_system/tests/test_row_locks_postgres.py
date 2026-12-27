@@ -9,6 +9,7 @@ for the other, that neither deadlocks, and that the one that waited re-checks
 what the first committed. They are skipped unless the database is PostgreSQL
 (the backend workflow's PostgreSQL job runs them).
 """
+from itertools import chain, repeat
 from unittest import skipUnless
 from unittest.mock import patch
 import os
@@ -21,9 +22,11 @@ from django.urls import reverse
 
 from .test_parent_case import PositiveOnlySocialTransactionTestCase
 from .. import moderation, tasks
+from ..classifiers.classifier_utils import ClassificationResult
 from ..classifiers.classifier_constants import POSITIVE_IMAGE_FILENAME, POSITIVE_TEXT
 from ..constants import Fields, HIDDEN_REASON_REPORTS, REVIEW_STATUS_HIDDEN, REVIEW_STATUS_PENDING
-from ..models import Comment, ModerationReview, Post
+from ..models import Comment, ModerationReview, Post, PostImageReplacement
+from ..uncompressed_images import has_free_slot
 
 # Generous: a timeout here means a lock was never released, not a slow runner.
 TIMEOUT = 15
@@ -323,3 +326,31 @@ class RowLockOrderTests(PositiveOnlySocialTransactionTestCase):
                 lambda: send('replace_post_image', self.post.pk), USER_ROW_LOCK,
                 lambda: send('make_post', **{Fields.caption: POSITIVE_TEXT, Fields.uncompressed: True}))
         self.assertEqual((first.status_code, second.status_code), (202, 400))
+
+    def test_new_post_waits_for_a_swap_to_move_its_slot(self):
+        """Issue #651: the slot goes from the pending swap to the post. Counting
+        halfway through must not find it in neither."""
+        author = self.post.author
+        author.uncompressed_image_limit = 1
+        author.save()
+        image_url = f'https://test-bucket.s3.amazonaws.com/{author.pk}/{POSITIVE_IMAGE_FILENAME}'
+        Post.objects.filter(pk=self.post.pk).update(image_url=image_url, image_sha256='a' * 64)
+        PostImageReplacement.objects.create(post=self.post, image_url=image_url + '.jpeg', image_sha256='a' * 64)
+
+        def share():
+            return Client().post(
+                reverse('make_post'), content_type='application/json', **self.author_header,
+                data={Fields.image_url: image_url, Fields.caption: POSITIVE_TEXT, Fields.uncompressed: True})
+
+        # The first check is made without a lock and could see any moment; the one
+        # that decides comes after it.
+        with patch('user_system.views.store_verified_upload', return_value=(image_url, 'a' * 64)), \
+                patch('user_system.views.has_free_slot', side_effect=chain([True], map(has_free_slot, repeat(author)))), \
+                patch('user_system.tasks.image_classifier_class.is_image_positive',
+                      return_value=ClassificationResult(allowed=True)), \
+                patch('user_system.tasks.compute_blurhash', return_value=None), \
+                patch('user_system.tasks.delete_image'):
+            _, second = self._run_second_while_first_holds_lock(
+                lambda: tasks.classify_image_replacement(self.post.pk), USER_ROW_LOCK, share)
+        self.assertEqual(second.status_code, 400)
+        self.assertEqual(author.post_set.filter(is_uncompressed=True).count(), 1)

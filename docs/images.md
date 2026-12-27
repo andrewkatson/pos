@@ -174,6 +174,8 @@ post, stores a `PostImageReplacement` and returns 202. A worker then:
 - `GET /posts/<id>/details/` gives the author `image_replacement`: null, or
   `{status, message}` with status `pending`, `different_photo`, `rejected` or
   `failed`. Clients show `message` as is, and check back while it is pending.
+- One worker at a time checks a replacement: it claims the row for the length of a
+  job, so a duplicate delivery does nothing.
 - `sweep_classifications` re-queues stuck replacements and clears old failures.
   The [sweeper](#post-image-cleanup) leaves pending images alone.
 

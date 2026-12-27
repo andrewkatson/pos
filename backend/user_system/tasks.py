@@ -17,11 +17,12 @@ pending — fail closed, never publish unclassified content — and the
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 
 from django.conf import settings
 from django.core.mail import send_mail
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 
 from .blurhash_utils import compute_blurhash_for_image_url
@@ -94,6 +95,9 @@ RETRY_INTERVALS_SECONDS = [60, 300, 900]
 # three ~15s LLM calls plus an S3 fetch, so 5 minutes is comfortable headroom
 # without letting a wedged job occupy the worker forever.
 JOB_TIMEOUT_SECONDS = 300
+# How long a replacement photo's claim lasts if its worker dies without giving it
+# back: longer than any job can run, shorter than the sweep waits.
+IMAGE_REPLACEMENT_CLAIM_SECONDS = JOB_TIMEOUT_SECONDS + 60
 
 
 class ClassificationProviderError(Exception):
@@ -654,17 +658,36 @@ def classify_image_replacement(post_identifier):
     hash is only what the author's client claimed. Until both have passed, and
     if either fails, the post is untouched.
 
-    Safe under at-least-once delivery: every write filters on the pending image,
-    so a duplicate, or a job outlived by a newer attempt, does nothing.
+    Safe under at-least-once delivery: one job at a time claims the replacement,
+    and every write filters on the pending image, so a duplicate, or a job
+    outlived by a newer attempt, does nothing.
     """
     replacement = PostImageReplacement.objects.select_related('post').filter(
         post_id=post_identifier, status=IMAGE_REPLACEMENT_PENDING).first()
     if replacement is None:
         logger.info("classify_image_replacement: nothing pending for post %s.", post_identifier)
         return
-    post, new_url = replacement.post, replacement.image_url
     pending = PostImageReplacement.objects.filter(
-        pk=replacement.pk, status=IMAGE_REPLACEMENT_PENDING, image_url=new_url)
+        pk=replacement.pk, status=IMAGE_REPLACEMENT_PENDING, image_url=replacement.image_url)
+    now = timezone.now()
+    if not pending.filter(Q(claimed_until=None) | Q(claimed_until__lte=now)).update(
+            claimed_until=now + timedelta(seconds=IMAGE_REPLACEMENT_CLAIM_SECONDS),
+            attempts=F('attempts') + 1, updated_time=now):
+        logger.info("classify_image_replacement: post %s is being handled elsewhere.", post_identifier)
+        return
+    try:
+        _check_claimed_replacement(replacement, pending)
+    except BaseException:
+        # Including RQ's timeout: the retry must be able to claim it again.
+        pending.update(claimed_until=None)
+        raise
+
+
+def _check_claimed_replacement(replacement, pending):
+    """The checks and the swap itself, for the job holding the claim. `pending`
+    matches the replacement only while it is still the one being checked."""
+    post, new_url = replacement.post, replacement.image_url
+    post_identifier = post.pk
 
     def drop(status, reason_code=None):
         logger.info("classify_image_replacement: post %s keeps its photo (%s).", post_identifier, status)
@@ -673,18 +696,13 @@ def classify_image_replacement(post_identifier):
 
     # Unlike a new post, there is a photo to fall back on, so running out of
     # attempts frees the slot and lets the author try again.
-    if replacement.attempts >= CLASSIFICATION_MAX_ATTEMPTS:
+    if pending.filter(attempts__gt=CLASSIFICATION_MAX_ATTEMPTS).exists():
         logger.error("classify_image_replacement: post %s has exhausted its %d attempts.",
-                     post_identifier, replacement.attempts)
+                     post_identifier, CLASSIFICATION_MAX_ATTEMPTS)
         drop(IMAGE_REPLACEMENT_FAILED)
         return
     if not photo_can_be_replaced(post):
         drop(IMAGE_REPLACEMENT_FAILED)
-        return
-    # Pinning the count makes one of two simultaneous deliveries lose.
-    if not pending.filter(attempts=replacement.attempts).update(
-            attempts=replacement.attempts + 1, updated_time=timezone.now()):
-        logger.info("classify_image_replacement: post %s is being handled elsewhere.", post_identifier)
         return
 
     if not replacement_shows_same_photo(replacement):
@@ -703,9 +721,12 @@ def classify_image_replacement(post_identifier):
     # The old placeholder still fits, as it is the same photo.
     blurhash = compute_blurhash(new_url) or post.image_blurhash
     with transaction.atomic():
-        # Post first, then the replacement: the order the view locks them in.
-        # The post's row is also what every report review locks.
+        # Post, author, replacement: the order the view locks them in. The
+        # post's row is also what every report review locks. The author's is what
+        # counting slots locks: the slot moves from the replacement to the post
+        # here, and a count taken in between would miss it.
         locked = Post.objects.select_for_update(no_key=True).filter(pk=post.pk).first()
+        PositiveOnlySocialUser.objects.select_for_update(no_key=True).filter(pk=post.author_id).first()
         if locked is None or pending.select_for_update().first() is None:
             logger.info("classify_image_replacement: post %s changed meanwhile; nothing to do.", post_identifier)
             return

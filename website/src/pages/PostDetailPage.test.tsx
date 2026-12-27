@@ -1508,6 +1508,46 @@ test('own post: sends the original and shows the swap once it is checked', async
   }
 })
 
+test('own post: a slow check does not overwrite a newer attempt', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    localStorage.setItem('username', 'ada')
+    allowance(3)
+    const failed = { status: 'different_photo' as const, message: 'Another photo' }
+    mockGetDetails.mockResolvedValue({ ...post, image_replacement: checking })
+    mockUpload.mockReset().mockResolvedValue({ imageUrl: 'http://img/new.jpg', imageSha256: 'abc' })
+    mockReplace.mockReset().mockResolvedValue({ image_replacement: checking })
+    renderDetail()
+    expect(await screen.findByText(checking.message)).toBeInTheDocument()
+
+    // The first check hangs; the second finds that the attempt failed.
+    let answerSlowly!: (details: typeof post & { image_replacement: typeof failed }) => void
+    mockGetDetails.mockReturnValueOnce(new Promise(resolve => (answerSlowly = resolve)))
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    mockGetDetails.mockResolvedValue({ ...post, image_replacement: failed })
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    expect(screen.getByText(failed.message)).toBeInTheDocument()
+
+    mockGetDetails.mockResolvedValue({ ...post, image_replacement: checking })
+    await openPostMenu()
+    await userEvent.click(screen.getByRole('menuitem', { name: REPLACE }))
+    const dialog = screen.getByRole('dialog', { name: REPLACE })
+    await within(dialog).findByText(/3 of 25 used/)
+    await userEvent.upload(
+      within(dialog).getByLabelText('Original photo'),
+      new File(['x'], 'original.jpg', { type: 'image/jpeg' }),
+    )
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Replace' }))
+    expect(await screen.findByText(checking.message)).toBeInTheDocument()
+
+    await act(async () => answerSlowly({ ...post, image_replacement: failed }))
+    expect(screen.getByText(checking.message)).toBeInTheDocument()
+    expect(screen.queryByText(failed.message)).not.toBeInTheDocument()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 test('a photo that was turned down says why and can be tried again', async () => {
   localStorage.setItem('username', 'ada')
   mockGetDetails.mockResolvedValue({
