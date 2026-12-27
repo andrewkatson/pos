@@ -127,10 +127,10 @@ someone opens it from the indicator.
   can open, so in most browsers a HEIC photo is refused with a message asking for
   a JPEG or PNG, for ordinary posts too. The apps convert HEIC themselves.
 - **Metadata** is always removed, keeping only the orientation. Clients strip it
-  before uploading, and the backend strips anything that arrives
-  with some left. JFIF, ICC and Adobe blocks are kept only as far as rendering
-  needs: embedded thumbnails (which can hold their own EXIF), FlashPix and
-  multi-picture data go.
+  before uploading, and the backend strips anything that arrives with some left,
+  for ordinary posts too, refusing a file it can't strip. JFIF, ICC and Adobe
+  blocks are kept only as far as rendering needs: embedded thumbnails (which can
+  hold their own EXIF), FlashPix and multi-picture data go.
 - **Stored copy.** Every new image post, ordinary or uncompressed, uses a new
   object the backend writes from the bytes it checked, not the uploaded one,
   which the author's upload URL can overwrite for a few minutes more. The upload

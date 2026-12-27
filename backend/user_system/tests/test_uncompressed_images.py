@@ -175,6 +175,19 @@ class UncompressedImageTests(PositiveOnlySocialTestCase):
         stored = s3.put_object.call_args.kwargs
         self.assertEqual((stored['Key'], stored['Body']), (self.stored_key, self.photo))
 
+    def test_ordinary_post_loses_leftover_metadata(self):
+        dirty = make_jpeg(orientation=6, make='SpyCam', trailer=b'location')
+        s3 = s3_holding(dirty)
+        self.assertEqual(self.share(s3).status_code, 201)
+        stored = s3.put_object.call_args.kwargs['Body']
+        self.assertEqual(stored, canonicalize_jpeg(dirty))
+        self.assertNotIn(b'SpyCam', stored)
+
+    def test_ordinary_post_that_cannot_be_stripped_is_refused(self):
+        s3 = s3_holding(b'not a jpeg')
+        self.assertRefused(self.share(s3), 'not a valid JPEG')
+        s3.put_object.assert_not_called()
+
     def test_ordinary_post_is_refused_if_its_image_cannot_be_copied(self):
         for call in ('get_object', 'put_object'):
             with self.subTest(call=call):

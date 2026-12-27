@@ -36,6 +36,7 @@ _MB = 1024 * 1024
 # after 30 seconds. A stalled S3 can cost a connect, a wait for the headers and a
 # wait for the body, then a connect and a wait for the PUT: 22 seconds in all.
 _REQUEST_S3_CONFIG = Config(connect_timeout=2, read_timeout=6, retries={'total_max_attempts': 1})
+_NOT_A_JPEG = "The uploaded photo is not a valid JPEG."
 _TRY_AGAIN = "Could not check the uploaded photo. Please try again."
 
 
@@ -80,6 +81,17 @@ def _fetch_upload(client, key, max_bytes, too_large_message):
     raise UncompressedImageError(too_large_message)
 
 
+def _without_metadata(data, key):
+    """The clients strip metadata before uploading. One that didn't must not get
+    a photo's GPS position published, so anything left over goes here, and a
+    file that can't be stripped is refused."""
+    try:
+        return canonicalize_jpeg(data)
+    except Exception:
+        logger.warning("Upload is not a readable JPEG: key=%s", key, exc_info=True)
+        raise UncompressedImageError(_NOT_A_JPEG)
+
+
 def _store_checked_copy(client, image_url, key, data):
     """Store `data`, the checked bytes of the upload at `key`, as a new object
     and return its URL.
@@ -104,10 +116,7 @@ def store_verified_upload(image_url, claimed_sha256=None):
     """Check an uploaded original and store what was checked.
 
     Returns the URL to use for the post and the SHA-256 of what is stored there.
-
-    The clients strip metadata before hashing and uploading. One that didn't
-    must not get a photo's GPS position published, so anything left over is
-    stripped here. Raises UncompressedImageError.
+    Raises UncompressedImageError.
     """
     client = _s3_client(_REQUEST_S3_CONFIG)
     if client is None:
@@ -118,14 +127,14 @@ def store_verified_upload(image_url, claimed_sha256=None):
     if claimed_sha256 is not None and hashlib.sha256(data).hexdigest() != claimed_sha256:
         raise UncompressedImageError("The photo did not upload correctly. Please try again.")
 
+    canonical = _without_metadata(data, key)
     try:
-        canonical = canonicalize_jpeg(data)
         # Only the header is read here, so a huge image costs nothing to refuse.
         image = Image.open(io.BytesIO(canonical))
         width, height = image.size
     except Exception:
         logger.warning("Uncompressed upload is not a readable JPEG: key=%s", key, exc_info=True)
-        raise UncompressedImageError("The uploaded photo is not a valid JPEG.")
+        raise UncompressedImageError(_NOT_A_JPEG)
     if width * height > MAX_UNCOMPRESSED_IMAGE_PIXELS:
         raise UncompressedImageError(
             f"Uncompressed photos can be at most {MAX_UNCOMPRESSED_IMAGE_PIXELS // 1_000_000} megapixels.")
@@ -156,4 +165,4 @@ def store_compressed_upload(image_url):
         return image_url
     key = image_url_to_key(image_url)
     data = _fetch_upload(client, key, MAX_COMPRESSED_IMAGE_BYTES, "The photo is too large.")
-    return _store_checked_copy(client, image_url, key, data)
+    return _store_checked_copy(client, image_url, key, _without_metadata(data, key))
