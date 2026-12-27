@@ -493,7 +493,9 @@ fun NewPostScreen(
                                             showFailureAlert = true
                                             return@launch
                                         }
-                                        imageSha256 = original?.let(JpegMetadata::sha256)
+                                        imageSha256 = original?.let {
+                                            withContext(Dispatchers.Default) { JpegMetadata.sha256(it) }
+                                        }
                                         try {
                                             val uploadUrlResponse = api.createUploadUrl(token = session.sessionToken)
                                             val uploadUrlBody = uploadUrlResponse.body()

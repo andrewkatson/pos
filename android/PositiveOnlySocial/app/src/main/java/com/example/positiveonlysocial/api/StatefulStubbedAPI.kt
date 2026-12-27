@@ -1418,6 +1418,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             tags = post.tags,
             audience = post.audience,
             commentsDisabled = post.commentsDisabled,
+            originalImageUrl = post.imageUrl,
             isUncompressed = post.isUncompressed,
             // Lists carry the edit time too, so PostListActions can tell a
             // refreshed row from an older one (issue #462).
@@ -1473,6 +1474,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             tags = post.tags,
             audience = post.audience,
             commentsDisabled = post.commentsDisabled,
+            originalImageUrl = post.imageUrl,
             isUncompressed = post.isUncompressed,
             editedTime = post.editedTime?.toString(),
             authorMood = author.mood

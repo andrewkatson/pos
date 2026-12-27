@@ -66,6 +66,8 @@ struct Positive_Only_SocialTests_UncompressedPhotos {
         let data = try await api.getPostsForUser(sessionManagementToken: token, username: "keeper", batch: 0)
         let posts = try JSONDecoder().decode([Post].self, from: data)
         #expect(posts.first { $0.caption == "kept" }?.isUncompressed == true)
+        // What the badge opens.
+        #expect(posts.first { $0.caption == "kept" }?.originalImageUrl == "image.url/1")
         #expect(posts.first { $0.caption == "ordinary" }?.isUncompressed == false)
 
         await #expect(throws: APIError.self) {

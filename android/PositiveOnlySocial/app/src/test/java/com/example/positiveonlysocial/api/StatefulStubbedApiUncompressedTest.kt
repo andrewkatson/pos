@@ -21,7 +21,10 @@ class StatefulStubbedApiUncompressedTest {
 
         val kept = api.makePost(token, CreatePostRequest("a.jpg", "kept", uncompressed = true)).body()!!
         val ordinary = api.makePost(token, CreatePostRequest("b.jpg", "ordinary")).body()!!
-        assertTrue(api.getPostDetails(token, kept.postIdentifier).body()!!.isUncompressed == true)
+        val keptDetails = api.getPostDetails(token, kept.postIdentifier).body()!!
+        assertTrue(keptDetails.isUncompressed == true)
+        // What the badge opens.
+        assertEquals("a.jpg", keptDetails.originalImageUrl)
         assertFalse(api.getPostDetails(token, ordinary.postIdentifier).body()!!.isUncompressed == true)
         assertEquals(0, api.getUncompressedQuota(token).body()!!.remaining)
 

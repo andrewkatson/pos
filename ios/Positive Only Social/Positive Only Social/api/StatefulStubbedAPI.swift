@@ -152,6 +152,7 @@ fileprivate struct MockPost {
 fileprivate struct PostListingFields: Codable {
     let post_identifier: String
     let image_url: String?
+    let original_image_url: String?
     let caption: String
     let caption_font: String
     let background_color: String
@@ -418,6 +419,7 @@ final class StatefulStubbedAPI: Networking {
         return PostListingFields(
             post_identifier: post.postIdentifier,
             image_url: post.imageURL,
+            original_image_url: post.imageURL,
             caption: post.caption,
             caption_font: post.captionFont,
             background_color: post.backgroundColor,
@@ -1843,6 +1845,7 @@ final class StatefulStubbedAPI: Networking {
         struct Fields: Codable {
             let post_identifier: String
             let image_url: String?
+            let original_image_url: String?
             let caption: String
             let caption_font: String
             let background_color: String
@@ -1868,6 +1871,7 @@ final class StatefulStubbedAPI: Networking {
         let fields = Fields(
             post_identifier: post.postIdentifier,
             image_url: post.imageURL,
+            original_image_url: post.imageURL,
             caption: post.caption,
             caption_font: post.captionFont,
             background_color: post.backgroundColor,
