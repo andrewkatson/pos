@@ -411,6 +411,17 @@ struct PostDetailView: View {
                 viewModel.editComment(comment, commentText: commentText, formatting: formatting)
             }
         }
+        // Who can see your own post or comment (issue #650).
+        .sheet(isPresented: $viewModel.showChangeAudienceSheet) {
+            ChangeAudienceView(audience: viewModel.postDetail?.audience) { audience in
+                viewModel.setPostAudience(audience)
+            }
+        }
+        .sheet(item: $viewModel.commentToChangeAudience) { comment in
+            ChangeAudienceView(audience: comment.audience) { audience in
+                viewModel.setCommentAudience(comment, to: audience)
+            }
+        }
         .alert(isPresented: .constant(viewModel.alertMessage != nil), content: {
             Alert(
                 title: Text("Error"),
@@ -451,6 +462,12 @@ struct PostDetailView: View {
                     menuRow("Turn Off Commenting", identifier: "LockCommentsActionButton") {
                         viewModel.lockComments()
                     }
+                }
+            }
+            // Change who can see your own post (issue #650).
+            if viewModel.isOwnPost {
+                menuRow("Change Audience", identifier: "ChangeAudienceActionButton") {
+                    viewModel.showChangeAudienceSheet = true
                 }
             }
             // Edit the caption (issue #462), once the post is live.

@@ -231,7 +231,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         // Inline formatting spans over `body` (issue #318); null = plain.
         var bodyFormatting: List<CommentFormatSpan>? = null,
         // Who may see this comment (issue #445).
-        val audience: String = PostAudience.PUBLIC.value,
+        var audience: String = PostAudience.PUBLIC.value,
         val creationTime: Long = System.currentTimeMillis(),
         var hidden: Boolean = false,
         var hiddenReason: String = "",
@@ -1089,6 +1089,32 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             post.editedTime = System.currentTimeMillis()
         }
         return Response.success(EditPostResponse(post.caption, post.editedTime?.toString(), post.tags))
+    }
+
+    // Owner-only: changes who may see an existing post (issue #650).
+    override suspend fun setPostAudience(token: String, postId: String, request: SetAudienceRequest): Response<SetAudienceResponse> {
+        val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Unauthorized")
+        if (PostAudience.entries.none { it.value == request.audience }) return errorGeneric(400, "Invalid audience")
+        val post = posts.find { it.postIdentifier == postId && it.authorId == user.id }
+            ?: return errorGeneric(400, "No post with that identifier by that user")
+        post.audience = request.audience
+        return Response.success(SetAudienceResponse(post.audience))
+    }
+
+    // Author-only: changes who may see an existing comment (issue #650).
+    override suspend fun setCommentAudience(
+        token: String,
+        postId: String,
+        threadId: String,
+        commentId: String,
+        request: SetAudienceRequest
+    ): Response<SetAudienceResponse> {
+        val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Unauthorized")
+        if (PostAudience.entries.none { it.value == request.audience }) return errorGeneric(400, "Invalid audience")
+        val comment = findComment(postId, threadId, commentId)?.takeIf { it.authorId == user.id }
+            ?: return errorGeneric(400, "Comment not found")
+        comment.audience = request.audience
+        return Response.success(SetAudienceResponse(comment.audience))
     }
 
     override suspend fun lockComments(token: String, postId: String): Response<SetCommentsDisabledResponse> {

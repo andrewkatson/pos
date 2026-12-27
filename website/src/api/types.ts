@@ -566,6 +566,9 @@ export interface FeedPost extends AuthorAvatarFields {
   hidden_reason?: string
   reason_code?: string | null
   appealable?: boolean
+  /** Added by the client, never sent by the server: when this row was read,
+   * relative to audience saves (issue #650, see utils/audienceSaves). */
+  audience_mark?: number
 }
 
 /** A post as returned by the post-details endpoint. */
@@ -633,6 +636,11 @@ export interface EditCommentResponse {
   body: string
   body_formatting: CommentFormatSpan[] | null
   edited_time: string | null
+}
+
+/** Response of setPostAudience/setCommentAudience (issue #650). */
+export interface SetAudienceResponse {
+  audience: PostAudience
 }
 
 /** Response of lockComments/unlockComments (issue #492). */

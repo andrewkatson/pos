@@ -82,6 +82,7 @@ import type {
   RequestResetRequest,
   ResendVerificationEmailRequest,
   ResetPasswordRequest,
+  SetAudienceResponse,
   SetCommentsDisabledResponse,
   SetProfilePhotoRequest,
   SetProfilePhotoResponse,
@@ -1284,6 +1285,19 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     }
   }
 
+  async setPostAudience(
+    postIdentifier: string,
+    audience: PostAudience,
+  ): Promise<SetAudienceResponse> {
+    const user = this.requireUser()
+    const post = this.findPost(postIdentifier)
+    if (post.authorId !== user.id) {
+      throw new ApiError(400, 'No post with that identifier by that user')
+    }
+    post.audience = audience
+    return { audience }
+  }
+
   async lockComments(postIdentifier: string): Promise<SetCommentsDisabledResponse> {
     const user = this.requireUser()
     const post = this.findPost(postIdentifier)
@@ -2108,6 +2122,24 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     }
     thread.comments = thread.comments.filter((c) => c.commentIdentifier !== commentIdentifier)
     return { message: 'Comment deleted' }
+  }
+
+  async setCommentAudience(
+    postIdentifier: string,
+    commentThreadIdentifier: string,
+    commentIdentifier: string,
+    audience: PostAudience,
+  ): Promise<SetAudienceResponse> {
+    const user = this.requireUser()
+    const comment = this.commentThreads
+      .find((t) => t.threadIdentifier === commentThreadIdentifier && t.postId === postIdentifier)
+      ?.comments.find((c) => c.commentIdentifier === commentIdentifier)
+    // Someone else's comment answers like a missing one (issue #650).
+    if (!comment || comment.authorId !== user.id) {
+      throw new ApiError(400, 'Comment not found')
+    }
+    comment.audience = audience
+    return { audience }
   }
 
   async editComment(

@@ -6,6 +6,7 @@ import com.example.positiveonlysocial.data.model.CreatePostRequest
 import com.example.positiveonlysocial.data.model.EditCommentRequest
 import com.example.positiveonlysocial.data.model.EditPostRequest
 import com.example.positiveonlysocial.data.model.RegisterRequest
+import com.example.positiveonlysocial.data.model.SetAudienceRequest
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -64,6 +65,26 @@ class StatefulStubbedApiEditTest {
         assertEquals(400, api.editPost(token, postId, EditPostRequest("negative")).code())
         assertFalse(api.editPost(otherToken, postId, EditPostRequest("mine now")).isSuccessful)
         assertEquals("sunny day", api.getPostDetails(token, postId).body()!!.caption)
+    }
+
+    @Test
+    fun `audience changes are author-only and need a known audience (#650)`() = runTest {
+        val api = StatefulStubbedAPI()
+        val authorToken = register(api, "author")
+        val commenterToken = register(api, "commenter")
+        val postId = api.makePost(authorToken, CreatePostRequest(caption = "sunny day")).body()!!.postIdentifier
+        val created = api.commentOnPost(commenterToken, postId, CommentRequest("lovely")).body()!!
+        val threadId = created.threadIdentifier!!
+        val family = SetAudienceRequest("family")
+
+        assertFalse(api.setPostAudience(commenterToken, postId, family).isSuccessful)
+        assertFalse(api.setPostAudience(authorToken, postId, SetAudienceRequest("everyone")).isSuccessful)
+        assertFalse(api.setCommentAudience(authorToken, postId, threadId, created.commentIdentifier, family).isSuccessful)
+
+        assertTrue(api.setCommentAudience(commenterToken, postId, threadId, created.commentIdentifier, family).isSuccessful)
+        assertTrue(api.getCommentsForThread(authorToken, threadId, 0).body()!!.isEmpty())
+        assertTrue(api.setPostAudience(authorToken, postId, family).isSuccessful)
+        assertEquals("family", api.getPostDetails(authorToken, postId).body()!!.audience)
     }
 
     @Test

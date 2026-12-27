@@ -272,6 +272,10 @@ struct Post: Codable, Identifiable, Hashable {
     /// than a caption it saved locally.
     var editedTime: String? = nil
 
+    /// When this row was read, relative to audience saves (issue #650, see
+    /// `SavedAudience`). Never sent by the server or encoded.
+    var audienceMark = 0
+
     /// When the post was made, or nil when the backend didn't send a timestamp
     /// (or sent one we can't parse) — in which case the feed omits the label.
     var createdDate: Date? {
@@ -426,6 +430,41 @@ enum SavedEdit {
     }
 }
 
+/// An audience saved on this device (issue #650), numbered so it can be ordered
+/// against the reads that race it. The server puts no timestamp on an audience,
+/// so a stale read can't be told from its content; what counts is whether it
+/// was sent before the save finished.
+@MainActor
+struct SavedAudience: Equatable {
+    /// The number of the latest save. Note it just before sending a read.
+    private(set) static var mark = 0
+
+    let audience: String
+    let sequence: Int
+
+    /// Call when a save succeeds.
+    init(_ audience: String) {
+        Self.mark += 1
+        self.audience = audience
+        self.sequence = Self.mark
+    }
+
+    /// Whether this save finished after a read noted `mark`. If not, the read
+    /// is newer and may carry a later change made elsewhere.
+    func isNewer(thanReadAt mark: Int) -> Bool { sequence > mark }
+}
+
+extension Array where Element == Post {
+    /// The posts, each noting when it was read (see `SavedAudience.mark`).
+    func readAt(_ mark: Int) -> [Post] {
+        map { post in
+            var post = post
+            post.audienceMark = mark
+            return post
+        }
+    }
+}
+
 /// The caption as `editPost` saved it, with the hashtags re-parsed from it.
 struct EditPostResponse: Codable {
     let caption: String
@@ -439,6 +478,11 @@ struct EditPostResponse: Codable {
         case editedTime = "edited_time"
         case tags
     }
+}
+
+/// Response of `setPostAudience` / `setCommentAudience` (issue #650).
+struct SetAudienceResponse: Codable {
+    let audience: String
 }
 
 /// The comment as `editComment` saved it.

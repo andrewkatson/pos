@@ -4,6 +4,7 @@ import { apiClient } from '../api/client'
 import { useCurrentUsername } from '../api/useCurrentUsername'
 import type { FeedPost } from '../api/types'
 import PostGrid from '../components/PostGrid'
+import { markAudienceReads } from '../utils/audienceSaves'
 import './MainApp.css'
 
 /**
@@ -74,7 +75,7 @@ function TagFeed({ tag, currentUsername }: TagFeedProps) {
       const generation = loadGeneration.current
       const isCurrent = () => isMounted.current && generation === loadGeneration.current
       try {
-        const newPosts = await apiClient.getPostsByTag(tag, pageToLoad)
+        const newPosts = await markAudienceReads(() => apiClient.getPostsByTag(tag, pageToLoad))
         if (!isCurrent()) return
         if (replace) {
           setPosts(newPosts)

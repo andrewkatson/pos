@@ -338,6 +338,14 @@ struct CommentRowView: View {
             menuRow("Share Comment", identifier: "ShareCommentActionButton") {
                 viewModel.shareComment(comment)
             }
+            // Change who can see your own comment (issue #650). Unlike Edit it
+            // stays available when commenting is off: the text is frozen, but
+            // who sees it is still its author's choice.
+            if viewModel.isOwnComment(comment) {
+                menuRow("Change Audience", identifier: "ChangeCommentAudienceActionButton") {
+                    viewModel.commentToChangeAudience = comment
+                }
+            }
             // Edit your own comment (issue #462) in the composer you wrote it in.
             if viewModel.canEditComment(comment) {
                 menuRow("Edit Comment", identifier: "EditCommentActionButton") {

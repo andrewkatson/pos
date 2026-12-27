@@ -1621,6 +1621,37 @@ test('editPost replaces the caption and stamps edited_time, but refuses negative
   expect((await api.getPostDetails(post_identifier)).caption).toBe('sunny day #beach')
 })
 
+test('audience changes are author-only and apply to listings at once (#650)', async () => {
+  const api = new StatefulStubbedAPI()
+  await register(api, 'ada')
+  const { post_identifier } = await api.createPost({ caption: 'sunny day' })
+  const { comment_thread_identifier, comment_identifier } = await api.commentOnPost(
+    post_identifier,
+    'lovely',
+  )
+
+  await api.setCommentAudience(
+    post_identifier,
+    comment_thread_identifier,
+    comment_identifier,
+    'friends',
+  )
+  const [listed] = await api.getCommentsForThread(comment_thread_identifier, 0)
+  expect(listed.audience).toBe('friends')
+
+  await register(api, 'bob')
+  expect(await api.getCommentsForThread(comment_thread_identifier, 0)).toEqual([])
+  await expect(api.setPostAudience(post_identifier, 'family')).rejects.toBeInstanceOf(ApiError)
+  await expect(
+    api.setCommentAudience(
+      post_identifier,
+      comment_thread_identifier,
+      comment_identifier,
+      'public',
+    ),
+  ).rejects.toBeInstanceOf(ApiError)
+})
+
 test('editComment is author-only and keeps the original on a rejection (#462)', async () => {
   const api = new StatefulStubbedAPI()
   await register(api, 'ada')

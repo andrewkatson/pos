@@ -396,6 +396,20 @@ class MockPositiveOnlySocialAPI : PositiveOnlySocialAPI {
         return Response.success(EditPostResponse(request.caption, null, emptyList()))
     }
 
+    override suspend fun setPostAudience(token: String, postId: String, request: SetAudienceRequest): Response<SetAudienceResponse> {
+        return Response.success(SetAudienceResponse(request.audience))
+    }
+
+    override suspend fun setCommentAudience(
+        token: String,
+        postId: String,
+        threadId: String,
+        commentId: String,
+        request: SetAudienceRequest
+    ): Response<SetAudienceResponse> {
+        return Response.success(SetAudienceResponse(request.audience))
+    }
+
     override suspend fun lockComments(token: String, postId: String): Response<SetCommentsDisabledResponse> {
         return Response.success(SetCommentsDisabledResponse(commentsDisabled = true))
     }

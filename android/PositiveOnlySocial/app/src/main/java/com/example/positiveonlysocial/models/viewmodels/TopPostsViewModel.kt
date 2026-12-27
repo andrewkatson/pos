@@ -10,6 +10,8 @@ import com.example.positiveonlysocial.data.model.Post
 import com.example.positiveonlysocial.data.model.TopPostPeriod
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import com.example.positiveonlysocial.util.AudienceSaves
+import com.example.positiveonlysocial.util.withSavedAudiences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -119,10 +121,11 @@ class TopPostsViewModel(
                     return@launch
                 }
 
+                val audienceMark = AudienceSaves.mark()
                 val response = api.getTopPosts(userSession.sessionToken, 0, _selectedPeriod.value.value)
                 if (generation != loadGeneration) return@launch
                 if (response.isSuccessful) {
-                    val newPosts = response.body() ?: emptyList()
+                    val newPosts = (response.body() ?: emptyList()).withSavedAudiences(audienceMark)
                     _topPosts.value = newPosts
                     canLoadMore = newPosts.isNotEmpty()
                     currentPage = if (newPosts.isEmpty()) 0 else 1
@@ -169,6 +172,7 @@ class TopPostsViewModel(
                 }
 
                 while (true) {
+                    val audienceMark = AudienceSaves.mark()
                     val response = api.getTopPosts(userSession.sessionToken, currentPage, _selectedPeriod.value.value)
                     if (generation != loadGeneration) return@launch
                     if (!response.isSuccessful) {
@@ -180,7 +184,7 @@ class TopPostsViewModel(
                         break
                     }
                     _loadError.value = null
-                    val newPosts = response.body() ?: emptyList()
+                    val newPosts = (response.body() ?: emptyList()).withSavedAudiences(audienceMark)
                     if (newPosts.isEmpty()) {
                         canLoadMore = false
                         break

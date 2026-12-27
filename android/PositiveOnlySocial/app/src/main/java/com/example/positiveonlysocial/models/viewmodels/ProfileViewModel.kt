@@ -19,6 +19,8 @@ import com.example.positiveonlysocial.data.uploader.ImageUploader
 import com.example.positiveonlysocial.util.PostEvents
 import com.example.positiveonlysocial.util.SessionEvents
 import com.example.positiveonlysocial.util.UsernameChange
+import com.example.positiveonlysocial.util.AudienceSaves
+import com.example.positiveonlysocial.util.withSavedAudiences
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -358,10 +360,11 @@ class ProfileViewModel(
                 }
 
                 // Fetch Initial User Posts (Page 0)
+                val audienceMark = AudienceSaves.mark()
                 val postsResponse = api.getPostsForUser(userSession.sessionToken, username, 0)
                 if (generation != loadGeneration) return@launch
                 if (postsResponse.isSuccessful) {
-                    val newPosts = postsResponse.body() ?: emptyList()
+                    val newPosts = (postsResponse.body() ?: emptyList()).withSavedAudiences(audienceMark)
                     _userPosts.value = newPosts
 
                     if (newPosts.isEmpty()) {
@@ -436,10 +439,11 @@ class ProfileViewModel(
                     _errorMessage.value = ApiErrors.messageFor(profileResponse, fallback = "Failed to load this profile. Please try again.")
                 }
 
+                val audienceMark = AudienceSaves.mark()
                 val postsResponse = api.getPostsForUser(userSession.sessionToken, username, 0)
                 if (generation != loadGeneration) return@launch
                 if (postsResponse.isSuccessful) {
-                    val newPosts = postsResponse.body() ?: emptyList()
+                    val newPosts = (postsResponse.body() ?: emptyList()).withSavedAudiences(audienceMark)
                     _userPosts.value = newPosts
                     canLoadMore = newPosts.isNotEmpty()
                     currentPage = if (newPosts.isEmpty()) 0 else 1
@@ -475,6 +479,7 @@ class ProfileViewModel(
                     return@launch
                 }
 
+                val audienceMark = AudienceSaves.mark()
                 val response = api.getPostsForUser(userSession.sessionToken, username, currentPage)
                 // Superseded (issue #96): an unfollow/block or privacy change
                 // cleared the grid since this page was requested, so it must not
@@ -482,7 +487,7 @@ class ProfileViewModel(
                 if (generation != loadGeneration) return@launch
 
                 if (response.isSuccessful) {
-                    val newPosts = response.body() ?: emptyList()
+                    val newPosts = (response.body() ?: emptyList()).withSavedAudiences(audienceMark)
 
                     if (newPosts.isEmpty()) {
                         canLoadMore = false
