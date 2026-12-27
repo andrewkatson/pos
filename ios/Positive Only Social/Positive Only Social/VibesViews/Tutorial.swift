@@ -122,6 +122,10 @@ struct TutorialOverlay: View {
     let onSkip: () -> Void
     let onFinish: () -> Void
 
+    /// Like the tab bar, the buttons stop growing before their labels no longer
+    /// fit side by side; the text above them keeps scaling.
+    private static let maxButtonTextSize = DynamicTypeSize.xxxLarge
+
     // Moved to each new step's title so VoiceOver reads it out.
     @AccessibilityFocusState private var titleFocused: Bool
 
@@ -137,8 +141,12 @@ struct TutorialOverlay: View {
             card
                 .padding(20)
                 .frame(maxWidth: 480)
-                .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 16))
-                .shadow(radius: 12)
+                // On the shape, not the card: otherwise its text casts one too.
+                .background {
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(Color(.systemBackground))
+                        .shadow(radius: 12)
+                }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 72) // Clears the tab bar.
         }
@@ -163,6 +171,7 @@ struct TutorialOverlay: View {
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("TutorialStartButton")
                 }
+                .dynamicTypeSize(...Self.maxButtonTextSize)
             }
         case .step(let index):
             let step = TutorialStep.all[index]
@@ -185,6 +194,7 @@ struct TutorialOverlay: View {
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("TutorialNextButton")
                 }
+                .dynamicTypeSize(...Self.maxButtonTextSize)
             }
         }
     }
