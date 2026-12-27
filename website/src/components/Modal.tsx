@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 interface ModalProps {
   title: string
@@ -18,12 +18,16 @@ interface ModalProps {
  * one, so screen readers announce both on open.
  *
  * Everything else on the page is inert while it is open, so the keyboard can't
- * reach the controls behind it.
+ * reach the controls behind it. Focus starts in the dialog, on its `autoFocus`
+ * control if it has one, and returns to whatever opened it.
  */
 function Modal({ title, body, children }: ModalProps) {
   const titleId = useId()
   const bodyId = useId()
   const overlayRef = useRef<HTMLDivElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  // Read while rendering, before `autoFocus` moves it.
+  const [opener] = useState(findOpener)
 
   useLayoutEffect(() => {
     const madeInert: Element[] = []
@@ -36,12 +40,22 @@ function Modal({ title, body, children }: ModalProps) {
         madeInert.push(sibling)
       }
     }
-    return () => madeInert.forEach(element => element.removeAttribute('inert'))
-  }, [])
+    if (!dialogRef.current?.contains(document.activeElement)) dialogRef.current?.focus()
+    const overlay = overlayRef.current
+    return () => {
+      madeInert.forEach(element => element.removeAttribute('inert'))
+      // Once the dialog is gone, unless something else has taken the focus.
+      queueMicrotask(() => {
+        if (!overlay?.isConnected && document.activeElement === document.body) opener?.focus()
+      })
+    }
+  }, [opener])
 
   return (
     <div className="modal-overlay" ref={overlayRef}>
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="modal"
         role="dialog"
         aria-modal="true"
@@ -60,6 +74,16 @@ function Modal({ title, body, children }: ModalProps) {
       </div>
     </div>
   )
+}
+
+/** What to give the focus back to. A menu closes as its row opens a dialog, so
+ * then it is the button the menu belongs to. */
+function findOpener(): HTMLElement | null {
+  const focused = document.activeElement
+  if (focused?.closest('[role="menu"]')) {
+    return document.querySelector<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"]')
+  }
+  return focused instanceof HTMLElement ? focused : null
 }
 
 export default Modal

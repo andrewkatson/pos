@@ -1124,6 +1124,9 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             ?: return errorGeneric(400, "No post with that identifier by that user")
         if (post.imageUrl == null) return errorGeneric(400, "This post has no photo")
         if (post.isUncompressed) return errorGeneric(400, "This post's photo is already uncompressed")
+        if (post.imageReplacement?.isPending == true) {
+            return errorGeneric(409, "An uncompressed photo for this post is already being checked")
+        }
         if (uncompressedUsed(user.id) >= uncompressedImageLimit) {
             return errorGeneric(400, "You are already using all $uncompressedImageLimit of your uncompressed photos. Delete one to free it up.")
         }

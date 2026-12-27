@@ -1480,6 +1480,9 @@ final class StatefulStubbedAPI: Networking {
         guard let user = findUser(bySessionToken: sessionManagementToken),
               let postIndex = posts.firstIndex(where: { $0.postIdentifier == postIdentifier && $0.authorId == user.id }),
               posts[postIndex].imageURL != nil, !posts[postIndex].isUncompressed else { throw APIError.badServerResponse(statusCode: 400) }
+        if posts[postIndex].imageReplacement?.isPending == true {
+            throw APIError.serverError(statusCode: 409, serverMessage: "An uncompressed photo for this post is already being checked")
+        }
         guard uncompressedUsed(by: user.id) < uncompressedImageLimit else {
             throw APIError.serverError(statusCode: 400, serverMessage: "You are already using all \(uncompressedImageLimit) of your uncompressed photos. Delete one to free it up.")
         }

@@ -891,6 +891,12 @@ struct Positive_Only_SocialTests_PostDetailViewModel {
         #expect(sut.postDetail?.isUncompressed == false)
         #expect(!sut.canReplacePhoto, "One attempt at a time")
         #expect(try await sut.uncompressedQuota().used == 1, "A pending original holds a slot")
+        do {
+            _ = try await stubAPI.replacePostImage(sessionManagementToken: token, postIdentifier: postID, imageURL: "https://example.com/x.jpeg", imageSHA256: nil)
+            Issue.record("A second replacement was accepted while one is being checked")
+        } catch APIError.serverError(let statusCode, _) {
+            #expect(statusCode == 409)
+        }
         await #expect(throws: (any Error).self) {
             try await self.stubAPI.makePost(sessionManagementToken: token, imageURL: "https://example.com/x.jpeg", caption: "Sunny", uncompressed: true)
         }

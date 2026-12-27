@@ -103,7 +103,8 @@ class StatefulStubbedApiEditTest {
         api.nextImageReplacement = ImageReplacement("pending", "Being checked")
         assertTrue(api.replacePostImage(token, first, request).isSuccessful)
         assertEquals(1, api.getUncompressedQuota(token).body()!!.used)
-        assertFalse(api.replacePostImage(token, second, request).isSuccessful)
+        assertEquals(409, api.replacePostImage(token, first, request).code())
+        assertEquals(400, api.replacePostImage(token, second, request).code())
         assertFalse(api.makePost(token, CreatePostRequest(imageUrl = "x", caption = "sunny", uncompressed = true)).isSuccessful)
     }
 
