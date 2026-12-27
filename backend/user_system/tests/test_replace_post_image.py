@@ -218,6 +218,24 @@ class ReplacePostImageTests(PositiveOnlySocialTestCase):
         with patch(IS_IMAGE_POSITIVE, side_effect=classify):
             return self.replace()
 
+    def test_details_never_show_the_old_photo_with_nothing_pending(self):
+        """Clients take that to mean the check is over and stop asking."""
+        self.leave_pending()
+
+        def swap_after_the_post_is_read(post, viewer):
+            tasks.classify_image_replacement(self.post.pk)
+            return True
+
+        with patch('user_system.views.can_view_post', side_effect=swap_after_the_post_is_read):
+            details = self.details()
+        self.post.refresh_from_db()
+        self.assertTrue(self.post.is_uncompressed)
+        self.assertFalse(details[Fields.is_uncompressed])
+        self.assertEqual(details[Fields.image_replacement][Fields.status], IMAGE_REPLACEMENT_PENDING)
+        details = self.details()
+        self.assertTrue(details[Fields.is_uncompressed])
+        self.assertIsNone(details[Fields.image_replacement])
+
     def test_post_hidden_during_the_check_keeps_its_photo(self):
         self.run_while_classifying(lambda: Post.objects.filter(pk=self.post.pk).update(
             hidden=True, hidden_reason=HIDDEN_REASON_CLASSIFIER))

@@ -2987,7 +2987,7 @@ def _image_replacement_state(post):
     """What to tell the author about swapping this post's photo for the
     original (issue #651): `{status, message}`, or None when there is nothing
     to say, including once it has succeeded."""
-    replacement = PostImageReplacement.objects.filter(post=post).first()
+    replacement = getattr(post, 'image_replacement', None)
     if replacement is None:
         return None
     if replacement.status == IMAGE_REPLACEMENT_PENDING:
@@ -4120,7 +4120,9 @@ def get_post_details(request, post_identifier):
     if not is_valid_pattern(post_identifier, Patterns.uuid4):
         return log_and_return_json("get_post_details", {'error': "Invalid post identifier"}, status=400)
 
-    post = get_post_with_identifier(post_identifier)
+    # One query for both: a photo swapped in between two would come out as the old
+    # photo with nothing pending, and clients would stop waiting for the new one.
+    post = Post.objects.select_related('image_replacement').filter(post_identifier=post_identifier).first()
     if post is not None and can_view_post(post, request.user):
         total_likes = post.postlike_set.count()
         # The caller's own report (if any), so clients can offer "retract
