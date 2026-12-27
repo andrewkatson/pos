@@ -2955,6 +2955,7 @@ def edit_post(request, post_identifier):
         locked = Post.objects.select_for_update(no_key=True).filter(pk=post.pk, hidden=False).first()
         if locked is None or _under_open_review(locked) or _review_decided(locked):
             return log_and_return_json("edit_post", {'error': "This post can't be edited right now"}, status=409)
+        previous_caption = locked.caption
         locked.caption = caption
         locked.edited_time = timezone.now()
         # Fold the caption's judges into the post's model chain (issue #511)
@@ -2979,6 +2980,8 @@ def edit_post(request, post_identifier):
             **_post_tags(locked),
         }
     tasks.enqueue_post_categorization(locked.post_identifier)
+    # Only people the edit newly tags hear about it (issue #635).
+    notifications.notify_post_mentions(locked, previous_text=previous_caption)
 
     logger.info(f"Post caption edited: post_id: {post_identifier} by user_id: {request.user.id}")
     return log_and_return_json("edit_post", saved)
@@ -4575,6 +4578,7 @@ def edit_comment(request, post_identifier, comment_thread_identifier, comment_id
                 or (text_result is None and comment_text != locked.body)):
             return log_and_return_json("edit_comment", {'error': "This comment can't be edited right now"}, status=409)
         update_fields = ['body', 'body_formatting', 'edited_time', 'updated_time']
+        previous_body = locked.body
         locked.body = comment_text
         locked.body_formatting = body_formatting
         locked.edited_time = timezone.now()
@@ -4585,6 +4589,9 @@ def edit_comment(request, post_identifier, comment_thread_identifier, comment_id
                 model_chain.record_round([], [], [text_result])
             update_fields.extend(model_chain.CHAIN_FIELDS)
         locked.save(update_fields=update_fields)
+
+    # Only people the edit newly tags hear about it (issue #635).
+    notifications.notify_edited_comment_mentions(locked, previous_text=previous_body)
 
     logger.info(f"Comment edited: comment_id: {comment_identifier} by user_id: {request.user.id}")
     return log_and_return_json("edit_comment", {

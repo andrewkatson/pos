@@ -2751,6 +2751,8 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       ...sources('new_post', false),
       { type: 'new_comment', label: 'Comments and replies', parent: 'all' },
       ...sources('new_comment', true),
+      { type: 'new_mention', label: 'Mentions', parent: 'all' },
+      ...sources('new_mention', true),
       { type: 'new_like', label: 'Likes', parent: 'all' },
       ...sources('new_like', true),
       { type: 'new_follower', label: 'New followers', parent: 'all' },
