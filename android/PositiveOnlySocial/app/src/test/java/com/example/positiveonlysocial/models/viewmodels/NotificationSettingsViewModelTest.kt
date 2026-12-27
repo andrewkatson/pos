@@ -1,0 +1,132 @@
+package com.example.positiveonlysocial.models.viewmodels
+
+import com.example.positiveonlysocial.MainDispatcherRule
+import com.example.positiveonlysocial.api.PositiveOnlySocialAPI
+import com.example.positiveonlysocial.data.model.NotificationPreference
+import com.example.positiveonlysocial.data.model.NotificationPreferencesResponse
+import com.example.positiveonlysocial.data.model.SetNotificationPreferenceRequest
+import com.example.positiveonlysocial.data.model.UserSession
+import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runTest
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.stub
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
+import retrofit2.Response
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class NotificationSettingsViewModelTest {
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    private lateinit var viewModel: NotificationSettingsViewModel
+    private lateinit var api: PositiveOnlySocialAPI
+
+    private val prefs = listOf(
+        NotificationPreference("all", "Push notifications", true),
+        NotificationPreference("post_rejected", "Post moderation", true, "all"),
+        NotificationPreference("new_like", "Likes", true, "all")
+    )
+    private val likesOff = SetNotificationPreferenceRequest("new_like", false)
+
+    @Before
+    fun setup() {
+        api = mock()
+        val keychainHelper = mock<KeychainHelperProtocol>()
+        whenever(keychainHelper.load(any<Class<UserSession>>(), any(), any()))
+            .thenReturn(UserSession("token123", "ada", "1", false, null, null))
+        viewModel = NotificationSettingsViewModel(api, keychainHelper)
+    }
+
+    private suspend fun load() {
+        whenever(api.getNotificationPreferences("token123"))
+            .thenReturn(Response.success(NotificationPreferencesResponse(prefs)))
+        viewModel.load()
+    }
+
+    private fun enabled(type: String) = viewModel.preferences.value.single { it.type == type }.enabled
+
+    private fun serverError(message: String) = "{\"error\":\"$message\"}".toResponseBody()
+
+    @Test
+    fun `load populates the toggles and clears loading`() = runTest {
+        load()
+
+        assertEquals(prefs, viewModel.preferences.value)
+        assertFalse(viewModel.isLoading.value)
+        assertNull(viewModel.errorMessage.value)
+    }
+
+    @Test
+    fun `load failure surfaces the backend error message`() = runTest {
+        whenever(api.getNotificationPreferences("token123"))
+            .thenReturn(Response.error(400, serverError("Something went wrong")))
+
+        viewModel.load()
+
+        assertEquals("Something went wrong", viewModel.errorMessage.value)
+        assertFalse(viewModel.isLoading.value)
+    }
+
+    @Test
+    fun `update flips immediately and ignores a re-toggle while saving`() = runTest {
+        load()
+        val gate = CompletableDeferred<Unit>()
+        api.stub {
+            onBlocking { setNotificationPreference("token123", likesOff) } doSuspendableAnswer {
+                gate.await()
+                Response.success(null)
+            }
+        }
+
+        viewModel.update("new_like", false)
+        assertEquals(false, enabled("new_like"))
+        assertEquals(setOf("new_like"), viewModel.savingTypes.value)
+        viewModel.update("new_like", true)
+        gate.complete(Unit)
+
+        assertEquals(false, enabled("new_like"))
+        assertEquals(emptySet<String>(), viewModel.savingTypes.value)
+        verify(api, times(1)).setNotificationPreference(any(), any())
+    }
+
+    @Test
+    fun `a failed update reverts only its own toggle`() = runTest {
+        load()
+        val gate = CompletableDeferred<Unit>()
+        api.stub {
+            onBlocking { setNotificationPreference("token123", likesOff) } doSuspendableAnswer {
+                gate.await()
+                Response.error(400, serverError("Nope"))
+            }
+        }
+        whenever(api.setNotificationPreference(
+            "token123", SetNotificationPreferenceRequest("post_rejected", false)))
+            .thenReturn(Response.success(null))
+
+        viewModel.update("new_like", false)
+        // Saved while the first is still in flight, so it must survive the revert.
+        viewModel.update("post_rejected", false)
+        gate.complete(Unit)
+
+        assertEquals(true, enabled("new_like"))
+        assertEquals(false, enabled("post_rejected"))
+        assertEquals("Nope", viewModel.errorMessage.value)
+
+        viewModel.clearError()
+        assertNull(viewModel.errorMessage.value)
+    }
+}
