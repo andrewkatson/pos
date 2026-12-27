@@ -93,8 +93,11 @@ struct ReplacePhotoView: View {
             }
             .onChange(of: selectedItem) { _, item in
                 guard let item else { return }
+                // Nothing can be sent until the new photo has loaded.
+                imageData = nil
+                preview = nil
+                errorMessage = nil
                 Task {
-                    errorMessage = nil
                     let data = try? await item.loadTransferable(type: Data.self)
                     // Another photo may have been picked while this one loaded.
                     guard item == selectedItem else { return }

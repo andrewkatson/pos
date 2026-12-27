@@ -80,7 +80,8 @@ export default function ReplacePhotoDialog({ postId, onCancel, onSent }: Replace
           </p>
         )}
         <div className="modal__actions">
-          <button type="button" className="modal__cancel" onClick={onCancel} disabled={isSending}>
+          {/* Takes the focus, as the file input is disabled until the allowance has loaded. */}
+          <button type="button" className="modal__cancel" autoFocus onClick={onCancel} disabled={isSending}>
             Cancel
           </button>
           <button

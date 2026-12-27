@@ -1474,6 +1474,7 @@ test('own post: sends the original and shows the swap once it is checked', async
     await userEvent.click(screen.getByRole('menuitem', { name: REPLACE }))
 
     const dialog = screen.getByRole('dialog', { name: REPLACE })
+    expect(dialog).toContainElement(document.activeElement as HTMLElement)
     expect(await within(dialog).findByText(/3 of 25 used/)).toBeInTheDocument()
     const file = new File(['x'], 'original.jpg', { type: 'image/jpeg' })
     await userEvent.upload(within(dialog).getByLabelText('Original photo'), file)
