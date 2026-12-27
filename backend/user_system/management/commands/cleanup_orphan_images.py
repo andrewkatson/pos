@@ -51,16 +51,21 @@ class Command(BaseCommand):
         # prefix, so both a user's approved photo and any photo still pending
         # async review must be protected too — otherwise the sweep would reclaim
         # an avatar out from under a live user or delete an upload mid-review.
-        live_keys = {
-            s3.image_url_to_key(url)
-            for url in Post.objects.exclude(image_url__isnull=True).values_list('image_url', flat=True)
-        }
+        #
+        # A photo that passes its check moves from pending to live, so pending
+        # ones are read first: one that moves between two reads is then seen
+        # twice, where the other order would miss it and delete a live photo.
+        #
         # Originals still being checked before they replace a post's photo (#651).
-        live_keys |= {
+        live_keys = {
             s3.image_url_to_key(url)
             for url in PostImageReplacement.objects.exclude(image_url__isnull=True).values_list('image_url', flat=True)
         }
-        for field in ('profile_image_url', 'pending_profile_image_url'):
+        live_keys |= {
+            s3.image_url_to_key(url)
+            for url in Post.objects.exclude(image_url__isnull=True).values_list('image_url', flat=True)
+        }
+        for field in ('pending_profile_image_url', 'profile_image_url'):
             live_keys |= {
                 s3.image_url_to_key(url)
                 for url in PositiveOnlySocialUser.objects.exclude(

@@ -8,7 +8,7 @@ from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from .. import tasks
+from .. import s3, tasks
 from ..classifiers.classifier_constants import REASON_PHRASES
 from ..classifiers.classifier_utils import API_CLAUDE, ClassificationResult
 from ..constants import (
@@ -342,12 +342,34 @@ class ReplacePostImageTests(PositiveOnlySocialTestCase):
         self.assertFalse(PostImageReplacement.objects.exists())
 
     @override_settings(AWS_STORAGE_BUCKET_NAME='test-bucket', AWS_COMPRESSED_STORAGE_BUCKET_NAME='small-bucket')
-    def test_orphan_cleanup_spares_a_pending_photo(self):
-        self.leave_pending()
+    def cleaned_up(self):
+        """The keys the orphan sweep deletes when every photo here is old."""
         stale = timezone.now() - timedelta(days=3)
         listing = [{'Key': key, 'LastModified': stale} for key in (self.stored_key, self.upload_key, self.old_key)]
         with patch('user_system.s3._s3_client', return_value=MagicMock()), \
                 patch('user_system.s3.iter_bucket_objects', return_value=listing), \
                 patch('user_system.s3.delete_key') as delete_key:
             call_command('cleanup_orphan_images', stdout=MagicMock())
-        self.assertEqual([call.args[0] for call in delete_key.call_args_list], [self.upload_key])
+        return [call.args[0] for call in delete_key.call_args_list]
+
+    def test_orphan_cleanup_spares_a_pending_photo(self):
+        self.leave_pending()
+        self.assertEqual(self.cleaned_up(), [self.upload_key])
+
+    def test_orphan_cleanup_spares_a_photo_swapped_in_while_it_reads(self):
+        self.leave_pending()
+        to_key = s3.image_url_to_key
+        swapped = []
+
+        # Called for each row of the first read, once that has fetched them all.
+        def swap_after_first_read(url):
+            if not swapped:
+                swapped.append(True)
+                tasks.classify_image_replacement(self.post.pk)
+            return to_key(url)
+
+        with patch('user_system.s3.image_url_to_key', side_effect=swap_after_first_read):
+            deleted = self.cleaned_up()
+        self.post.refresh_from_db()
+        self.assertEqual(self.post.image_url, BUCKET + self.stored_key)
+        self.assertNotIn(self.stored_key, deleted)
