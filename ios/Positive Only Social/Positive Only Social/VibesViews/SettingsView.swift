@@ -34,6 +34,7 @@ struct SettingsView: View {
 
     // The AuthenticationManager is still needed to trigger the final UI change.
     @EnvironmentObject private var authManager: AuthenticationManager
+    @Environment(\.startTutorial) private var startTutorial
 
     // The ViewModel manages the state and logic for this view.
     @StateObject private var viewModel: SettingsViewModel
@@ -175,6 +176,13 @@ struct SettingsView: View {
                     } label: {
                         Text("Terms of Service")
                     }.accessibilityIdentifier("TermsOfServiceButton")
+
+                    // The opening tutorial again (issue #589).
+                    Button {
+                        startTutorial()
+                    } label: {
+                        Text("Take the Tour")
+                    }.accessibilityIdentifier("TakeTourButton")
                 }
 
                 // MARK: - Appeals Section

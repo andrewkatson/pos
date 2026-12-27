@@ -64,7 +64,10 @@ fun SettingsScreen(
     authenticationManager: AuthenticationManager,
     // A Google-only account confirms an email change by signing in with Google
     // again (issue #594); injectable like LoginScreen's for previews and tests.
-    googleSignIn: GoogleSignInProviding = remember { GoogleSignInProvider() }
+    googleSignIn: GoogleSignInProviding = remember { GoogleSignInProvider() },
+    // Starts the opening tutorial again (issue #589). MainScreen runs it, since
+    // it walks through the other tabs.
+    onStartTutorial: () -> Unit = {}
 ) {
     PositiveOnlySocialTheme {
         val viewModel: SettingsViewModel = viewModel(
@@ -644,6 +647,12 @@ fun SettingsScreen(
 
             ListListItem(text = "Terms of Service") {
                 showingTermsOfService = true
+            }
+
+            HorizontalDivider()
+
+            ListListItem(text = "Take the Tour") {
+                onStartTutorial()
             }
 
             HorizontalDivider()

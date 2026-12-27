@@ -1,13 +1,25 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import ProfileTab from '../components/ProfileTab'
 import FeedTab from '../components/FeedTab'
 import NewPostTab from '../components/NewPostTab'
 import SettingsTab from '../components/SettingsTab'
+import Tutorial, { type TutorialPosition } from '../components/Tutorial'
 import { apiClient } from '../api/client'
+import { getCurrentUserId } from '../api/session'
+import {
+  getPrivacyPolicyStatus,
+  subscribeToPrivacyPolicyAcceptance,
+} from '../auth/privacyPolicyConsent'
+import {
+  TUTORIAL_STEPS,
+  clearTutorialPending,
+  isTutorialPending,
+  type TutorialTab,
+} from '../utils/tutorial'
 import './MainApp.css'
 
-type Tab = 'profile' | 'feed' | 'post' | 'settings'
+type Tab = TutorialTab
 
 const TAB_TITLES: Record<Tab, string> = {
   profile: 'Your Profile',
@@ -47,12 +59,42 @@ function HomePage() {
   const tabParam = searchParams.get('tab')
   const tab: Tab = isTab(tabParam) ? tabParam : 'profile'
 
-  function selectTab(next: Tab) {
+  // The optional opening tutorial (issue #589): offered on a new member's first
+  // visit, and started again from Settings. null while it isn't showing.
+  const [tutorial, setTutorial] = useState<TutorialPosition | null>(() =>
+    isTutorialPending(getCurrentUserId()) ? 'offer' : null,
+  )
+  // It waits for the privacy-policy check (issue #620) to settle, so the two
+  // dialogs never stack.
+  const privacyPolicyStatus = useSyncExternalStore(
+    subscribeToPrivacyPolicyAcceptance,
+    getPrivacyPolicyStatus,
+  )
+  const openTutorial = privacyPolicyStatus === 'accepted' ? tutorial : null
+
+  const selectTab = useCallback((next: Tab) => {
     // Profile is the default, so it stays as a bare /home — which is what
     // profilePathFor() navigates to. Replace rather than push so the tab bar
     // doesn't fill the back stack.
     setSearchParams(next === 'profile' ? {} : { tab: next }, { replace: true })
+  }, [setSearchParams])
+
+  function moveTutorial(step: number) {
+    clearTutorialPending(getCurrentUserId())
+    setTutorial(step)
+    selectTab(TUTORIAL_STEPS[step].tab)
   }
+
+  // Finishing returns to the Profile tab, where the app opens; skipping leaves
+  // the member on whichever tab they had reached.
+  const closeTutorial = useCallback(
+    (finished: boolean) => {
+      clearTutorialPending(getCurrentUserId())
+      setTutorial(null)
+      if (finished) selectTab('profile')
+    },
+    [selectTab],
+  )
 
   // Guard the authenticated surface: bounce to login if there's no session.
   useEffect(() => {
@@ -62,35 +104,40 @@ function HomePage() {
   }, [navigate])
 
   return (
-    <div className="app-shell">
-      <header className="app-bar">
-        <h1 className="app-bar__title">{TAB_TITLES[tab]}</h1>
-      </header>
+    <>
+      <div className="app-shell" inert={openTutorial !== null}>
+        <header className="app-bar">
+          <h1 className="app-bar__title">{TAB_TITLES[tab]}</h1>
+        </header>
 
-      <main className="app-content">
-        {tab === 'profile' && <ProfileTab />}
-        {tab === 'feed' && <FeedTab />}
-        {tab === 'post' && <NewPostTab onPosted={() => selectTab('profile')} />}
-        {tab === 'settings' && <SettingsTab />}
-      </main>
+        <main className="app-content">
+          {tab === 'profile' && <ProfileTab />}
+          {tab === 'feed' && <FeedTab />}
+          {tab === 'post' && <NewPostTab onPosted={() => selectTab('profile')} />}
+          {tab === 'settings' && <SettingsTab onStartTutorial={() => moveTutorial(0)} />}
+        </main>
 
-      <nav className="tab-bar" aria-label="Main navigation">
-        {TABS.map(({ id, label, icon }) => (
-          <button
-            key={id}
-            type="button"
-            className={`tab-bar__item${tab === id ? ' tab-bar__item--active' : ''}`}
-            aria-current={tab === id ? 'page' : undefined}
-            onClick={() => selectTab(id)}
-          >
-            <span className="tab-bar__icon" aria-hidden="true">
-              {icon}
-            </span>
-            {label}
-          </button>
-        ))}
-      </nav>
-    </div>
+        <nav className="tab-bar" aria-label="Main navigation">
+          {TABS.map(({ id, label, icon }) => (
+            <button
+              key={id}
+              type="button"
+              className={`tab-bar__item${tab === id ? ' tab-bar__item--active' : ''}`}
+              aria-current={tab === id ? 'page' : undefined}
+              onClick={() => selectTab(id)}
+            >
+              <span className="tab-bar__icon" aria-hidden="true">
+                {icon}
+              </span>
+              {label}
+            </button>
+          ))}
+        </nav>
+      </div>
+      {openTutorial !== null && (
+        <Tutorial position={openTutorial} onMove={moveTutorial} onClose={closeTutorial} />
+      )}
+    </>
   )
 }
 

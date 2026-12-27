@@ -40,6 +40,7 @@ import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
 import com.example.positiveonlysocial.ui.components.TermsOfServiceDialog
 import com.example.positiveonlysocial.ui.dismissKeyboardOnTap
+import com.example.positiveonlysocial.ui.main.TutorialStore
 import com.example.positiveonlysocial.ui.navigation.Screen
 import com.example.positiveonlysocial.ui.theme.PositiveOnlySocialTheme
 import kotlinx.coroutines.launch
@@ -107,7 +108,8 @@ fun LoginScreen(
             userId: String?,
             seriesIdentifier: String?,
             loginCookieToken: String?,
-            acceptedPolicies: Boolean = false
+            acceptedPolicies: Boolean = false,
+            createdAccount: Boolean = false
         ) {
             if (sessionToken == null || userId == null) {
                 errorMessage = "Login failed: the server response was missing a session token or user ID."
@@ -135,6 +137,9 @@ fun LoginScreen(
             // answered it in the Google consent dialog a moment ago isn't asked
             // twice.
             if (acceptedPolicies) authManager.acceptPrivacyPolicy()
+            // A first Google sign-in creates the account, so it is a registration
+            // too: offer the opening tutorial (issue #589).
+            if (createdAccount) TutorialStore(context).markPending(userId)
 
             // Persist (or clear) the remember-me tokens so WelcomeScreen can
             // silently re-authenticate on the next launch. Mirrors iOS
@@ -197,7 +202,8 @@ fun LoginScreen(
                         userId = body?.userId,
                         seriesIdentifier = body?.seriesIdentifier,
                         loginCookieToken = body?.loginCookieToken,
-                        acceptedPolicies = acceptedPolicies
+                        acceptedPolicies = acceptedPolicies,
+                        createdAccount = body?.createdAccount == true
                     )
                 }
                 return

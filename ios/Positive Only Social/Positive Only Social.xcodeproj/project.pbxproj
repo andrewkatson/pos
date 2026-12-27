@@ -107,6 +107,7 @@
 				VibesViews/ShareActivityView.swift,
 				VibesViews/TagFeedView.swift,
 				VibesViews/TermsOfServiceView.swift,
+				VibesViews/Tutorial.swift,
 				VibesViews/VerifyResetView.swift,
 				VibesViews/VibesAnimatedGradientView.swift,
 			);
@@ -181,6 +182,7 @@
 				VibesViews/ShareActivityView.swift,
 				VibesViews/TagFeedView.swift,
 				VibesViews/TermsOfServiceView.swift,
+				VibesViews/Tutorial.swift,
 				VibesViews/VerifyResetView.swift,
 				VibesViews/VibesAnimatedGradientView.swift,
 			);

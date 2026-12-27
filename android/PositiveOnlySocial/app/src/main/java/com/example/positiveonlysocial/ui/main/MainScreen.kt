@@ -8,7 +8,9 @@ import androidx.compose.material.icons.filled.AddBox
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -43,7 +45,55 @@ fun MainScreen(
         }
     }
 
+    // The optional opening tutorial (issue #589): offered to a brand-new member
+    // here, and started again from Settings. Null while it isn't showing.
+    val context = LocalContext.current
+    val tutorialStore = remember(context) { TutorialStore(context) }
+    var tutorialPosition by rememberSaveable { mutableStateOf<Int?>(null) }
+    val userId = authManager.session.collectAsState().value?.userId
+    LaunchedEffect(userId) {
+        if (tutorialPosition == null && tutorialStore.isPending(userId)) tutorialPosition = TUTORIAL_OFFER
+    }
+
+    fun showTab(route: String) {
+        bottomNavController.navigate(route) {
+            // Keep the tour's tabs off the back stack: back leaves for Profile.
+            popUpTo(Screen.Home.route)
+            launchSingleTop = true
+        }
+    }
+
+    fun moveTutorial(step: Int) {
+        tutorialStore.clearPending(userId)
+        tutorialPosition = step
+        showTab(TUTORIAL_STEPS[step].route)
+    }
+
+    fun closeTutorial() {
+        tutorialStore.clearPending(userId)
+        tutorialPosition = null
+    }
+
+    // Waits for the privacy-policy check (issue #620) to settle, so the two
+    // dialogs never stack.
+    val needsPrivacyPolicy by authManager.needsPrivacyPolicyAcceptance.collectAsState()
+    val isCheckingPrivacyPolicy by authManager.isCheckingPrivacyPolicyAcceptance.collectAsState()
+
     PositiveOnlySocialTheme {
+        tutorialPosition?.takeIf { !needsPrivacyPolicy && !isCheckingPrivacyPolicy }?.let { position ->
+            Tutorial(
+                position = position,
+                onMove = ::moveTutorial,
+                onSkip = ::closeTutorial,
+                onFinish = {
+                    // Back to where the app opens. Skipping instead leaves the
+                    // user on whichever tab they had reached.
+                    closeTutorial()
+                    showTab(Screen.Home.route)
+                }
+            )
+        }
+
         Scaffold(
             bottomBar = {
                 NavigationBar {
@@ -93,7 +143,10 @@ fun MainScreen(
                     NewPostScreen(bottomNavController, api, keychainHelper)
                 }
                 composable(Screen.Settings.route) {
-                    SettingsScreen(rootNavController, api, keychainHelper, authManager)
+                    SettingsScreen(
+                        rootNavController, api, keychainHelper, authManager,
+                        onStartTutorial = { moveTutorial(0) }
+                    )
                 }
             }
         }

@@ -355,6 +355,12 @@ struct LoginView: View {
             throw NSError(domain: "LoginError", code: 0, userInfo: [NSLocalizedDescriptionKey: "Login failed: server did not return a user ID."])
         }
 
+        // A first Google sign-in creates the account, so it is a registration
+        // too: offer the opening tutorial (#589). Before login, which shows Home.
+        if loginDetails.createdAccount == true {
+            TutorialStore().markPending(userId: userId)
+        }
+
         // MARK: - Securely Store Token in Keychain
         authManager.login(with: UserSession(sessionToken: loginDetails.sessionManagementToken, username: loginDetails.username ?? usernameOrEmail, userId: userId, isIdentityVerified: false))
         // A sign-in checks the re-accept question afresh (#620); someone who

@@ -32,6 +32,32 @@ changed later from Settings — see [Changing the username](#changing-the-userna
 Session and remember-me tokens are validated by the separate
 `Patterns.alphanumeric`, which is not a username rule.
 
+## Opening tutorial (issue #589)
+
+Someone who has just registered is offered a short tour the first time they
+reach the signed-in app. It is optional: the offer has **Not Now** and **Show Me
+Around**, and the tour can be skipped at any step. Its four steps follow the
+bottom bar — Profile, Feed, Post, Settings — each a card above the bar with the
+tab it describes on show behind it. The app behind can't be used until the tour
+is answered. Finishing returns to Profile; skipping stays on the current tab.
+
+- **Who is offered it.** Any new account: a password registration, or a Google
+  sign-in that created one (`created_account`). A password registration only
+  reaches the app after the email is verified, so it is offered at the first
+  login after that.
+- **Once.** Answering the offer, either way, settles it. Closing the app without
+  answering doesn't, so it is offered again next time.
+- **Again.** Settings → **Take the Tour** starts it at the first step, for
+  everyone.
+- **After the privacy policy.** It waits for the re-accept check (issue #620),
+  so the two never stack.
+
+Whether it is still owed is kept on the device (localStorage, `UserDefaults`,
+`SharedPreferences`), keyed by user id; the backend doesn't know about it. So
+someone who registers on one device and first logs in on another isn't offered
+the tour there, but can start it from Settings. The copy lives in each client
+(`tutorial.ts`, `Tutorial.swift`, `Tutorial.kt`) and must be kept in sync.
+
 ## Changing the username (issue #594)
 
 Settings → Contact Information shows the username with a **Change** action,

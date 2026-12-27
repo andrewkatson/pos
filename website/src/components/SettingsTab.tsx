@@ -31,12 +31,18 @@ type ActiveModal =
   | 'changeEmail'
   | null
 
+interface SettingsTabProps {
+  /** Starts the opening tutorial again (issue #589). HomePage runs it, since it
+   * walks through the other tabs. */
+  onStartTutorial?: () => void
+}
+
 /**
  * The "Settings" tab: contact info, logout, identity verification, privacy
  * policy, and account deletion — with confirmation dialogs. Mirrors iOS
  * SettingsView / SettingsViewModel.
  */
-function SettingsTab() {
+function SettingsTab({ onStartTutorial }: SettingsTabProps) {
   const navigate = useNavigate()
   const [activeModal, setActiveModal] = useState<ActiveModal>(null)
   const [dateOfBirth, setDateOfBirth] = useState('')
@@ -366,6 +372,9 @@ function SettingsTab() {
           onClick={() => setActiveModal('terms')}
         >
           Terms of Service
+        </button>
+        <button type="button" className="settings-row" onClick={onStartTutorial}>
+          Take the Tour
         </button>
       </div>
 
