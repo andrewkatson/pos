@@ -60,9 +60,11 @@ class NotificationSettingsViewModel(
     /**
      * Loads the toggles, one per push type the backend reports. Waits for any
      * outstanding save first, so a reopened screen can't show (or race) a value
-     * that is about to change.
+     * that is about to change. Ignored while a load is already running (the
+     * screen asks again after a rotation), so loads can't overlap.
      */
     fun load() {
+        if (_isLoading.value) return
         _isLoading.value = true
         _errorMessage.value = null
         viewModelScope.launch {

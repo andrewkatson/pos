@@ -192,6 +192,9 @@ class NotificationSettingsViewModelTest {
             }
         }
         viewModel.load()
+        // A second request while one is running must not start another load.
+        viewModel.load()
+        verify(api, times(2)).getNotificationPreferences("token123")
 
         viewModel.update("new_like", false)
 

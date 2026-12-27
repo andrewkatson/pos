@@ -18,6 +18,11 @@ final class NotificationSettingsViewModel: ObservableObject {
 
     @Published var preferences: [NotificationPreference] = []
     @Published var isLoading = false
+    /// Loads overlap when the screen reappears before a cancelled one unwinds,
+    /// so `isLoading` stays true until the last of them ends.
+    private var activeLoads = 0 {
+        didSet { isLoading = activeLoads > 0 }
+    }
     @Published var errorMessage: String?
     /// Types with a save in flight: the view disables their toggle, and
     /// `update` ignores a re-toggle while present, so concurrent saves for one
@@ -41,9 +46,9 @@ final class NotificationSettingsViewModel: ObservableObject {
     /// outstanding save first, so a reopened screen can't show (or race) a value
     /// that is about to change.
     func load() async {
-        isLoading = true
+        activeLoads += 1
         errorMessage = nil
-        defer { isLoading = false }
+        defer { activeLoads -= 1 }
         for save in Self.pendingSaves.values { await save.value }
         do {
             guard let session = try loadSession() else {

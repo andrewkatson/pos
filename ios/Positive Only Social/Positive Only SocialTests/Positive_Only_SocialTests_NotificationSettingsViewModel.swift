@@ -119,4 +119,20 @@ struct Positive_Only_SocialTests_NotificationSettingsViewModel {
         #expect(sut.update(try pref("new_like", in: sut), enabled: false) == nil)
         #expect(try pref("new_like", in: sut).enabled)
     }
+
+    @Test func testLoad_StaysLoadingUntilOverlappingLoadsFinish() async throws {
+        let sut = try await makeSignedInSUT()
+        var loadingAfterEachLoad: [Bool] = []
+
+        let loads = (0..<2).map { _ in
+            Task {
+                await sut.load()
+                loadingAfterEachLoad.append(sut.isLoading)
+            }
+        }
+        for load in loads { await load.value }
+
+        #expect(loadingAfterEachLoad == [true, false])
+        #expect(!sut.preferences.isEmpty)
+    }
 }
