@@ -124,6 +124,28 @@ test('skipping the last step stays on Settings', async () => {
   expect(screen.getByText('settings tab')).toBeInTheDocument()
 })
 
+test('Tab cycles through the buttons without leaving the dialog', async () => {
+  markTutorialPending('u1')
+  renderHome()
+  const button = (name: string) => screen.getByRole('button', { name })
+  // The offer opens on its confirm button, the last one.
+  await userEvent.tab()
+  expect(button('Not Now')).toHaveFocus()
+  await userEvent.tab({ shift: true })
+  expect(button('Show Me Around')).toHaveFocus()
+
+  // The buttons change from step to step, so the ends move with them.
+  await click('Show Me Around')
+  await click('Next')
+  await userEvent.tab()
+  expect(button('Skip')).toHaveFocus()
+  await userEvent.tab()
+  expect(button('Back')).toHaveFocus()
+  await userEvent.tab({ shift: true })
+  await userEvent.tab({ shift: true })
+  expect(button('Next')).toHaveFocus()
+})
+
 test('Escape declines the offer', async () => {
   markTutorialPending('u1')
   renderHome()

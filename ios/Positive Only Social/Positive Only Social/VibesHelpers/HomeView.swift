@@ -102,9 +102,10 @@ struct HomeView: View {
         // Each step describes a tab, so show it.
         .onChange(of: tutorial.position) { previous, position in
             if case .step(let index) = position {
-                if previous == nil {
-                    // Replayed from Settings: the tabs may be showing a pushed
-                    // post or profile, or search results, instead of the
+                if previous == nil || previous == .offer {
+                    // Starting the tour. The tabs may be showing a pushed post
+                    // or profile (on a replay, or from a shared link opened
+                    // before signing in) or search results, instead of the
                     // screens the steps describe.
                     profilePath = NavigationPath()
                     viewModel.searchText = ""

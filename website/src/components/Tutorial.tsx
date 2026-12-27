@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from 'react'
 import { TUTORIAL_OFFER_BODY, TUTORIAL_OFFER_TITLE, TUTORIAL_STEPS } from '../utils/tutorial'
+import { focusableIn } from '../utils/focusable'
 import Modal from './Modal'
 
 /** 'offer' asks whether to take the tour; a number is an index into TUTORIAL_STEPS. */
@@ -21,10 +22,28 @@ function Tutorial({ position, onMove, onClose }: TutorialProps) {
   const titleId = useId()
   const bodyId = useId()
   const nextRef = useRef<HTMLButtonElement>(null)
+  // Every control in the dialog is in its row of buttons.
+  const actionsRef = useRef<HTMLDivElement>(null)
 
+  // Escape skips, and Tab cycles through the buttons rather than leaving the
+  // dialog for the browser's own controls (as in ProfileTab's results dialog).
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose(false)
+      if (e.key === 'Escape') {
+        onClose(false)
+        return
+      }
+      if (e.key !== 'Tab') return
+      const buttons = focusableIn(actionsRef.current)
+      // -1 when focus has ended up outside the dialog, which wraps back in too.
+      const index = buttons.indexOf(document.activeElement as HTMLElement)
+      if (e.shiftKey && index <= 0) {
+        e.preventDefault()
+        buttons[buttons.length - 1]?.focus()
+      } else if (!e.shiftKey && (index === -1 || index === buttons.length - 1)) {
+        e.preventDefault()
+        buttons[0]?.focus()
+      }
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
@@ -39,7 +58,7 @@ function Tutorial({ position, onMove, onClose }: TutorialProps) {
   if (position === 'offer') {
     return (
       <Modal title={TUTORIAL_OFFER_TITLE} body={TUTORIAL_OFFER_BODY}>
-        <div className="modal__actions">
+        <div className="modal__actions" ref={actionsRef}>
           <button type="button" className="modal__cancel" onClick={() => onClose(false)}>
             Not Now
           </button>
@@ -76,7 +95,7 @@ function Tutorial({ position, onMove, onClose }: TutorialProps) {
             {step.body}
           </p>
         </div>
-        <div className="modal__actions">
+        <div className="modal__actions" ref={actionsRef}>
           {/* On the last step too: Skip stays on this tab, Done leaves it. */}
           <button
             type="button"
