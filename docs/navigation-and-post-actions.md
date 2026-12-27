@@ -101,9 +101,11 @@ profile grid, and the Feed — without opening the post first:
   [Deleting comments on your post](#deleting-comments-on-your-post-issue-603)).
 - **Edit caption**, offered only on your own posts (see
   [Editing captions and comments](#editing-captions-and-comments-issue-462)).
+- **Change audience**, offered only on your own posts and comments (see
+  [Changing the audience later](audience-and-relationships.md#changing-the-audience-later-issue-650)).
 - **Share**, offered on every post (see [Sharing](sharing.md)).
 
-Save, Report, Retract report, Edit, Delete and Share live behind a **three-dots (⋯)
+Save, Report, Retract report, Edit, Change audience, Delete and Share live behind a **three-dots (⋯)
 options menu** on the post's action row, and the post-detail screen offers the
 same menu for the post and for each comment. The menu opens **anchored to the
 three dots that were tapped** — a popover next to the button, not a dialog in
@@ -230,7 +232,7 @@ prefilled with the current text:
 
 - a **comment** edit keeps the bold / italic / size toolbar, opening with the
   comment's existing formatting, and hides the audience picker — an edit never
-  changes who the comment was shared with;
+  changes who the comment was shared with (**Change audience** does that);
 - a **caption** edit hides both, since a caption is styled as a whole (its font
   and background are not editable here), and is held to the caption length
   limit rather than the comment one.

@@ -5,6 +5,7 @@ import type { ApiError } from '../api/client'
 import { useCurrentUsername } from '../api/useCurrentUsername'
 import type { FeedPost } from '../api/types'
 import PostGrid from '../components/PostGrid'
+import { markAudienceReads } from '../utils/audienceSaves'
 import './MainApp.css'
 
 /**
@@ -53,7 +54,7 @@ function SavedPostsView() {
     const isCurrent = () => isMounted.current && generation === loadGeneration.current
     try {
       if (isMounted.current) setErrorMessage(null) // drop any stale error before reloading
-      const newPosts = await apiClient.getSavedPosts(pageToLoad)
+      const newPosts = await markAudienceReads(() => apiClient.getSavedPosts(pageToLoad))
       if (!isCurrent()) return
       if (replace) {
         setPosts(newPosts)

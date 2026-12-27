@@ -46,6 +46,8 @@ final class PostActionsViewModel: ObservableObject {
     @Published var postToDelete: Post?
     /// The post whose caption the edit composer is open for (issue #462).
     @Published var postToEdit: Post?
+    /// The post the change-audience sheet is open for (issue #650).
+    @Published var postToChangeAudience: Post?
     /// Drives the native share sheet for a post in a list (issue #34). Set by
     /// the action menu's "Share" button and presented as a `.sheet(item:)`;
     /// sharing is offered for any post, your own and others'.
@@ -60,6 +62,10 @@ final class PostActionsViewModel: ObservableObject {
     /// the post detail screen. Kept apart from `overrides` so a toggle made on
     /// the detail screen can land without a `Post` to build the rest from.
     @Published private(set) var commentsDisabledOverrides: [String: Bool] = [:]
+
+    /// Audiences changed this session (issue #650), from a list row or the post
+    /// detail screen, keyed by post id. Rows show `audience(for:)`.
+    @Published private(set) var audienceOverrides: [String: SavedAudience] = [:]
 
     /// A caption saved this session (issue #462) and the edit time the server
     /// stamped on it.
@@ -102,6 +108,8 @@ final class PostActionsViewModel: ObservableObject {
     private var commentsLockCancellable: AnyCancellable?
     // Listens for `.postCaptionEdited` for the same reason, for caption edits.
     private var captionEditCancellable: AnyCancellable?
+    // Listens for `.postAudienceChanged`, likewise for audience changes.
+    private var audienceCancellable: AnyCancellable?
     // Listens for `.usernameChanged`, so ownership checks follow a rename.
     private var usernameChangedCancellable: AnyCancellable?
 
@@ -146,6 +154,13 @@ final class PostActionsViewModel: ObservableObject {
                 guard let postIdentifier = notification.object as? String,
                       let disabled = notification.userInfo?["commentsDisabled"] as? Bool else { return }
                 self?.commentsDisabledOverrides[postIdentifier] = disabled
+            }
+        audienceCancellable = notificationCenter.publisher(for: .postAudienceChanged)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] notification in
+                guard let postIdentifier = notification.object as? String,
+                      let saved = notification.userInfo?["saved"] as? SavedAudience else { return }
+                self?.audienceOverrides[postIdentifier] = saved
             }
         captionEditCancellable = notificationCenter.publisher(for: .postCaptionEdited)
             .receive(on: RunLoop.main)
@@ -198,6 +213,15 @@ final class PostActionsViewModel: ObservableObject {
         guard let override = captionOverrides[post.id],
               SavedEdit.isNewer(saved: override.editedTime, fetched: post.editedTime) else { return post.caption }
         return override.caption
+    }
+
+    /// The raw audience a row's badge should show (issue #650): the one saved
+    /// this session, unless the row was read after that save — it may then
+    /// carry a later change made elsewhere, so the row wins.
+    func audience(for post: Post) -> String? {
+        guard let saved = audienceOverrides[post.id],
+              saved.isNewer(thanReadAt: post.audienceMark) else { return post.audience }
+        return saved.audience
     }
 
     /// Edit is offered on your own post once it's live — a pending, rejected or
@@ -322,6 +346,25 @@ final class PostActionsViewModel: ObservableObject {
         }
     }
 
+    /// Changes who can see one of the user's own posts (issue #650). The badge
+    /// changes only once the save succeeds: showing a narrower audience than
+    /// the post really has would be the wrong way to be wrong.
+    func setAudience(_ post: Post, to audience: PostAudience) {
+        guard state(for: post).isOwn else { return }
+        Task {
+            guard let token = loadToken(for: "change audience") else { return }
+            do {
+                let data = try await api.setPostAudience(sessionManagementToken: token, postIdentifier: post.id, audience: audience.rawValue)
+                let saved = SavedAudience(try JSONDecoder().decode(SetAudienceResponse.self, from: data).audience)
+                audienceOverrides[post.id] = saved
+                notificationCenter.post(name: .postAudienceChanged, object: post.id, userInfo: ["saved": saved])
+            } catch {
+                NSLog("%@", "Failed to change audience: \(error)")
+                alertMessage = "Failed to change audience: \(error.userFacingMessage)"
+            }
+        }
+    }
+
     /// Reports a post with the reason the user typed into the shared report sheet.
     func report(_ post: Post, reason: String) {
         Task {
@@ -367,6 +410,7 @@ final class PostActionsViewModel: ObservableObject {
                 overrides[post.id] = nil
                 commentsDisabledOverrides[post.id] = nil
                 captionOverrides[post.id] = nil
+                audienceOverrides[post.id] = nil
                 notificationCenter.post(name: .postDeleted, object: post.id)
             } catch {
                 NSLog("%@", "Failed to delete post: \(error)")

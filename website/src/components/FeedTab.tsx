@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router'
 import { apiClient } from '../api/client'
 import { useCurrentUsername } from '../api/useCurrentUsername'
 import type { FeedPost, FollowCategory, TopPostPeriod } from '../api/types'
+import { markAudienceReads } from '../utils/audienceSaves'
 import { profilePathFor } from '../utils/profilePath'
 import PostThumbnail from './PostThumbnail'
 import PostActionBar from './PostActionBar'
@@ -150,7 +151,7 @@ function FeedTab() {
       try {
         let nextPage = pageToLoad
         for (;;) {
-          const newPosts = await fetcher(nextPage)
+          const newPosts = await markAudienceReads(() => fetcher(nextPage))
           if (!isCurrent()) return
           if (replace) {
             listedIds.current = new Set(newPosts.map(post => post.post_identifier))

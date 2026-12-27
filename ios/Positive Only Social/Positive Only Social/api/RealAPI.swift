@@ -199,6 +199,10 @@ final class RealAPI: Networking {
         let category: String
     }
 
+    private struct AudienceBody: Encodable {
+        let audience: String
+    }
+
     private struct EditPostBody: Encodable {
         let caption: String
     }
@@ -754,6 +758,16 @@ final class RealAPI: Networking {
         )
     }
 
+    /// Owner-only: changes who may see an existing post (issue #650).
+    func setPostAudience(sessionManagementToken: String, postIdentifier: String, audience: String) async throws -> Data {
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmentPosts, postIdentifier, GVOAppConstants.pathSegmentAudience],
+            method: .post,
+            body: try encode(AudienceBody(audience: audience)),
+            authToken: sessionManagementToken
+        )
+    }
+
     /// Owner-only: stops new comments/replies on a post (issue #492).
     func lockComments(sessionManagementToken: String, postIdentifier: String) async throws -> Data {
         return try await performRequest(
@@ -1005,6 +1019,16 @@ final class RealAPI: Networking {
         )
     }
     
+    /// Author-only: changes who may see an existing comment (issue #650).
+    func setCommentAudience(sessionManagementToken: String, postIdentifier: String, commentThreadIdentifier: String, commentIdentifier: String, audience: String) async throws -> Data {
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmentPosts, postIdentifier, GVOAppConstants.pathSegmentThreads, commentThreadIdentifier, GVOAppConstants.pathSegmentComments, commentIdentifier, GVOAppConstants.pathSegmentAudience],
+            method: .post,
+            body: try encode(AudienceBody(audience: audience)),
+            authToken: sessionManagementToken
+        )
+    }
+
     /// Reports a comment for a specific reason.
     func reportComment(sessionManagementToken: String, postIdentifier: String, commentThreadIdentifier: String, commentIdentifier: String, reason: String) async throws -> Data {
         let body = ReportBody(reason: reason)

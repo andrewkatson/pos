@@ -83,6 +83,7 @@ import type {
   RequestResetRequest,
   ResendVerificationEmailRequest,
   ResetPasswordRequest,
+  SetAudienceResponse,
   SetCommentsDisabledResponse,
   SetProfilePhotoRequest,
   SetProfilePhotoResponse,
@@ -1303,6 +1304,19 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     }
   }
 
+  async setPostAudience(
+    postIdentifier: string,
+    audience: PostAudience,
+  ): Promise<SetAudienceResponse> {
+    const user = this.requireUser()
+    const post = this.findPost(postIdentifier)
+    if (post.authorId !== user.id) {
+      throw new ApiError(400, 'No post with that identifier by that user')
+    }
+    post.audience = audience
+    return { audience }
+  }
+
   async lockComments(postIdentifier: string): Promise<SetCommentsDisabledResponse> {
     const user = this.requireUser()
     const post = this.findPost(postIdentifier)
@@ -2133,6 +2147,24 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     return { message: 'Comment deleted' }
   }
 
+  async setCommentAudience(
+    postIdentifier: string,
+    commentThreadIdentifier: string,
+    commentIdentifier: string,
+    audience: PostAudience,
+  ): Promise<SetAudienceResponse> {
+    const user = this.requireUser()
+    const comment = this.commentThreads
+      .find((t) => t.threadIdentifier === commentThreadIdentifier && t.postId === postIdentifier)
+      ?.comments.find((c) => c.commentIdentifier === commentIdentifier)
+    // Someone else's comment answers like a missing one (issue #650).
+    if (!comment || comment.authorId !== user.id) {
+      throw new ApiError(400, 'Comment not found')
+    }
+    comment.audience = audience
+    return { audience }
+  }
+
   async editComment(
     postIdentifier: string,
     commentThreadIdentifier: string,
@@ -2774,6 +2806,8 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       ...sources('new_post', false),
       { type: 'new_comment', label: 'Comments and replies', parent: 'all' },
       ...sources('new_comment', true),
+      { type: 'new_mention', label: 'Mentions', parent: 'all' },
+      ...sources('new_mention', true),
       { type: 'new_like', label: 'Likes', parent: 'all' },
       ...sources('new_like', true),
       { type: 'new_follower', label: 'New followers', parent: 'all' },

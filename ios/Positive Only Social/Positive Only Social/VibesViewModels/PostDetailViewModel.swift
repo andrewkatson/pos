@@ -88,6 +88,11 @@ final class PostDetailViewModel: ObservableObject {
     @Published var showEditCaptionSheet = false
     @Published var commentToEdit: CommentViewData?
 
+    /// Drive the sheet for changing who can see the user's own post or one of
+    /// their own comments (issue #650).
+    @Published var showChangeAudienceSheet = false
+    @Published var commentToChangeAudience: CommentViewData?
+
     /// Edit is offered on the user's own post once it's live — a pending,
     /// rejected or hidden post isn't theirs to rewrite (issue #462).
     var canEditPost: Bool {
@@ -187,6 +192,17 @@ final class PostDetailViewModel: ObservableObject {
         return reconciled
     }
 
+    // Audiences saved on this screen (issue #650), likewise laid over any load
+    // that was sent before the save finished.
+    private var savedPostAudience: SavedAudience?
+    private var savedCommentAudiences: [String: SavedAudience] = [:]
+
+    /// The audience to show for something a load that noted `mark` fetched.
+    private func currentAudience(_ saved: SavedAudience?, fetched: String?, mark: Int) -> String? {
+        guard let saved, saved.isNewer(thanReadAt: mark) else { return fetched }
+        return saved.audience
+    }
+
     // MARK: - Private Properties
     private let postIdentifier: String
     private let api: Networking
@@ -234,6 +250,7 @@ final class PostDetailViewModel: ObservableObject {
     }
 
     private func performLoad() async {
+            let audienceMark = SavedAudience.mark
             do {
                 // These authenticated GETs need the session token so the backend can
                 // report whether the current user has liked the post / each comment.
@@ -267,7 +284,7 @@ final class PostDetailViewModel: ObservableObject {
                     createdDate: postFields.creation_time.flatMap { Self.parseOptionalDate($0) },
                     isReported: postFields.is_reported ?? false,
                     reportReason: postFields.report_reason,
-                    audience: postFields.audience,
+                    audience: self.currentAudience(self.savedPostAudience, fetched: postFields.audience, mark: audienceMark),
                     commentsDisabled: postFields.comments_disabled ?? false,
                     isUncompressed: postFields.is_uncompressed ?? false,
                     isEdited: postFields.edited_time != nil,
@@ -364,7 +381,12 @@ final class PostDetailViewModel: ObservableObject {
                 // buffered while the others loaded, and an edit saved meanwhile
                 // (issue #462) must not be undone by that buffered copy.
                 let reconciledThreads = loadedThreads.map { thread in
-                    CommentThreadViewData(comments: thread.comments.map { self.applyingSavedEdit(to: $0) })
+                    CommentThreadViewData(comments: thread.comments.map { fetched in
+                        var comment = self.applyingSavedEdit(to: fetched)
+                        comment.audience = self.currentAudience(
+                            self.savedCommentAudiences[comment.id], fetched: comment.audience, mark: audienceMark)
+                        return comment
+                    })
                 }
                 // Sort threads by their first comment's date
                 self.commentThreads = reconciledThreads.sorted {
@@ -985,6 +1007,58 @@ final class PostDetailViewModel: ObservableObject {
             } catch {
                 NSLog("%@", "Failed to edit comment: \(error)")
                 self.alertMessage = "Failed to edit comment: \(error.userFacingMessage)"
+            }
+        }
+    }
+
+    // MARK: - Changing the audience (issue #650)
+
+    /// Changes who can see the user's own post. The badge changes only once the
+    /// save succeeds: showing a narrower audience than the post really has
+    /// would be the wrong way to be wrong.
+    func setPostAudience(_ audience: PostAudience) {
+        NSLog("%@", "ACTION: Change audience of post \(postIdentifier)")
+        saveAudience { [api, postIdentifier] token in
+            try await api.setPostAudience(sessionManagementToken: token, postIdentifier: postIdentifier, audience: audience.rawValue)
+        } apply: { [weak self] saved in
+            guard let self else { return }
+            self.savedPostAudience = saved
+            self.postDetail?.audience = saved.audience
+            // Lists that already show this post update their badge.
+            NotificationCenter.default.post(name: .postAudienceChanged, object: self.postIdentifier, userInfo: ["saved": saved])
+        }
+    }
+
+    /// The comment counterpart of `setPostAudience`.
+    func setCommentAudience(_ comment: CommentViewData, to audience: PostAudience) {
+        NSLog("%@", "ACTION: Change audience of comment \(comment.id)")
+        saveAudience { [api, postIdentifier] token in
+            try await api.setCommentAudience(sessionManagementToken: token, postIdentifier: postIdentifier, commentThreadIdentifier: comment.threadId, commentIdentifier: comment.id, audience: audience.rawValue)
+        } apply: { [weak self] saved in
+            guard let self else { return }
+            self.savedCommentAudiences[comment.id] = saved
+            guard let threadIndex = self.commentThreads.firstIndex(where: { $0.id == comment.threadId }),
+                  let commentIndex = self.commentThreads[threadIndex].comments.firstIndex(where: { $0.id == comment.id }) else { return }
+            self.commentThreads[threadIndex].comments[commentIndex].audience = saved.audience
+        }
+    }
+
+    private func saveAudience(
+        _ request: @escaping (String) async throws -> Data,
+        apply: @escaping (SavedAudience) -> Void
+    ) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                guard let userSession = try self.keychainHelper.load(UserSession.self, from: self.keychainService, account: self.account) else {
+                    self.alertMessage = "Session not found."
+                    return
+                }
+                let data = try await request(userSession.sessionToken)
+                apply(SavedAudience(try self.decodeSingle(from: data, type: SetAudienceResponse.self).audience))
+            } catch {
+                NSLog("%@", "Failed to change audience: \(error)")
+                self.alertMessage = "Failed to change audience: \(error.userFacingMessage)"
             }
         }
     }

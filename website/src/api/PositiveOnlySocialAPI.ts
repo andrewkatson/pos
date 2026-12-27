@@ -54,6 +54,7 @@ import type {
   RequestResetRequest,
   ResendVerificationEmailRequest,
   ResetPasswordRequest,
+  SetAudienceResponse,
   SetCommentsDisabledResponse,
   SetProfilePhotoRequest,
   SetProfilePhotoResponse,
@@ -131,6 +132,8 @@ export interface PositiveOnlySocialAPI {
   /** Owner-only: replace a live post's caption (issue #462). The new caption is
    * classified first; a rejection throws and leaves the original in place. */
   editPost(postIdentifier: string, caption: string): Promise<EditPostResponse>
+  /** Owner-only: change who may see an existing post (issue #650). */
+  setPostAudience(postIdentifier: string, audience: PostAudience): Promise<SetAudienceResponse>
   /** Owner-only: stop new comments/replies on a post (issue #492). Existing
    * comments stay visible. */
   lockComments(postIdentifier: string): Promise<SetCommentsDisabledResponse>
@@ -251,6 +254,13 @@ export interface PositiveOnlySocialAPI {
     commentText: string,
     formatting?: CommentFormatSpan[],
   ): Promise<EditCommentResponse>
+  /** Author-only: change who may see an existing comment (issue #650). */
+  setCommentAudience(
+    postIdentifier: string,
+    commentThreadIdentifier: string,
+    commentIdentifier: string,
+    audience: PostAudience,
+  ): Promise<SetAudienceResponse>
   reportComment(
     postIdentifier: string,
     commentThreadIdentifier: string,

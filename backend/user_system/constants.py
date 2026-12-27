@@ -138,11 +138,13 @@ MAX_DEVICE_TOKEN_LENGTH = 1024
 # Machine-readable "type" on a push payload's data dict so a client can branch
 # on why it was notified and deep-link accordingly. The post kinds carry a
 # post_identifier the client opens on tap: the rejected post, the new post, or
-# the post a comment or like landed on. The follow kinds below carry a username.
+# the post a comment, like or mention landed on. The follow kinds below carry a username.
 PUSH_TYPE_POST_REJECTED = "post_rejected"
 PUSH_TYPE_NEW_POST = "new_post"
 PUSH_TYPE_NEW_COMMENT = "new_comment"
 PUSH_TYPE_NEW_LIKE = "new_like"
+# Someone tagged the recipient with @username in a post or comment (issue #635).
+PUSH_TYPE_NEW_MENTION = "new_mention"
 # Follow activity (issue #604): a follow request to a private account, a new
 # follower of a public one, and a request's approval. These are about a person, not a post, so their data
 # map carries the actor's `username` instead of a post_identifier.
@@ -158,7 +160,7 @@ PUSH_TYPE_ALL = "all"
 # Who an interaction came from, from the recipient's side (issue #444): the
 # category the recipient gave the actor on their own follow edge, or "other"
 # when the recipient does not follow the actor at all. New posts only ever
-# reach followers, so they have no "other" source; comments, likes, follow
+# reach followers, so they have no "other" source; comments, mentions, likes, follow
 # requests and new followers can come from anyone (for the last two, "other" is
 # someone the recipient does not follow back). An accepted follow request always
 # leaves the recipient following the owner, so it has no "other" source either.
@@ -197,6 +199,7 @@ PUSH_TYPE_TREE = [
     (PUSH_TYPE_POST_REJECTED, "Post moderation", PUSH_TYPE_ALL),
     *_push_kind_rows(PUSH_TYPE_NEW_POST, "New posts", _FOLLOW_SOURCES),
     *_push_kind_rows(PUSH_TYPE_NEW_COMMENT, "Comments and replies", _ANY_SOURCE),
+    *_push_kind_rows(PUSH_TYPE_NEW_MENTION, "Mentions", _ANY_SOURCE),
     *_push_kind_rows(PUSH_TYPE_NEW_LIKE, "Likes", _ANY_SOURCE),
     *_push_kind_rows(PUSH_TYPE_NEW_FOLLOWER, "New followers", _ANY_SOURCE),
     *_push_kind_rows(PUSH_TYPE_FOLLOW_REQUEST, "Follow requests", _ANY_SOURCE),
@@ -693,6 +696,10 @@ MOOD_PRESETS = (
 # MAX_CAPTION_LENGTH, so this is a belt-and-suspenders bound on abuse.
 MAX_TAG_LENGTH = 100
 MAX_TAGS_PER_POST = 30
+
+# How many distinct @username mentions in one caption or comment notify someone
+# (issue #635); any after that are plain text.
+MAX_MENTIONS_PER_TEXT = 10
 
 # =============================================================================
 # POSITIVE INTEREST TAGS (issues #446 / #35)

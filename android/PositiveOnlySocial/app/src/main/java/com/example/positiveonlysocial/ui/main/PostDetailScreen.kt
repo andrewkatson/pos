@@ -8,6 +8,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -26,6 +28,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -248,6 +251,25 @@ fun PostDetailScreen(
             )
         }
 
+        // Who can see your own post or comment (issue #650).
+        val showChangeAudienceDialog by viewModel.showChangeAudienceDialog.collectAsState()
+        if (showChangeAudienceDialog) {
+            ChangeAudienceDialog(
+                audience = postDetail?.audience,
+                onDismiss = { viewModel.setShowChangeAudienceDialog(false) },
+                onSave = { audience -> viewModel.setPostAudience(audience) }
+            )
+        }
+
+        val commentToChangeAudience by viewModel.commentToChangeAudience.collectAsState()
+        commentToChangeAudience?.let { comment ->
+            ChangeAudienceDialog(
+                audience = comment.audience,
+                onDismiss = { viewModel.setCommentToChangeAudience(null) },
+                onSave = { audience -> viewModel.setCommentAudience(comment, audience) }
+            )
+        }
+
         // Top bar with a back button, since this screen is always pushed onto
         // the root nav stack with no other way back (issue #260). Title matches
         // iOS's PostDetailView navigationTitle.
@@ -406,6 +428,8 @@ fun PostDetailScreen(
                                             if (post.commentsDisabled == true) viewModel.unlockComments()
                                             else viewModel.lockComments()
                                         },
+                                        // Change who can see it (issue #650).
+                                        onChangeAudience = { viewModel.setShowChangeAudienceDialog(true) },
                                         // Edit the caption (issue #462), once
                                         // the post is live.
                                         editLabel = "Edit Caption",
@@ -609,6 +633,10 @@ fun CommentThreadView(
             onDelete = { viewModel.setCommentToDelete(comment) },
             // Your own comments, and anyone's comment on your own post (issue #603).
             canDelete = viewModel.canDeleteComment(comment),
+            // Change who can see your own comment (issue #650). Unlike Edit it
+            // stays available when commenting is off: the text is frozen, but
+            // who sees it is still its author's choice.
+            onChangeAudience = { viewModel.setCommentToChangeAudience(comment) },
             // Edit your own comment (issue #462) while the post accepts comments.
             onEdit = if (viewModel.canEditComment(comment)) ({ viewModel.setCommentToEdit(comment) }) else null
         )
@@ -888,6 +916,9 @@ fun ActionMenu(
     // row — someone else's content, or content that can't be edited right now.
     editLabel: String = "Edit $itemLabel",
     onEdit: (() -> Unit)? = null,
+    // Change who can see your own post or comment (issue #650). Owner-only: the
+    // row never shows on someone else's.
+    onChangeAudience: (() -> Unit)? = null,
     // Whether Delete is offered. Your own items by default; a post's author can
     // also delete other people's comments on it (issue #603), so someone else's
     // comment there shows Report and Delete.
@@ -910,6 +941,12 @@ fun ActionMenu(
             DropdownMenuItem(
                 text = { Text(editLabel) },
                 onClick = { onEdit(); onDismiss() }
+            )
+        }
+        if (isOwn && onChangeAudience != null) {
+            DropdownMenuItem(
+                text = { Text("Change Audience") },
+                onClick = { onChangeAudience(); onDismiss() }
             )
         }
         if (isOwn && onToggleCommentsLock != null) {
@@ -957,6 +994,61 @@ fun DeleteConfirmDialog(itemLabel: String, onDismiss: () -> Unit, onDelete: () -
                 modifier = Modifier.testTag("ConfirmDelete${itemLabel}Button")
             ) {
                 Text("Delete")
+            }
+        },
+        dismissButton = {
+            Button(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+/**
+ * Changes who can see one of the user's own posts or comments after it was
+ * shared (issue #650). Opens on the current audience; nothing changes until Save.
+ *
+ * @param audience the raw backend value; null (older responses) reads as public,
+ * as on the badge.
+ */
+@Composable
+fun ChangeAudienceDialog(audience: String?, onDismiss: () -> Unit, onSave: (PostAudience) -> Unit) {
+    var selected by remember { mutableStateOf(PostAudience.badgeTier(audience)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Who can see this?") },
+        text = {
+            Column(modifier = Modifier.selectableGroup()) {
+                PostAudience.entries.forEach { option ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(
+                                selected = option == selected,
+                                role = Role.RadioButton,
+                                onClick = { selected = option }
+                            )
+                            .padding(vertical = 8.dp)
+                            .testTag("AudienceOption_${option.value}")
+                    ) {
+                        // The whole row is the control, so the button itself isn't.
+                        RadioButton(selected = option == selected, onClick = null)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(option.displayName)
+                            Text(option.badgeDescription, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onDismiss(); onSave(selected) },
+                modifier = Modifier.testTag("SaveAudienceButton")
+            ) {
+                Text("Save")
             }
         },
         dismissButton = {

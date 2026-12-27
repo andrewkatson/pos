@@ -101,6 +101,10 @@ urlpatterns = [
     # caption edit, re-classified before it replaces anything (issue #462)
     path('posts/<uuid:post_identifier>/edit/', views.edit_post, name='edit_post'),
 
+    # POST /posts/<uuid:post_identifier>/audience/ (Token in header) — owner
+    # only, changes who may see the post (issue #650)
+    path('posts/<uuid:post_identifier>/audience/', views.set_post_audience, name='set_post_audience'),
+
     # POST /posts/<uuid:post_identifier>/report/ (Token in header)
     path('posts/<uuid:post_identifier>/report/', views.report_post, name='report_post'),
 
@@ -194,6 +198,12 @@ urlpatterns = [
     path(
         'posts/<uuid:post_identifier>/threads/<uuid:comment_thread_identifier>/comments/<uuid:comment_identifier>/edit/',
         views.edit_comment, name='edit_comment'),
+
+    # POST /.../comments/<uuid:comment_identifier>/audience/ (Token in header)
+    # — author only, changes who may see the comment (issue #650)
+    path(
+        'posts/<uuid:post_identifier>/threads/<uuid:comment_thread_identifier>/comments/<uuid:comment_identifier>/audience/',
+        views.set_comment_audience, name='set_comment_audience'),
 
     # POST /.../comments/<uuid:comment_identifier>/report/ (Token in header)
     path(

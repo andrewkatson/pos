@@ -6,6 +6,7 @@ leaves the approved original exactly as it was.
 from unittest.mock import patch
 import os
 
+from django.contrib.auth import get_user_model
 from django.urls import reverse
 
 from .test_parent_case import PositiveOnlySocialTestCase
@@ -67,6 +68,17 @@ class EditPostTests(PositiveOnlySocialTestCase):
         self.assertIsNotNone(self.post.edited_time)
         self.assertFalse(self.post.hidden)
         self.assertEqual([t.name for t in self.post.tags.all()], ['sunny'])
+
+    @patch.dict(os.environ, {"TESTING": "True"}, clear=True)
+    def test_edit_announces_only_newly_tagged_people(self):
+        # Issue #635.
+        for name in ('first_friend', 'second_friend'):
+            get_user_model().objects.create_user(username=name, email=f'{name}@test.com', password='x')
+        with patch('user_system.push.send_push') as send_push:
+            self._edit('positive day with @first_friend')
+            self._edit('positive day with @first_friend and @second_friend')
+        self.assertEqual([call.args[0].username for call in send_push.call_args_list],
+                         ['first_friend', 'second_friend'])
 
     @patch.dict(os.environ, {"TESTING": "True"}, clear=True)
     def test_listings_report_edited_time(self):
@@ -295,6 +307,15 @@ class EditCommentTests(PositiveOnlySocialTestCase):
     def test_requires_a_session(self):
         response = self._edit(edited_text, header={'HTTP_AUTHORIZATION': 'Bearer ?'})
         self.assertEqual(response.status_code, 401)
+
+    @patch.dict(os.environ, {"TESTING": "True"}, clear=True)
+    def test_edit_announces_newly_tagged_person_once(self):
+        # Issue #635.
+        get_user_model().objects.create_user(username='first_friend', email='f@test.com', password='x')
+        with patch('user_system.push.send_push') as send_push:
+            self._edit('so lovely @first_friend')
+            self._edit('so very lovely @first_friend')
+        self.assertEqual([call.args[0].username for call in send_push.call_args_list], ['first_friend'])
 
     @patch.dict(os.environ, {"TESTING": "True"}, clear=True)
     def test_edit_replaces_body_and_formatting(self):

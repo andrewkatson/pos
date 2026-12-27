@@ -598,6 +598,8 @@ def classify_post(post_identifier):
         # pending -> visible transition, so each follower hears about a post
         # once; best-effort and queued, so it never touches the approval.
         notifications.notify_new_post(post_identifier)
+        # And anyone the caption tags with @username (issue #635).
+        notifications.notify_post_mentions(claimed)
         return
     logger.info("classify_post: post %s rejected (final=%s, reason=%s).",
                 post_identifier, final, reason_result.public_reason_code())

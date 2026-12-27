@@ -10,6 +10,7 @@ import type {
   ProfileDetails,
   PublicProfileDetails,
 } from '../api/types'
+import { markAudienceReads } from '../utils/audienceSaves'
 import { focusableIn } from '../utils/focusable'
 import { profileShareUrl, shareLink } from '../utils/shareLink'
 import AnchoredMenu, { AnchoredMenuItem } from './AnchoredMenu'
@@ -185,9 +186,11 @@ function ProfileView({
   )
   const fetchPosts = useCallback(
     (pageToLoad: number) =>
-      isSignedIn
-        ? apiClient.getPostsForUser(username, pageToLoad)
-        : apiClient.getPublicPostsForUser(username, pageToLoad),
+      markAudienceReads(() =>
+        isSignedIn
+          ? apiClient.getPostsForUser(username, pageToLoad)
+          : apiClient.getPublicPostsForUser(username, pageToLoad),
+      ),
     [isSignedIn, username],
   )
 

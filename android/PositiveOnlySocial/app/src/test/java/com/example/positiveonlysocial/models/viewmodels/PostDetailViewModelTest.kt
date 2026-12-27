@@ -13,6 +13,9 @@ import com.example.positiveonlysocial.data.model.CommentViewData
 import com.example.positiveonlysocial.data.model.CommentThreadViewData
 import com.example.positiveonlysocial.data.model.GenericResponse
 import com.example.positiveonlysocial.data.model.Post
+import com.example.positiveonlysocial.data.model.PostAudience
+import com.example.positiveonlysocial.data.model.SetAudienceRequest
+import com.example.positiveonlysocial.data.model.SetAudienceResponse
 import com.example.positiveonlysocial.data.model.SetCommentsDisabledResponse
 import com.example.positiveonlysocial.data.model.UserSession
 import java.util.Date
@@ -372,6 +375,66 @@ class PostDetailViewModelTest {
             )
         }
         return PostDetailViewModel(postIdentifier, api, keychainHelper)
+    }
+
+    @Test
+    fun `setPostAudience and setCommentAudience update the badges, even with comments off (#650)`() = runTest {
+        val own = ownPostViewModel(commentsDisabled = true)
+        whenever(api.setPostAudience("token123", postIdentifier, SetAudienceRequest("family")))
+            .thenReturn(Response.success(SetAudienceResponse("family")))
+        whenever(api.setCommentAudience("token123", postIdentifier, "t1", "c1", SetAudienceRequest("friends")))
+            .thenReturn(Response.success(SetAudienceResponse("friends")))
+
+        own.setPostAudience(PostAudience.FAMILY)
+        own.setCommentAudience(own.commentThreads.value.single().comments.single(), PostAudience.FRIENDS)
+
+        assertEquals("family", own.postDetail.value?.audience)
+        assertEquals("friends", own.commentThreads.value.single().comments.single().audience)
+        assertNull(own.alertMessage.value)
+    }
+
+    @Test
+    fun `saved audiences outlast a load sent before them, but not one sent after (#650)`() = runTest {
+        val own = ownPostViewModel()
+        val comment = own.commentThreads.value.single().comments.single()
+        whenever(api.setPostAudience("token123", postIdentifier, SetAudienceRequest("family")))
+            .thenReturn(Response.success(SetAudienceResponse("family")))
+        whenever(api.setCommentAudience("token123", postIdentifier, "t1", "c1", SetAudienceRequest("friends")))
+            .thenReturn(Response.success(SetAudienceResponse("friends")))
+        val respond = kotlinx.coroutines.CompletableDeferred<Unit>()
+        whenever(api.getPostDetails("token123", postIdentifier)).doSuspendableAnswer {
+            respond.await()
+            Response.success(Post(postIdentifier, "url", "caption", "testuser", 1, audience = "public"))
+        }
+
+        // Two overlapping loads, both sent before the saves.
+        own.loadAllData()
+        own.loadAllData()
+        own.setPostAudience(PostAudience.FAMILY)
+        own.setCommentAudience(comment, PostAudience.FRIENDS)
+        respond.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("family", own.postDetail.value?.audience)
+        assertEquals("friends", own.commentThreads.value.single().comments.single().audience)
+
+        // Made public again on another device; this load is newer than the save.
+        own.refresh()
+        advanceUntilIdle()
+        assertEquals("public", own.postDetail.value?.audience)
+    }
+
+    @Test
+    fun `a failed audience change keeps the old badge and alerts (#650)`() = runTest {
+        val own = ownPostViewModel()
+        whenever(api.setPostAudience(any(), any(), any()))
+            .thenReturn(Response.error(400, "{\"error\":\"Nope\"}".toResponseBody()))
+        val before = own.postDetail.value?.audience
+
+        own.setPostAudience(PostAudience.FAMILY)
+
+        assertEquals(before, own.postDetail.value?.audience)
+        assertEquals("Nope", own.alertMessage.value)
     }
 
     @Test

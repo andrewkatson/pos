@@ -765,6 +765,74 @@ struct Positive_Only_SocialTests_PostDetailViewModel {
 
     // --- Editing (issue #462) ---
 
+    @Test func testSetPostAudience_OwnPost_UpdatesTheBadgeAndTheServer() async throws {
+        let (sut, postID, _) = try await setupOwnContentEnvironment(account: "setPostAudience_account")
+
+        sut.setPostAudience(.family)
+        await yield()
+
+        #expect(sut.postDetail?.audience == PostAudience.family.rawValue)
+        #expect(sut.postDetail?.isEdited == false, "Changing who sees a post isn't an edit")
+        let reloaded = PostDetailViewModel(postIdentifier: postID, api: stubAPI, keychainHelper: keychainHelper, account: "setPostAudience_account")
+        await yield()
+        #expect(reloaded.postDetail?.audience == PostAudience.family.rawValue)
+    }
+
+    @Test func testSetCommentAudience_AllowedOnceCommentsAreLocked() async throws {
+        let (sut, _, commentID) = try await setupOwnContentEnvironment(account: "setCommentAudience_account")
+        sut.lockComments()
+        await yield()
+        let comment = try #require(sut.commentThreads.first?.comments.first(where: { $0.id == commentID }))
+
+        sut.setCommentAudience(comment, to: .friends)
+        await yield()
+        await sut.refresh()
+
+        #expect(sut.commentThreads.first?.comments.first?.audience == PostAudience.friends.rawValue)
+        #expect(sut.alertMessage == nil)
+    }
+
+    @Test func testAudienceSavedWhileARefreshLoadsOtherThreads_SurvivesItButNotALaterChange() async throws {
+        let account = "audienceDuringRefresh_account"
+        let (sut, postID, commentID) = try await setupOwnContentEnvironment(account: account)
+        let otherToken = try await registerUserAndGetToken(username: "otherCommenter")
+        let (slowThreadID, _) = try await commentOnPostAndGetIDs(token: otherToken, postID: postID, body: "Their comment")
+        await sut.refresh()
+        func ownComment() throws -> CommentViewData {
+            try #require(sut.commentThreads.flatMap(\.comments).first(where: { $0.id == commentID }))
+        }
+
+        // The user's own thread comes back with the old audience and is
+        // buffered while the other one loads.
+        stubAPI.extraCommentLatencyByThread[slowThreadID] = 2
+        let refresh = Task { await sut.refresh() }
+        await yield(for: .seconds(0.5))
+        sut.setCommentAudience(try ownComment(), to: .family)
+        await refresh.value
+        #expect(try ownComment().audience == PostAudience.family.rawValue)
+
+        // Another device makes it public again; a refresh sent since then wins.
+        stubAPI.extraCommentLatencyByThread[slowThreadID] = nil
+        let session = try #require(try keychainHelper.load(UserSession.self, from: GVOAppConstants.keychainService, account: account))
+        _ = try await stubAPI.setCommentAudience(sessionManagementToken: session.sessionToken, postIdentifier: postID, commentThreadIdentifier: try ownComment().threadId, commentIdentifier: commentID, audience: PostAudience.public.rawValue)
+        await sut.refresh()
+        #expect(try ownComment().audience == PostAudience.public.rawValue)
+    }
+
+    @Test func testSetPostAudience_SomeoneElsesPost_ChangesNothingAndAlerts() async throws {
+        let authorToken = try await registerUserAndGetToken(username: "author")
+        let postID = try await makePostAndGetID(token: authorToken, caption: "Not yours")
+        _ = try await setupLoggedInUser(username: "viewer", account: "setOthersAudience_account")
+        let sut = PostDetailViewModel(postIdentifier: postID, api: stubAPI, keychainHelper: keychainHelper, account: "setOthersAudience_account")
+        await yield()
+
+        sut.setPostAudience(.family)
+        await yield()
+
+        #expect(sut.postDetail?.audience == PostAudience.public.rawValue)
+        #expect(sut.alertMessage != nil)
+    }
+
     @Test func testEditCaption_OwnPost_SavesCaptionAndMarksEdited() async throws {
         let (sut, postID, _) = try await setupOwnContentEnvironment(account: "editCaption_account")
         #expect(sut.canEditPost, "Pre-condition: a live post of your own is editable")

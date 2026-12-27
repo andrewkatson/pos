@@ -318,6 +318,15 @@ def _normalize_audience(data):
     return POST_AUDIENCE_PUBLIC, False
 
 
+def _required_audience(request):
+    """The audience a set_*_audience call asks for (issue #650), or None when it
+    is missing or unknown. Unlike _normalize_audience there is no default: a
+    malformed call must never widen existing content to public."""
+    data = _get_json_body(request)
+    audience = data.get(Fields.audience) if isinstance(data, dict) else None
+    return audience if isinstance(audience, str) and audience in POST_AUDIENCES else None
+
+
 def _utf16_length(text):
     """Length of `text` in UTF-16 code units. Comment formatting offsets are
     expressed in UTF-16 units so JS/Kotlin/Swift clients (all UTF-16 or with a
@@ -2942,6 +2951,32 @@ def unlock_comments(request, post_identifier):
 
 @csrf_exempt
 @api_login_required
+@ratelimit(key='user', rate='30/h', block=True)
+@require_POST
+def set_post_audience(request, post_identifier):
+    """Owner-only: change who may see an existing post (issue #650).
+
+    Only the audience is written: the content is unchanged, so nothing is
+    re-classified and the post is not marked edited. It is allowed whatever
+    state the post is in, since the audience only ever narrows what moderation
+    already lets through (visibility.visible_posts requires both)."""
+    logger.info("Endpoint set_post_audience invoked by IP or User")
+    if not is_valid_pattern(post_identifier, Patterns.uuid4):
+        return log_and_return_json("set_post_audience", {'error': "Invalid post identifier"}, status=400)
+    audience = _required_audience(request)
+    if audience is None:
+        return log_and_return_json("set_post_audience", {'error': f"Invalid fields {[Fields.audience]}"}, status=400)
+
+    if not request.user.post_set.filter(post_identifier=post_identifier).update(audience=audience):
+        logger.warning(f"Set post audience failed: Post {post_identifier} not found for user_id: {request.user.id}")
+        return log_and_return_json("set_post_audience", {'error': "No post with that identifier by that user"}, status=400)
+
+    logger.info(f"Post audience changed: post_id: {post_identifier} by user_id: {request.user.id}")
+    return log_and_return_json("set_post_audience", {Fields.audience: audience})
+
+
+@csrf_exempt
+@api_login_required
 @ratelimit(key='user', rate='20/h', block=True)
 @require_POST
 def edit_post(request, post_identifier):
@@ -3012,6 +3047,7 @@ def edit_post(request, post_identifier):
         locked = Post.objects.select_for_update(no_key=True).filter(pk=post.pk, hidden=False).first()
         if locked is None or _under_open_review(locked) or _review_decided(locked):
             return log_and_return_json("edit_post", {'error': "This post can't be edited right now"}, status=409)
+        previous_caption = locked.caption
         locked.caption = caption
         locked.edited_time = timezone.now()
         # Fold the caption's judges into the post's model chain (issue #511)
@@ -3036,6 +3072,8 @@ def edit_post(request, post_identifier):
             **_post_tags(locked),
         }
     tasks.enqueue_post_categorization(locked.post_identifier)
+    # Only people the edit newly tags hear about it (issue #635).
+    notifications.notify_post_mentions(locked, previous_text=previous_caption)
 
     logger.info(f"Post caption edited: post_id: {post_identifier} by user_id: {request.user.id}")
     return log_and_return_json("edit_post", saved)
@@ -4639,6 +4677,7 @@ def edit_comment(request, post_identifier, comment_thread_identifier, comment_id
                 or (text_result is None and comment_text != locked.body)):
             return log_and_return_json("edit_comment", {'error': "This comment can't be edited right now"}, status=409)
         update_fields = ['body', 'body_formatting', 'edited_time', 'updated_time']
+        previous_body = locked.body
         locked.body = comment_text
         locked.body_formatting = body_formatting
         locked.edited_time = timezone.now()
@@ -4650,12 +4689,53 @@ def edit_comment(request, post_identifier, comment_thread_identifier, comment_id
             update_fields.extend(model_chain.CHAIN_FIELDS)
         locked.save(update_fields=update_fields)
 
+    # Only people the edit newly tags hear about it (issue #635).
+    notifications.notify_edited_comment_mentions(locked, previous_text=previous_body)
+
     logger.info(f"Comment edited: comment_id: {comment_identifier} by user_id: {request.user.id}")
     return log_and_return_json("edit_comment", {
         Fields.body: locked.body,
         Fields.body_formatting: locked.body_formatting,
         Fields.edited_time: locked.edited_time,
     })
+
+
+@csrf_exempt
+@api_login_required
+@ratelimit(key='user', rate='30/h', block=True)
+@require_POST
+def set_comment_audience(request, post_identifier, comment_thread_identifier, comment_identifier):
+    """Author-only: change who may see an existing comment or reply (issue #650).
+
+    Like set_post_audience, only the audience is written. Unlike an edit it
+    stays available when the post's author has turned commenting off (#492) or
+    the commenter can no longer see the post: as with deleting, a commenter
+    keeps control of who sees what they wrote. Someone else's comment answers
+    exactly like a missing one."""
+    logger.info("Endpoint set_comment_audience invoked by IP or User")
+    invalid_fields = []
+    if not is_valid_pattern(post_identifier, Patterns.uuid4):
+        invalid_fields.append(Params.post_identifier)
+    if not is_valid_pattern(comment_thread_identifier, Patterns.uuid4):
+        invalid_fields.append(Params.comment_thread_identifier)
+    if not is_valid_pattern(comment_identifier, Patterns.uuid4):
+        invalid_fields.append(Params.comment_identifier)
+    audience = _required_audience(request)
+    if audience is None:
+        invalid_fields.append(Fields.audience)
+    if len(invalid_fields) > 0:
+        return log_and_return_json("set_comment_audience", {'error': f"Invalid fields {invalid_fields}"}, status=400)
+
+    if not request.user.comment_set.filter(
+            comment_identifier=comment_identifier,
+            comment_thread__comment_thread_identifier=comment_thread_identifier,
+            comment_thread__post__post_identifier=post_identifier,
+    ).update(audience=audience):
+        logger.warning(f"Set comment audience failed: Comment {comment_identifier} not found for user_id: {request.user.id}")
+        return log_and_return_json("set_comment_audience", {'error': "Comment not found"}, status=400)
+
+    logger.info(f"Comment audience changed: comment_id: {comment_identifier} by user_id: {request.user.id}")
+    return log_and_return_json("set_comment_audience", {Fields.audience: audience})
 
 
 @csrf_exempt

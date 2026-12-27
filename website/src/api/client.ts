@@ -61,6 +61,7 @@ import type {
   RequestEmailChangeRequest,
   RequestEmailChangeResponse,
   ResetPasswordRequest,
+  SetAudienceResponse,
   SetCommentsDisabledResponse,
   SetProfilePhotoRequest,
   SetProfilePhotoResponse,
@@ -630,6 +631,13 @@ export class ApiClient implements PositiveOnlySocialAPI {
     })
   }
 
+  setPostAudience(postIdentifier: string, audience: PostAudience): Promise<SetAudienceResponse> {
+    return this.request<SetAudienceResponse>('POST', `/posts/${postIdentifier}/audience/`, {
+      auth: true,
+      body: { audience },
+    })
+  }
+
   lockComments(postIdentifier: string): Promise<SetCommentsDisabledResponse> {
     return this.request<SetCommentsDisabledResponse>(
       'POST',
@@ -902,6 +910,19 @@ export class ApiClient implements PositiveOnlySocialAPI {
       'POST',
       `/posts/${postIdentifier}/threads/${commentThreadIdentifier}/comments/${commentIdentifier}/edit/`,
       { auth: true, body: { comment_text: commentText, ...formattingBody(formatting) } },
+    )
+  }
+
+  setCommentAudience(
+    postIdentifier: string,
+    commentThreadIdentifier: string,
+    commentIdentifier: string,
+    audience: PostAudience,
+  ): Promise<SetAudienceResponse> {
+    return this.request<SetAudienceResponse>(
+      'POST',
+      `/posts/${postIdentifier}/threads/${commentThreadIdentifier}/comments/${commentIdentifier}/audience/`,
+      { auth: true, body: { audience } },
     )
   }
 

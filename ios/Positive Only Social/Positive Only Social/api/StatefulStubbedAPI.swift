@@ -1466,6 +1466,33 @@ final class StatefulStubbedAPI: Networking {
         ))
     }
 
+    /// Owner-only: changes who may see an existing post (issue #650).
+    func setPostAudience(sessionManagementToken: String, postIdentifier: String, audience: String) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken),
+              PostAudience(rawValue: audience) != nil,
+              let postIndex = posts.firstIndex(where: { $0.postIdentifier == postIdentifier && $0.authorId == user.id }) else { throw APIError.badServerResponse(statusCode: 400) }
+        posts[postIndex].audience = audience
+        return try createSerializedResponse(fields: SetAudienceResponse(audience: audience))
+    }
+
+    /// Author-only: changes who may see an existing comment (issue #650).
+    func setCommentAudience(sessionManagementToken: String, postIdentifier: String, commentThreadIdentifier: String, commentIdentifier: String, audience: String) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken),
+              PostAudience(rawValue: audience) != nil,
+              let threadIndex = commentThreads.firstIndex(where: { $0.commentThreadIdentifier == commentThreadIdentifier && $0.postId == postIdentifier }),
+              let commentIndex = comments.firstIndex(where: {
+                  $0.commentIdentifier == commentIdentifier && $0.threadId == commentThreadIdentifier && $0.authorUsername == user.username
+              }) else { throw APIError.badServerResponse(statusCode: 400) }
+        comments[commentIndex].audience = audience
+        // Keep the thread's copy in step, as editComment does.
+        if let threadCommentIndex = commentThreads[threadIndex].comments.firstIndex(where: { $0.commentIdentifier == commentIdentifier }) {
+            commentThreads[threadIndex].comments[threadCommentIndex] = comments[commentIndex]
+        }
+        return try createSerializedResponse(fields: SetAudienceResponse(audience: audience))
+    }
+
     /// Owner-only: stops new comments/replies on a post (issue #492).
     func lockComments(sessionManagementToken: String, postIdentifier: String) async throws -> Data {
         await simulateNetwork()
@@ -3032,6 +3059,8 @@ final class StatefulStubbedAPI: Networking {
         tree.append(contentsOf: sources("new_post", withOther: false))
         tree.append(("new_comment", "Comments and replies", "all"))
         tree.append(contentsOf: sources("new_comment", withOther: true))
+        tree.append(("new_mention", "Mentions", "all"))
+        tree.append(contentsOf: sources("new_mention", withOther: true))
         tree.append(("new_like", "Likes", "all"))
         tree.append(contentsOf: sources("new_like", withOther: true))
         tree.append(("new_follower", "New followers", "all"))
