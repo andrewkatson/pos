@@ -1,5 +1,6 @@
 package com.example.positiveonlysocial.models.viewmodels
 
+import androidx.lifecycle.viewModelScope
 import com.example.positiveonlysocial.MainDispatcherRule
 import com.example.positiveonlysocial.api.PositiveOnlySocialAPI
 import com.example.positiveonlysocial.data.model.NotificationPreference
@@ -9,6 +10,7 @@ import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
@@ -127,6 +129,29 @@ class NotificationSettingsViewModelTest {
         assertEquals("Nope", viewModel.errorMessage.value)
 
         viewModel.clearError()
+        assertNull(viewModel.errorMessage.value)
+    }
+
+    @Test
+    fun `leaving the screen does not cancel a save in flight`() = runTest {
+        load()
+        val gate = CompletableDeferred<Unit>()
+        var saved = false
+        api.stub {
+            onBlocking { setNotificationPreference("token123", likesOff) } doSuspendableAnswer {
+                gate.await()
+                saved = true
+                Response.success(null)
+            }
+        }
+
+        viewModel.update("new_like", false)
+        // What clearing the ViewModel does when its screen is popped.
+        viewModel.viewModelScope.cancel()
+        gate.complete(Unit)
+
+        assertEquals(true, saved)
+        assertEquals(false, enabled("new_like"))
         assertNull(viewModel.errorMessage.value)
     }
 }

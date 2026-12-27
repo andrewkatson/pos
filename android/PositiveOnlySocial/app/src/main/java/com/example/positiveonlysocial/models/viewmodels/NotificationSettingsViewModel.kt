@@ -9,10 +9,12 @@ import com.example.positiveonlysocial.data.model.NotificationPreference
 import com.example.positiveonlysocial.data.model.SetNotificationPreferenceRequest
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val TAG = "NotificationSettingsVM"
 
@@ -91,26 +93,32 @@ class NotificationSettingsViewModel(
         setLocal(type, enabled)
         _savingTypes.value = _savingTypes.value + type
         viewModelScope.launch {
-            try {
-                val userSession = session()
-                if (userSession == null) {
-                    setLocal(type, previous)
-                    _errorMessage.value = "You must be logged in to change notification settings."
-                    return@launch
-                }
-                val response = api.setNotificationPreference(
-                    userSession.sessionToken, SetNotificationPreferenceRequest(type, enabled))
-                if (!response.isSuccessful) {
-                    setLocal(type, previous)
-                    _errorMessage.value = ApiErrors.messageFor(response, fallback = UPDATE_FAILED)
-                }
-            } catch (e: Exception) {
+            // Leaving the screen clears this ViewModel and cancels its scope; a
+            // save already under way must still reach the backend.
+            withContext(NonCancellable) { save(type, enabled, previous) }
+        }
+    }
+
+    private suspend fun save(type: String, enabled: Boolean, previous: Boolean?) {
+        try {
+            val userSession = session()
+            if (userSession == null) {
                 setLocal(type, previous)
-                _errorMessage.value = ApiErrors.messageFor(e, fallback = UPDATE_FAILED)
-                Log.e(TAG, "Error updating notification preference", e)
-            } finally {
-                _savingTypes.value = _savingTypes.value - type
+                _errorMessage.value = "You must be logged in to change notification settings."
+                return
             }
+            val response = api.setNotificationPreference(
+                userSession.sessionToken, SetNotificationPreferenceRequest(type, enabled))
+            if (!response.isSuccessful) {
+                setLocal(type, previous)
+                _errorMessage.value = ApiErrors.messageFor(response, fallback = UPDATE_FAILED)
+            }
+        } catch (e: Exception) {
+            setLocal(type, previous)
+            _errorMessage.value = ApiErrors.messageFor(e, fallback = UPDATE_FAILED)
+            Log.e(TAG, "Error updating notification preference", e)
+        } finally {
+            _savingTypes.value = _savingTypes.value - type
         }
     }
 
