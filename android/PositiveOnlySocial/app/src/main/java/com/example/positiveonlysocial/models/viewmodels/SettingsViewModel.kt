@@ -19,8 +19,6 @@ import com.example.positiveonlysocial.data.model.InterestOption
 import com.example.positiveonlysocial.data.model.InterestVocabulary
 import com.example.positiveonlysocial.data.model.RejectedInterest
 import com.example.positiveonlysocial.data.model.SetInterestsRequest
-import com.example.positiveonlysocial.data.model.NotificationPreference
-import com.example.positiveonlysocial.data.model.SetNotificationPreferenceRequest
 import com.example.positiveonlysocial.data.model.SetAccountPrivacyRequest
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,17 +75,6 @@ class SettingsViewModel(
     // section (issue #197/#194). Loaded on demand; null until it arrives.
     private val _currentUser = MutableStateFlow<CurrentUserResponse?>(null)
     val currentUser: StateFlow<CurrentUserResponse?> = _currentUser.asStateFlow()
-
-    // Per-type push toggles for Settings → Notifications (#342/#343). Empty until
-    // loaded (and if the load fails), so the section just doesn't render.
-    private val _notificationPreferences = MutableStateFlow<List<NotificationPreference>>(emptyList())
-    val notificationPreferences: StateFlow<List<NotificationPreference>> = _notificationPreferences.asStateFlow()
-
-    // Types with a save in flight (#342/#343). The UI disables their switch, and
-    // updateNotificationPreference ignores a re-toggle while present, so
-    // concurrent saves for one type can't race.
-    private val _savingPreferences = MutableStateFlow<Set<String>>(emptySet())
-    val savingPreferences: StateFlow<Set<String>> = _savingPreferences.asStateFlow()
 
     // The private account setting (issue #96) lives on currentUser.isPrivate;
     // this flags a save in flight so the switch is disabled meanwhile.
@@ -523,59 +510,6 @@ class SettingsViewModel(
         _accountChangeMessage.value = null
     }
 
-    /** Loads the per-type push toggles (load-on-mount). Non-fatal: the section
-     * stays empty on failure. */
-    fun loadNotificationPreferences() {
-        viewModelScope.launch {
-            try {
-                val userSession = keychainHelper.load(UserSession::class.java, service, account) ?: return@launch
-                val response = api.getNotificationPreferences(userSession.sessionToken)
-                if (response.isSuccessful) {
-                    _notificationPreferences.value = response.body()?.preferences.orEmpty()
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Could not load notification preferences: ${e.message}")
-            }
-        }
-    }
-
-    /** Turns one push type on or off. Optimistic: flips immediately and reverts
-     * (surfacing an error) if the save fails. */
-    fun updateNotificationPreference(type: String, enabled: Boolean) {
-        // Serialize updates per type: ignore a new toggle while one is already
-        // in flight for this type (the UI also disables the switch). This stops
-        // a slow earlier failure from reverting to a stale snapshot and
-        // clobbering the user's newer intent.
-        if (_savingPreferences.value.contains(type)) return
-        val previous = _notificationPreferences.value
-        setLocalPreference(type, enabled)
-        _savingPreferences.value = _savingPreferences.value + type
-        viewModelScope.launch {
-            try {
-                val userSession = keychainHelper.load(UserSession::class.java, service, account)
-                if (userSession == null) {
-                    _notificationPreferences.value = previous
-                    return@launch
-                }
-                val response = api.setNotificationPreference(
-                    userSession.sessionToken, SetNotificationPreferenceRequest(type, enabled))
-                if (!response.isSuccessful) {
-                    _notificationPreferences.value = previous
-                    _errorMessage.value = ApiErrors.messageFor(
-                        response, fallback = "Could not update notification settings.")
-                    _showingErrorAlert.value = true
-                }
-            } catch (e: Exception) {
-                _notificationPreferences.value = previous
-                _errorMessage.value = ApiErrors.messageFor(
-                    e, fallback = "Could not update notification settings.")
-                _showingErrorAlert.value = true
-            } finally {
-                _savingPreferences.value = _savingPreferences.value - type
-            }
-        }
-    }
-
     /**
      * Turns the private account setting on or off (issue #96). Optimistic: the
      * switch flips immediately and reverts (with an error) if the save fails.
@@ -612,12 +546,6 @@ class SettingsViewModel(
             } finally {
                 _isSavingPrivacy.value = false
             }
-        }
-    }
-
-    private fun setLocalPreference(type: String, enabled: Boolean) {
-        _notificationPreferences.value = _notificationPreferences.value.map {
-            if (it.type == type) it.copy(enabled = enabled) else it
         }
     }
 

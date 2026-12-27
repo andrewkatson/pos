@@ -246,7 +246,7 @@ function NewPostTab({ onPosted }: NewPostTabProps) {
       )}
 
       {/* Text vs. image post (issue #520). Same segmented control as the feed's
-          For You / Following switch. */}
+          For You / Keep Up With switch. */}
       <div className="segmented" role="tablist" aria-label="Post type">
         {POST_TYPE_OPTIONS.map(option => (
           <button

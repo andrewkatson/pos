@@ -40,6 +40,8 @@ sealed class Screen(val route: String) {
     object Settings : Screen("settings")
     object Appeals : Screen("appeals")
     object BlockedUsers : Screen("blocked_users")
+    // The push notification toggles (issue #593).
+    object NotificationSettings : Screen("notification_settings")
     // Incoming follow requests for a private account (issue #96).
     object FollowRequests : Screen("follow_requests")
 

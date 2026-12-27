@@ -192,7 +192,7 @@ fun NewPostScreen(
             )
 
             // Text vs. image post (issue #520): the same tab row as the feed's
-            // For You / Following switch.
+            // For You / Keep Up With switch.
             TabRow(selectedTabIndex = postType.ordinal) {
                 NewPostType.entries.forEach { type ->
                     Tab(

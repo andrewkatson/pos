@@ -2,8 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { apiClient } from '../api/client'
 import { clearSession, updateStoredUsername } from '../api/session'
-import type { CurrentUser, NotificationPreference } from '../api/types'
-import { visibleNotificationRows } from '../api/notificationPreferences'
+import type { CurrentUser } from '../api/types'
 import { PRIVACY_POLICY_TEXT } from '../privacyPolicy'
 import { TERMS_OF_SERVICE_LAST_UPDATED, TERMS_OF_SERVICE_SECTIONS } from '../termsOfService'
 import { SUPPORT_EMAIL } from '../support'
@@ -43,10 +42,6 @@ function SettingsTab() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [infoMessage, setInfoMessage] = useState<string | null>(null)
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null)
-  const [notifPrefs, setNotifPrefs] = useState<NotificationPreference[]>([])
-  // Types with a save in flight (#342/#343): their row is disabled and a
-  // re-click is ignored, so concurrent saves for one type can't race.
-  const [savingTypes, setSavingTypes] = useState<string[]>([])
   // The private account setting (issue #96), saved as soon as it is toggled.
   const [savingPrivacy, setSavingPrivacy] = useState(false)
   const [cancellingEmail, setCancellingEmail] = useState(false)
@@ -80,51 +75,11 @@ function SettingsTab() {
     }
   }, [])
 
-  // Load the push notification toggles (issues #342/#343). One row per type the
-  // backend reports, so a new type appears here with no client change; rows
-  // nest under their parent and hide while it is off (issue #444).
-  useEffect(() => {
-    let cancelled = false
-    apiClient
-      .getNotificationPreferences()
-      .then(prefs => {
-        if (!cancelled) setNotifPrefs(prefs)
-      })
-      .catch(() => {
-        // Non-fatal: the section just doesn't render if this fails.
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
-  async function toggleNotification(pref: NotificationPreference) {
-    // Serialize per type: ignore a re-click while this type's save is in flight
-    // (the row is also disabled), so out-of-order responses can't leave the UI
-    // or the backend on an unintended value.
-    if (savingTypes.includes(pref.type)) return
-    const next = !pref.enabled
-    // Clear any error from a previous failed toggle so the banner only ever
-    // reflects the most recent attempt.
-    setErrorMessage(null)
-    // Optimistic: flip immediately, revert on failure.
-    setNotifPrefs(prev => prev.map(p => (p.type === pref.type ? { ...p, enabled: next } : p)))
-    setSavingTypes(prev => [...prev, pref.type])
-    try {
-      await apiClient.setNotificationPreference(pref.type, next)
-    } catch {
-      setNotifPrefs(prev => prev.map(p => (p.type === pref.type ? { ...p, enabled: !next } : p)))
-      setErrorMessage('Could not update notification settings. Please try again.')
-    } finally {
-      setSavingTypes(prev => prev.filter(t => t !== pref.type))
-    }
-  }
-
   async function togglePrivacy() {
     if (currentUser?.is_private === undefined || savingPrivacy) return
     const next = !(currentUser.is_private ?? false)
     setErrorMessage(null)
-    // Optimistic: flip immediately, revert on failure (like the notification rows).
+    // Optimistic: flip immediately, revert on failure.
     setCurrentUser({ ...currentUser, is_private: next })
     setSavingPrivacy(true)
     try {
@@ -356,6 +311,13 @@ function SettingsTab() {
         <button
           type="button"
           className="settings-row"
+          onClick={() => navigate('/notifications')}
+        >
+          Notifications
+        </button>
+        <button
+          type="button"
+          className="settings-row"
           onClick={() => setActiveModal('privacy')}
         >
           Privacy Policy
@@ -368,26 +330,6 @@ function SettingsTab() {
           Terms of Service
         </button>
       </div>
-
-      {notifPrefs.length > 0 && (
-        <div className="settings-group">
-          <span className="settings-group__header">Notifications</span>
-          {visibleNotificationRows(notifPrefs).map(({ pref, depth }) => (
-            <button
-              key={pref.type}
-              type="button"
-              className="settings-row settings-row--toggle"
-              data-depth={depth}
-              aria-pressed={pref.enabled}
-              disabled={savingTypes.includes(pref.type)}
-              onClick={() => toggleNotification(pref)}
-            >
-              <span>{pref.label}</span>
-              <span className="settings-row__value">{pref.enabled ? 'On' : 'Off'}</span>
-            </button>
-          ))}
-        </div>
-      )}
 
       <div className="settings-group">
         <span className="settings-group__header">Feed</span>

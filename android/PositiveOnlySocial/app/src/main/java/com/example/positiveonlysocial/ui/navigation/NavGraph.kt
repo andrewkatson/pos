@@ -325,6 +325,11 @@ fun NavGraph(
             BlockedUsersScreen(navController, api, keychainHelper)
         }
 
+        // The push notification toggles (issue #593).
+        composable(Screen.NotificationSettings.route) {
+            NotificationSettingsScreen(navController, api, keychainHelper)
+        }
+
         // Incoming follow requests for a private account (issue #96).
         composable(Screen.FollowRequests.route) {
             FollowRequestsScreen(navController, api, keychainHelper)
