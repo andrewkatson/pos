@@ -254,6 +254,10 @@ struct MockedAPI: Networking {
         return try encode(EditPostResponse(caption: caption, editedTime: nil, tags: []))
     }
 
+    func replacePostImage(sessionManagementToken: String, postIdentifier: String, imageURL: String, imageSHA256: String?) async throws -> Data {
+        return try encode(ReplacePostImageResponse(imageReplacement: nil))
+    }
+
     func setPostAudience(sessionManagementToken: String, postIdentifier: String, audience: String) async throws -> Data {
         return try encode(SetAudienceResponse(audience: audience))
     }

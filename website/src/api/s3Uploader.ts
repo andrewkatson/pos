@@ -72,9 +72,7 @@ export async function uploadPostImage(
   const original = await originalJpeg(file, maxUncompressedBytes)
   if (original.size > maxUncompressedBytes) {
     const limit = Math.floor(maxUncompressedBytes / (1024 * 1024))
-    throw new Error(
-      `This photo is larger than ${limit} MB. Turn off “Keep uncompressed” to share it.`,
-    )
+    throw new Error(`This photo is larger than ${limit} MB, the limit for uncompressed photos.`)
   }
   const imageSha256 = await sha256Hex(original)
   return { imageUrl: await putImage(original), imageSha256 }

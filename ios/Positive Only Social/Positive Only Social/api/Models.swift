@@ -524,6 +524,26 @@ struct UncompressedQuota: Codable, Equatable {
     }
 }
 
+/// An attempt to swap a post's photo for the uncompressed original (issue #651).
+struct ImageReplacement: Codable, Equatable {
+    /// "pending" while it is being checked. Any other value means it didn't go
+    /// through and the post kept its photo.
+    let status: String
+    /// Ready to show the author.
+    let message: String
+
+    var isPending: Bool { status == "pending" }
+}
+
+/// The response from replacePostImage; nil means the original is already in place.
+struct ReplacePostImageResponse: Codable {
+    let imageReplacement: ImageReplacement?
+
+    enum CodingKeys: String, CodingKey {
+        case imageReplacement = "image_replacement"
+    }
+}
+
 /// The response from createUploadUrl: a short-lived presigned S3 PUT URL to
 /// send the JPEG bytes to, and the canonical object URL (no signing query)
 /// to hand back to makePost.

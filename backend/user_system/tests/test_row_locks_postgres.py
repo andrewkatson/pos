@@ -305,3 +305,21 @@ class RowLockOrderTests(PositiveOnlySocialTransactionTestCase):
             first, second = self._run_second_while_first_holds_lock(share, USER_ROW_LOCK, share)
         self.assertEqual((first.status_code, second.status_code), (201, 400))
         self.assertEqual(author.post_set.filter(is_uncompressed=True).count(), 1)
+
+    def test_photo_swap_and_new_post_cannot_both_take_the_last_uncompressed_slot(self):
+        """Issue #651: a swap waiting to be checked holds the slot already."""
+        author = self.post.author
+        author.uncompressed_image_limit = 1
+        author.save()
+        image_url = f'https://test-bucket.s3.amazonaws.com/{author.pk}/{POSITIVE_IMAGE_FILENAME}'
+
+        def send(url_name, *args, **fields):
+            return Client().post(reverse(url_name, args=args), data={Fields.image_url: image_url, **fields},
+                                 content_type='application/json', **self.author_header)
+
+        with patch('user_system.views.store_verified_upload', return_value=(image_url, 'a' * 64)), \
+                patch('user_system.tasks.enqueue_image_replacement'):
+            first, second = self._run_second_while_first_holds_lock(
+                lambda: send('replace_post_image', self.post.pk), USER_ROW_LOCK,
+                lambda: send('make_post', **{Fields.caption: POSITIVE_TEXT, Fields.uncompressed: True}))
+        self.assertEqual((first.status_code, second.status_code), (202, 400))

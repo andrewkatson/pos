@@ -602,6 +602,9 @@ export interface PostDetails extends AuthorAvatarFields {
   /** Whether the photo was kept uncompressed (issue #651), in which case
    * `original_image_url` is the author's original. Older responses omit it. */
   is_uncompressed?: boolean
+  /** The latest attempt to swap the photo for the original, null when there is
+   * nothing to report. Sent to the author only; older responses omit it. */
+  image_replacement?: ImageReplacement | null
   caption: string
   /** ISO-8601 timestamp of when the post was created. The backend column is
    * nullable, so this can be null; older responses that predate the field
@@ -655,6 +658,20 @@ export interface EditCommentResponse {
   body: string
   body_formatting: CommentFormatSpan[] | null
   edited_time: string | null
+}
+
+/** An attempt to swap a post's photo for the uncompressed original (issue
+ * #651). `pending` while it is being checked; any other status means it didn't
+ * go through and the post kept its photo. */
+export interface ImageReplacement {
+  status: 'pending' | 'different_photo' | 'rejected' | 'failed'
+  /** Ready to show the author. */
+  message: string
+}
+
+/** Response of replacePostImage; null means the original is already in place. */
+export interface ReplacePostImageResponse {
+  image_replacement: ImageReplacement | null
 }
 
 /** Response of setPostAudience/setCommentAudience (issue #650). */

@@ -143,6 +143,10 @@ extension Error {
         if let apiError = self as? APIError {
             return apiError.userFacingMessage
         }
+        // Says what is wrong with the photo, e.g. that it is too large.
+        if let uploadError = self as? ImageUploadError, let description = uploadError.errorDescription {
+            return description
+        }
         let nsError = self as NSError
         if nsError.domain == NSURLErrorDomain {
             switch nsError.code {

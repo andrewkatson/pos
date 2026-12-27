@@ -179,8 +179,8 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
     private data class PostMock(
         val postIdentifier: String = UUID.randomUUID().toString(),
         val authorId: String,
-        // Null for a text-only post (#307).
-        val imageUrl: String?,
+        // Null for a text-only post (#307). var so the original can replace it (#651).
+        var imageUrl: String?,
         // var so a caption edit (issue #462) can replace it.
         var caption: String,
         // Whole-caption font + whole-tile background color keys (issue #318).
@@ -197,7 +197,9 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         // #492), either at creation or afterward via lockComments/unlockComments.
         var commentsDisabled: Boolean = false,
         // Whether the photo was kept uncompressed (issue #651).
-        val isUncompressed: Boolean = false,
+        var isUncompressed: Boolean = false,
+        // The latest attempt to swap the photo for the original (issue #651).
+        var imageReplacement: ImageReplacement? = null,
         val likes: MutableSet<String> = mutableSetOf(), // Set of User IDs
         // User ids who saved this post (issue #193/#412).
         val savers: MutableSet<String> = mutableSetOf(),
@@ -1111,6 +1113,27 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         return Response.success(EditPostResponse(post.caption, post.editedTime?.toString(), post.tags))
     }
 
+    // What the next replacePostImage leads to (issue #651). Null swaps the photo
+    // at once, like the backend without a queue.
+    var nextImageReplacement: ImageReplacement? = null
+
+    override suspend fun replacePostImage(token: String, postId: String, request: ReplacePostImageRequest): Response<ReplacePostImageResponse> {
+        val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Unauthorized")
+        val post = posts.find { it.postIdentifier == postId && it.authorId == user.id }
+            ?: return errorGeneric(400, "No post with that identifier by that user")
+        if (post.imageUrl == null) return errorGeneric(400, "This post has no photo")
+        if (post.isUncompressed) return errorGeneric(400, "This post's photo is already uncompressed")
+        if (uncompressedUsed(user.id) >= uncompressedImageLimit) {
+            return errorGeneric(400, "You are already using all $uncompressedImageLimit of your uncompressed photos. Delete one to free it up.")
+        }
+        post.imageReplacement = nextImageReplacement
+        if (nextImageReplacement == null) {
+            post.imageUrl = request.imageUrl
+            post.isUncompressed = true
+        }
+        return Response.success(ReplacePostImageResponse(nextImageReplacement))
+    }
+
     // Owner-only: changes who may see an existing post (issue #650).
     override suspend fun setPostAudience(token: String, postId: String, request: SetAudienceRequest): Response<SetAudienceResponse> {
         val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Unauthorized")
@@ -1502,6 +1525,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             commentsDisabled = post.commentsDisabled,
             originalImageUrl = post.imageUrl,
             isUncompressed = post.isUncompressed,
+            imageReplacement = post.imageReplacement.takeIf { post.authorId == user.id },
             editedTime = post.editedTime?.toString(),
             authorMood = author.mood
         ))

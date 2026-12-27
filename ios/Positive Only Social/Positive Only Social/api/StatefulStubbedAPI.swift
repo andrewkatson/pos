@@ -139,6 +139,8 @@ fileprivate struct MockPost {
     var commentsDisabled: Bool = false
     /// Whether the photo was kept uncompressed (issue #651).
     var isUncompressed: Bool = false
+    /// The latest attempt to swap the photo for the original (issue #651).
+    var imageReplacement: ImageReplacement?
     /// Hashtags parsed from the caption (issue #379), normalized and sorted.
     var tags: [String] = []
     let createdDate = Date()
@@ -1466,6 +1468,33 @@ final class StatefulStubbedAPI: Networking {
         ))
     }
 
+    /// What the next `replacePostImage` leads to (issue #651). Nil swaps the
+    /// photo at once, like the backend without a queue.
+    public var nextImageReplacement: ImageReplacement?
+
+    func replacePostImage(sessionManagementToken: String, postIdentifier: String, imageURL: String, imageSHA256: String?) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken),
+              let postIndex = posts.firstIndex(where: { $0.postIdentifier == postIdentifier && $0.authorId == user.id }),
+              posts[postIndex].imageURL != nil, !posts[postIndex].isUncompressed else { throw APIError.badServerResponse(statusCode: 400) }
+        guard uncompressedUsed(by: user.id) < uncompressedImageLimit else {
+            throw APIError.serverError(statusCode: 400, serverMessage: "You are already using all \(uncompressedImageLimit) of your uncompressed photos. Delete one to free it up.")
+        }
+        posts[postIndex].imageReplacement = nextImageReplacement
+        if nextImageReplacement == nil {
+            posts[postIndex].imageURL = imageURL
+            posts[postIndex].isUncompressed = true
+        }
+        return try createSerializedResponse(fields: ReplacePostImageResponse(imageReplacement: nextImageReplacement))
+    }
+
+    /// Finishes the check of a replacement left pending: nil approves it.
+    public func finishImageReplacement(postIdentifier: String, as outcome: ImageReplacement?) {
+        guard let postIndex = posts.firstIndex(where: { $0.postIdentifier == postIdentifier }) else { return }
+        posts[postIndex].imageReplacement = outcome
+        if outcome == nil { posts[postIndex].isUncompressed = true }
+    }
+
     /// Owner-only: changes who may see an existing post (issue #650).
     func setPostAudience(sessionManagementToken: String, postIdentifier: String, audience: String) async throws -> Data {
         await simulateNetwork()
@@ -1887,6 +1916,7 @@ final class StatefulStubbedAPI: Networking {
             let audience: String?
             let comments_disabled: Bool
             let is_uncompressed: Bool
+            let image_replacement: ImageReplacement?
             let tags: [String]
             let author_profile_image_url: String?
             let author_profile_image_original_url: String?
@@ -1919,6 +1949,7 @@ final class StatefulStubbedAPI: Networking {
             audience: post.audience,
             comments_disabled: post.commentsDisabled,
             is_uncompressed: post.isUncompressed,
+            image_replacement: post.authorId == user.id ? post.imageReplacement : nil,
             tags: post.tags,
             author_profile_image_url: authorAvatar,
             author_profile_image_original_url: authorAvatar,

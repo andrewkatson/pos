@@ -61,6 +61,7 @@ import type {
   RequestEmailChangeRequest,
   RequestEmailChangeResponse,
   ResetPasswordRequest,
+  ReplacePostImageResponse,
   SetAudienceResponse,
   SetCommentsDisabledResponse,
   SetProfilePhotoRequest,
@@ -628,6 +629,17 @@ export class ApiClient implements PositiveOnlySocialAPI {
     return this.request<EditPostResponse>('POST', `/posts/${postIdentifier}/edit/`, {
       auth: true,
       body: { caption },
+    })
+  }
+
+  replacePostImage(
+    postIdentifier: string,
+    imageUrl: string,
+    imageSha256?: string,
+  ): Promise<ReplacePostImageResponse> {
+    return this.request<ReplacePostImageResponse>('POST', `/posts/${postIdentifier}/replace-image/`, {
+      auth: true,
+      body: { image_url: imageUrl, ...(imageSha256 && { image_sha256: imageSha256 }) },
     })
   }
 

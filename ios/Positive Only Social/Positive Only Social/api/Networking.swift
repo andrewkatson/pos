@@ -161,6 +161,10 @@ protocol Networking {
     /// original in place.
     func editPost(sessionManagementToken: String, postIdentifier: String, caption: String) async throws -> Data
 
+    /// Owner-only: swaps the post's photo for an uploaded uncompressed original
+    /// once the backend has checked it (issue #651).
+    func replacePostImage(sessionManagementToken: String, postIdentifier: String, imageURL: String, imageSHA256: String?) async throws -> Data
+
     /// Owner-only: changes who may see an existing post (issue #650).
     func setPostAudience(sessionManagementToken: String, postIdentifier: String, audience: String) async throws -> Data
 

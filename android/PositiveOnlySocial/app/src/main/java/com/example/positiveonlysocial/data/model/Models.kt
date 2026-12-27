@@ -452,7 +452,33 @@ data class Post(
     // originalImageUrl is the author's original. Nullable because Gson ignores
     // Kotlin defaults for absent JSON; read as `isUncompressed == true`.
     // Appended last so positional constructions are unaffected.
-    @SerializedName("is_uncompressed") val isUncompressed: Boolean? = false
+    @SerializedName("is_uncompressed") val isUncompressed: Boolean? = false,
+    // The latest attempt to swap the photo for the original (issue #651): being
+    // checked, or why it didn't go through. Only on the author's own post page.
+    @SerializedName("image_replacement") val imageReplacement: ImageReplacement? = null
+)
+
+// --- Swapping a post's photo for the original (issue #651) ---
+
+/** An attempt to swap a post's photo for the uncompressed original. */
+data class ImageReplacement(
+    // "pending" while it is being checked. Any other value means it didn't go
+    // through and the post kept its photo.
+    val status: String,
+    // Ready to show the author.
+    val message: String
+) {
+    val isPending: Boolean get() = status == "pending"
+}
+
+data class ReplacePostImageRequest(
+    @SerializedName("image_url") val imageUrl: String,
+    @SerializedName("image_sha256") val imageSha256: String
+)
+
+/** Null means the original is already in place. */
+data class ReplacePostImageResponse(
+    @SerializedName("image_replacement") val imageReplacement: ImageReplacement?
 )
 
 // --- Changing the audience (issue #650) ---

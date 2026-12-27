@@ -6,12 +6,14 @@ import type {
   Comment,
   CommentFormatSpan,
   FollowCategory,
+  ImageReplacement,
   PostAudience,
   PostDetails,
 } from '../api/types'
 import { MAX_CAPTION_LENGTH } from '../auth/requirements'
 import PostThumbnail from '../components/PostThumbnail'
 import ChangeAudienceDialog from '../components/ChangeAudienceDialog'
+import ReplacePhotoDialog from '../components/ReplacePhotoDialog'
 import CommentComposerDialog from '../components/CommentComposerDialog'
 import { CaptionText } from '../components/CaptionText'
 import Avatar from '../components/Avatar'
@@ -92,6 +94,11 @@ const MAX_SHARED_COMMENT_THREAD_BATCHES = 5
 // Each thread-comments endpoint page contains up to 30 comments. Keep fetching
 // while a page is full so collapse controls are correct even at page boundaries.
 const COMMENT_BATCH_SIZE = 30
+
+// How often, and how many times, an open page asks whether a replacement photo
+// has been checked (issue #651). Opening the post again shows the outcome too.
+const PHOTO_CHECK_INTERVAL_MS = 5000
+const MAX_PHOTO_CHECKS = 24
 
 type ReportTarget = { type: 'post' } | { type: 'comment'; comment: CommentView }
 type AudienceTarget = { type: 'post' } | { type: 'comment'; comment: CommentView }
@@ -196,6 +203,7 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
   // Whose audience the change-audience dialog is open for (issue #650).
   const [audienceTarget, setAudienceTarget] = useState<AudienceTarget | null>(null)
+  const [replacePhotoOpen, setReplacePhotoOpen] = useState(false)
   // Which item's three-dots action menu is open, and which already-reported
   // item a retract confirmation is showing for (issues #304, #176).
   const [menuTarget, setMenuTarget] = useState<MenuTarget | null>(null)
@@ -640,6 +648,55 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
     }
   }
 
+  // ---- Swapping your post's photo for the original (issue #651) ----
+
+  const canReplacePhoto =
+    isSignedIn &&
+    isOwnPost &&
+    !!post?.image_url &&
+    !post.is_uncompressed &&
+    !post.hidden &&
+    // Absent from a backend that can't do this yet.
+    post.image_replacement !== undefined &&
+    post.image_replacement?.status !== 'pending'
+
+  function photoSent(replacement: ImageReplacement | null) {
+    setReplacePhotoOpen(false)
+    if (replacement) setPost(prev => (prev ? { ...prev, image_replacement: replacement } : prev))
+    else void loadAll()
+  }
+
+  const isCheckingPhoto = post?.image_replacement?.status === 'pending'
+  useEffect(() => {
+    if (!isCheckingPhoto) return
+    let checks = 0
+    const timer = setInterval(() => {
+      checks += 1
+      if (checks >= MAX_PHOTO_CHECKS) clearInterval(timer)
+      apiClient
+        .getPostDetails(postId)
+        .then(details => {
+          if (!isMounted.current || details.image_replacement?.status === 'pending') return
+          // Only what the swap changes, so nothing else on the page moves.
+          setPost(prev =>
+            prev
+              ? {
+                  ...prev,
+                  image_url: details.image_url,
+                  original_image_url: details.original_image_url,
+                  image_blurhash: details.image_blurhash,
+                  is_uncompressed: details.is_uncompressed,
+                  image_replacement: details.image_replacement,
+                }
+              : prev,
+          )
+        })
+        // The next check, or opening the post again, will tell.
+        .catch(() => {})
+    }, PHOTO_CHECK_INTERVAL_MS)
+    return () => clearInterval(timer)
+  }, [isCheckingPhoto, postId])
+
   // ---- The three-dots action menu (issue #304) ----
 
   // What the menu offers for its target: Delete for your own content, Report
@@ -953,6 +1010,12 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
           </button>
         </div>
 
+        {post.image_replacement && (
+          <p className="muted" role="status">
+            {post.image_replacement.message}
+          </p>
+        )}
+
         <div className="author-line">
           <Avatar
             src={post.author_profile_image_url}
@@ -1181,6 +1244,16 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
               Change audience
             </AnchoredMenuItem>
           )}
+          {menuTarget.type === 'post' && canReplacePhoto && (
+            <AnchoredMenuItem
+              onClick={() => {
+                setMenuTarget(null)
+                setReplacePhotoOpen(true)
+              }}
+            >
+              Replace with uncompressed photo
+            </AnchoredMenuItem>
+          )}
           {/* Edit your own caption or comment (issue #462), in the same
               composer dialog used to write them. */}
           {canEdit(menuTarget) && (
@@ -1202,6 +1275,14 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
             </AnchoredMenuItem>
           )}
         </AnchoredMenu>
+      )}
+
+      {replacePhotoOpen && (
+        <ReplacePhotoDialog
+          postId={postId}
+          onCancel={() => setReplacePhotoOpen(false)}
+          onSent={photoSent}
+        />
       )}
 
       {audienceTarget && (

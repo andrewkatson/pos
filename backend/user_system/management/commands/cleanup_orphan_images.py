@@ -6,7 +6,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from user_system import s3
-from user_system.models import Post, PositiveOnlySocialUser
+from user_system.models import Post, PositiveOnlySocialUser, PostImageReplacement
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +54,11 @@ class Command(BaseCommand):
         live_keys = {
             s3.image_url_to_key(url)
             for url in Post.objects.exclude(image_url__isnull=True).values_list('image_url', flat=True)
+        }
+        # Originals still being checked before they replace a post's photo (#651).
+        live_keys |= {
+            s3.image_url_to_key(url)
+            for url in PostImageReplacement.objects.exclude(image_url__isnull=True).values_list('image_url', flat=True)
         }
         for field in ('profile_image_url', 'pending_profile_image_url'):
             live_keys |= {

@@ -101,6 +101,11 @@ urlpatterns = [
     # caption edit, re-classified before it replaces anything (issue #462)
     path('posts/<uuid:post_identifier>/edit/', views.edit_post, name='edit_post'),
 
+    # POST /posts/<uuid:post_identifier>/replace-image/ (Token in header) —
+    # owner only, swaps the photo for the uncompressed original once it has been
+    # checked (issue #651)
+    path('posts/<uuid:post_identifier>/replace-image/', views.replace_post_image, name='replace_post_image'),
+
     # POST /posts/<uuid:post_identifier>/audience/ (Token in header) — owner
     # only, changes who may see the post (issue #650)
     path('posts/<uuid:post_identifier>/audience/', views.set_post_audience, name='set_post_audience'),

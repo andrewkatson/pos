@@ -37,8 +37,13 @@ from .constants import (
     MAX_INTEREST_TAGS_PER_POST, NON_CATEGORIZABLE_HIDDEN_REASONS,
     REVIEW_STATUS_PENDING, REVIEW_STATUS_CLEARED, REVIEW_STATUS_ESCALATED,
     REVIEW_STATUS_HIDDEN,
+    IMAGE_REPLACEMENT_PENDING, IMAGE_REPLACEMENT_DIFFERENT, IMAGE_REPLACEMENT_REJECTED, IMAGE_REPLACEMENT_FAILED,
 )
-from .models import Post, PositiveOnlySocialUser, InterestCategory, ModerationReview, FollowRequest, UserFollow
+from .models import (
+    Post, PositiveOnlySocialUser, InterestCategory, ModerationReview, FollowRequest, UserFollow,
+    PostImageReplacement,
+)
+from .uncompressed_images import photo_can_be_replaced, replacement_shows_same_photo
 from .visibility import same_age_band_users
 from . import notifications, push
 from .s3 import delete_image
@@ -63,6 +68,7 @@ _CLASSIFICATION_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix=
 # a callable, and RQ retries provider failures with growing backoff.
 CLASSIFY_JOB_PATH = 'user_system.tasks.classify_post'
 CLASSIFY_PROFILE_PHOTO_JOB_PATH = 'user_system.tasks.classify_profile_photo'
+CLASSIFY_IMAGE_REPLACEMENT_JOB_PATH = 'user_system.tasks.classify_image_replacement'
 # Offline interest categorization (issues #446/#35). Best-effort topic tagging
 # of an already-approved post, so — unlike classification — it carries no retry
 # budget: a miss is harmless and the `categorize_posts` command re-runs it.
@@ -610,6 +616,115 @@ def classify_post(post_identifier):
         # the backstop for a missed delete (the row no longer references the
         # key, so the sweeper reclaims it after its grace window).
         delete_image(image_url_to_delete)
+
+
+def enqueue_image_replacement(post_identifier):
+    """Schedule the check of an original that should replace a post's photo
+    (issue #651). Mirrors enqueue_classification; the sweep retries a failure."""
+    post_identifier = str(post_identifier)
+    if settings.CLASSIFICATION_EAGER:
+        try:
+            classify_image_replacement(post_identifier)
+        except Exception:
+            logger.exception("Eager check of the new photo for post %s failed; it stays pending.", post_identifier)
+        return
+
+    def _enqueue():
+        from rq import Retry
+        try:
+            _queue().enqueue(
+                CLASSIFY_IMAGE_REPLACEMENT_JOB_PATH,
+                post_identifier,
+                retry=Retry(max=len(RETRY_INTERVALS_SECONDS), interval=RETRY_INTERVALS_SECONDS),
+                job_timeout=JOB_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.exception("Failed to enqueue the new photo check for post %s; the sweep will retry it.",
+                             post_identifier)
+
+    transaction.on_commit(_enqueue)
+
+
+def classify_image_replacement(post_identifier):
+    """RQ job: check a pending original and, if it passes, make it the post's
+    photo (issue #651).
+
+    It must show the photo the post already has, and the image cascade must
+    allow it. That runs even when the hash matches: for a compressed post the
+    hash is only what the author's client claimed. Until both have passed, and
+    if either fails, the post is untouched.
+
+    Safe under at-least-once delivery: every write filters on the pending image,
+    so a duplicate, or a job outlived by a newer attempt, does nothing.
+    """
+    replacement = PostImageReplacement.objects.select_related('post').filter(
+        post_id=post_identifier, status=IMAGE_REPLACEMENT_PENDING).first()
+    if replacement is None:
+        logger.info("classify_image_replacement: nothing pending for post %s.", post_identifier)
+        return
+    post, new_url = replacement.post, replacement.image_url
+    pending = PostImageReplacement.objects.filter(
+        pk=replacement.pk, status=IMAGE_REPLACEMENT_PENDING, image_url=new_url)
+
+    def drop(status, reason_code=None):
+        logger.info("classify_image_replacement: post %s keeps its photo (%s).", post_identifier, status)
+        if pending.update(status=status, reason_code=reason_code, image_url=None, updated_time=timezone.now()):
+            delete_image(new_url)
+
+    # Unlike a new post, there is a photo to fall back on, so running out of
+    # attempts frees the slot and lets the author try again.
+    if replacement.attempts >= CLASSIFICATION_MAX_ATTEMPTS:
+        logger.error("classify_image_replacement: post %s has exhausted its %d attempts.",
+                     post_identifier, replacement.attempts)
+        drop(IMAGE_REPLACEMENT_FAILED)
+        return
+    if not photo_can_be_replaced(post):
+        drop(IMAGE_REPLACEMENT_FAILED)
+        return
+    # Pinning the count makes one of two simultaneous deliveries lose.
+    if not pending.filter(attempts=replacement.attempts).update(
+            attempts=replacement.attempts + 1, updated_time=timezone.now()):
+        logger.info("classify_image_replacement: post %s is being handled elsewhere.", post_identifier)
+        return
+
+    if not replacement_shows_same_photo(replacement):
+        drop(IMAGE_REPLACEMENT_DIFFERENT)
+        return
+    available = get_available_apis()
+    result = image_classifier_class.is_image_positive(
+        new_url, available_apis=model_chain.plan_round(post, available))
+    if result.provider_failure:
+        _record_unfinished_round(post, [result], available)
+        raise ClassificationProviderError(f"Providers unavailable while checking the new photo of post {post_identifier}")
+    if not result:
+        drop(IMAGE_REPLACEMENT_REJECTED, result.public_reason_code())
+        return
+
+    # The old placeholder still fits, as it is the same photo.
+    blurhash = compute_blurhash(new_url) or post.image_blurhash
+    with transaction.atomic():
+        # Post first, then the replacement: the order the view locks them in.
+        # The post's row is also what every report review locks.
+        locked = Post.objects.select_for_update(no_key=True).filter(pk=post.pk).first()
+        if locked is None or pending.select_for_update().first() is None:
+            logger.info("classify_image_replacement: post %s changed meanwhile; nothing to do.", post_identifier)
+            return
+        # The photo that was compared must still be the one being replaced.
+        swapped = photo_can_be_replaced(locked) and locked.image_url == post.image_url
+        if swapped:
+            locked.image_url = new_url
+            locked.image_sha256 = replacement.image_sha256
+            locked.is_uncompressed = True
+            locked.image_blurhash = blurhash
+            model_chain.apply_round(locked, [result], available)
+            locked.save(update_fields=['image_url', 'image_sha256', 'is_uncompressed', 'image_blurhash',
+                                       'updated_time', *model_chain.CHAIN_FIELDS])
+            pending.delete()
+    if not swapped:
+        drop(IMAGE_REPLACEMENT_FAILED)
+        return
+    logger.info("classify_image_replacement: post %s now shows the original.", post_identifier)
+    delete_image(post.image_url)
 
 
 def _notify_author_of_review_hide(post, text_result, image_result):

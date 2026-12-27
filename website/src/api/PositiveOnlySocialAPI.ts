@@ -54,6 +54,7 @@ import type {
   RequestResetRequest,
   ResendVerificationEmailRequest,
   ResetPasswordRequest,
+  ReplacePostImageResponse,
   SetAudienceResponse,
   SetCommentsDisabledResponse,
   SetProfilePhotoRequest,
@@ -133,6 +134,13 @@ export interface PositiveOnlySocialAPI {
    * classified first; a rejection throws and leaves the original in place. */
   editPost(postIdentifier: string, caption: string): Promise<EditPostResponse>
   /** Owner-only: change who may see an existing post (issue #650). */
+  // Owner-only: swaps the post's photo for an uploaded uncompressed original
+  // once the backend has checked it (issue #651).
+  replacePostImage(
+    postIdentifier: string,
+    imageUrl: string,
+    imageSha256?: string,
+  ): Promise<ReplacePostImageResponse>
   setPostAudience(postIdentifier: string, audience: PostAudience): Promise<SetAudienceResponse>
   /** Owner-only: stop new comments/replies on a post (issue #492). Existing
    * comments stay visible. */

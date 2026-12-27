@@ -233,6 +233,15 @@ interface PositiveOnlySocialAPI {
         @Body request: EditPostRequest
     ): Response<EditPostResponse>
 
+    // Owner-only: swaps the post's photo for an uploaded uncompressed original
+    // once the backend has checked it (issue #651).
+    @POST("posts/{post_id}/replace-image/")
+    suspend fun replacePostImage(
+        @Header("Authorization") token: String,
+        @Path("post_id") postId: String,
+        @Body request: ReplacePostImageRequest
+    ): Response<ReplacePostImageResponse>
+
     // Owner-only: changes who may see an existing post (issue #650).
     @POST("posts/{post_id}/audience/")
     suspend fun setPostAudience(

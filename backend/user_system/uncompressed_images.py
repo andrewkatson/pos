@@ -22,10 +22,13 @@ from django.conf import settings
 from PIL import Image
 
 from .constants import (
-    HIDDEN_REASON_CLASSIFIER_FINAL, MAX_COMPRESSED_IMAGE_BYTES,
+    HIDDEN_REASON_CLASSIFIER_FINAL, IMAGE_REPLACEMENT_PENDING, MAX_COMPRESSED_IMAGE_BYTES,
     MAX_UNCOMPRESSED_IMAGE_BYTES, MAX_UNCOMPRESSED_IMAGE_PIXELS,
+    REVIEW_STATUS_ESCALATED, REVIEW_STATUS_PENDING, TERMINAL_REVIEW_STATUSES,
 )
 from .image_metadata import canonicalize_jpeg
+from .models import PostImageReplacement
+from .photo_similarity import is_same_photo
 from .s3 import UPLOAD_CONTENT_TYPE, _s3_client, image_url_to_key
 
 logger = logging.getLogger(__name__)
@@ -36,6 +39,7 @@ _MB = 1024 * 1024
 # after 30 seconds. A stalled S3 can cost a connect, a wait for the headers and a
 # wait for the body, then a connect and a wait for the PUT: 22 seconds in all.
 _REQUEST_S3_CONFIG = Config(connect_timeout=2, read_timeout=6, retries={'total_max_attempts': 1})
+_WORKER_S3_CONFIG = Config(connect_timeout=5, read_timeout=10, retries={'max_attempts': 2})
 _NOT_A_JPEG = "The uploaded photo is not a valid JPEG."
 _TRY_AGAIN = "Could not check the uploaded photo. Please try again."
 
@@ -55,13 +59,43 @@ def is_valid_sha256(value):
 
 def uncompressed_images_used(user):
     """How many slots `user` is holding. A finally rejected post keeps its row
-    as a tombstone but its image is deleted, so it holds none."""
-    return user.post_set.filter(is_uncompressed=True).exclude(
-        hidden_reason=HIDDEN_REASON_CLASSIFIER_FINAL).count()
+    as a tombstone but its image is deleted, so it holds none. An original
+    waiting to replace a post's photo holds one already."""
+    return (user.post_set.filter(is_uncompressed=True).exclude(
+                hidden_reason=HIDDEN_REASON_CLASSIFIER_FINAL).count()
+            + PostImageReplacement.objects.filter(
+                post__author=user, status=IMAGE_REPLACEMENT_PENDING).count())
 
 
 def has_free_slot(user):
     return uncompressed_images_used(user) < user.uncompressed_image_limit
+
+
+def photo_can_be_replaced(post):
+    """Whether moderation leaves this post's photo free to be replaced. Like a
+    caption edit, it isn't while the post is hidden, while a report is being
+    reviewed, or once a moderator has decided about it."""
+    return not post.hidden and not post.reviews.filter(
+        status__in=(REVIEW_STATUS_PENDING, REVIEW_STATUS_ESCALATED, *TERMINAL_REVIEW_STATUSES)).exists()
+
+
+def replacement_shows_same_photo(replacement):
+    """Whether a pending original is the photo its post already shows.
+
+    A matching hash settles it. No hash or another one doesn't mean a different
+    photo (see photo_similarity), so then the pictures are compared. Raises if
+    they can't be fetched or read. For the worker: S3 may take a while.
+    """
+    post = replacement.post
+    if post.image_sha256 == replacement.image_sha256:
+        return True
+    client = _s3_client(_WORKER_S3_CONFIG)
+    if client is None:
+        raise ValueError("Missing AWS credentials for image fetch")
+    current, original = (
+        client.get_object(Bucket=settings.AWS_STORAGE_BUCKET_NAME, Key=image_url_to_key(url))['Body'].read()
+        for url in (post.image_url, replacement.image_url))
+    return is_same_photo(current, original)
 
 
 def _server_only_key(uploaded_key):
