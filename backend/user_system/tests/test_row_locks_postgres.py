@@ -354,3 +354,27 @@ class RowLockOrderTests(PositiveOnlySocialTransactionTestCase):
                 lambda: tasks.classify_image_replacement(self.post.pk), USER_ROW_LOCK, share)
         self.assertEqual(second.status_code, 400)
         self.assertEqual(author.post_set.filter(is_uncompressed=True).count(), 1)
+
+    def _delete_during_swap(self, url_name, **kwargs):
+        """Issue #651: run a delete that arrives as a swap is being saved. The
+        cascade reaches the replacement before the post, the swap the reverse."""
+        image_url = f'https://test-bucket.s3.amazonaws.com/{self.post.author.pk}/{POSITIVE_IMAGE_FILENAME}'
+        Post.objects.filter(pk=self.post.pk).update(image_url=image_url, image_sha256='a' * 64)
+        PostImageReplacement.objects.create(post=self.post, image_url=image_url + '.jpeg', image_sha256='a' * 64)
+        with patch('user_system.views.delete_image') as deleted, \
+                patch('user_system.tasks.image_classifier_class.is_image_positive',
+                      return_value=ClassificationResult(allowed=True)), \
+                patch('user_system.tasks.compute_blurhash', return_value=None):
+            _, response = self._run_second_while_first_holds_lock(
+                lambda: tasks.classify_image_replacement(self.post.pk), POST_ROW_LOCK,
+                lambda: Client().post(reverse(url_name, kwargs=kwargs), **self.author_header))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertFalse(Post.objects.filter(pk=self.post.pk).exists())
+        return [call.args[0] for call in deleted.call_args_list], image_url + '.jpeg'
+
+    def test_post_delete_waits_for_a_swap_without_deadlocking(self):
+        deleted, new_url = self._delete_during_swap('delete_post', post_identifier=self.post.pk)
+        self.assertEqual(deleted, [new_url], "The photo just swapped in is the one to delete")
+
+    def test_account_delete_waits_for_a_swap_without_deadlocking(self):
+        self._delete_during_swap('delete_user')

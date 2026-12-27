@@ -1599,7 +1599,10 @@ def delete_user(request):
         user_to_delete = request.user
         user_id = user_to_delete.id
         logout(request)  # Log out of Django session first
-        user_to_delete.delete()  # This will cascade and delete sessions, posts, etc.
+        with transaction.atomic():
+            # The posts before what they cascade to, as in delete_post.
+            list(user_to_delete.post_set.select_for_update().order_by('pk').values_list('pk', flat=True))
+            user_to_delete.delete()  # This will cascade and delete sessions, posts, etc.
         logger.info(f"User deleted successfully: user_id: {user_id}")
         return log_and_return_json("delete_user", {'message': 'User deleted successfully'})
     except Exception as e:
@@ -2893,10 +2896,13 @@ def delete_post(request, post_identifier):
         return log_and_return_json("delete_post", {'error': f"Invalid fields {Fields.post_identifier}"}, status=400)
 
     try:
-        post = request.user.post_set.get(post_identifier=post_identifier)
-        image_url = post.image_url
-        replacement = PostImageReplacement.objects.filter(post=post).first()
-        post.delete()
+        with transaction.atomic():
+            # The post before anything the delete cascades to, the order a photo
+            # swap and report reviews lock them in.
+            post = request.user.post_set.select_for_update().get(post_identifier=post_identifier)
+            image_url = post.image_url
+            replacement = PostImageReplacement.objects.filter(post=post).first()
+            post.delete()
         # Remove the backing image from both buckets so deleting a post does not
         # orphan its S3 objects, and any original waiting to replace it.
         delete_image(image_url)
