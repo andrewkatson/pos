@@ -183,30 +183,30 @@ test('does not repeat the caption below a text-only post (#378)', async () => {
   expect(container.querySelector('.feed-post__caption')).toBeNull()
 })
 
-test('switches to the Following feed', async () => {
+test('switches to the Keep Up With feed', async () => {
   mockGetFeed.mockResolvedValue([])
   mockGetFollowed.mockResolvedValue([
     { post_identifier: 'p2', image_url: 'http://img/2.jpg', author_username: 'bob', caption: 'yo' },
   ])
   renderTab()
 
-  await userEvent.click(screen.getByRole('tab', { name: 'Following' }))
+  await userEvent.click(screen.getByRole('tab', { name: 'Keep Up With' }))
   await waitFor(() => expect(mockGetFollowed).toHaveBeenCalledWith(0, undefined))
   expect(await screen.findByRole('button', { name: 'Open post by bob' })).toBeInTheDocument()
 })
 
-test('filters the Following feed by relationship group (#392)', async () => {
+test('filters the Keep Up With feed by relationship group (#392)', async () => {
   mockGetFeed.mockResolvedValue([])
   mockGetFollowed.mockResolvedValue([
     { post_identifier: 'p2', image_url: 'http://img/2.jpg', author_username: 'bob', caption: 'yo' },
   ])
   renderTab()
 
-  await userEvent.click(screen.getByRole('tab', { name: 'Following' }))
+  await userEvent.click(screen.getByRole('tab', { name: 'Keep Up With' }))
   await waitFor(() => expect(mockGetFollowed).toHaveBeenCalledWith(0, undefined))
 
   await userEvent.selectOptions(
-    screen.getByLabelText('Filter following feed by group'),
+    screen.getByLabelText('Filter Keep Up With feed by group'),
     'family',
   )
   await waitFor(() => expect(mockGetFollowed).toHaveBeenLastCalledWith(0, 'family'))
@@ -218,7 +218,7 @@ test('the group filter is hidden on the For You feed (#392)', () => {
   renderTab()
 
   expect(
-    screen.queryByLabelText('Filter following feed by group'),
+    screen.queryByLabelText('Filter Keep Up With feed by group'),
   ).not.toBeInTheDocument()
 })
 
@@ -543,7 +543,7 @@ test('switching feeds clears the finished banner (#528)', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
   await screen.findByText('You finished!')
 
-  await userEvent.click(screen.getByRole('tab', { name: 'Following' }))
+  await userEvent.click(screen.getByRole('tab', { name: 'Keep Up With' }))
   await screen.findByRole('button', { name: 'Open post by author_f' })
   expect(screen.queryByText('You finished!')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument()

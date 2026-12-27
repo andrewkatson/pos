@@ -146,7 +146,7 @@ class PositiveOnlySocialIntegrationTests {
 
     private fun assertOnFeedView() {
         composeTestRule.onNodeWithText("For You").assertExists()
-        composeTestRule.onNodeWithText("Following").assertExists()
+        composeTestRule.onNodeWithText("Keep Up With").assertExists()
     }
 
     private fun assertOnPostDetailView() {
@@ -650,13 +650,13 @@ class PositiveOnlySocialIntegrationTests {
         composeTestRule.onNode(hasText("Follow") and hasClickAction()).performClick()
         composeTestRule.onNode(hasText("Following") and hasClickAction()).assertExists()
 
-        // Back to Home, then open the Following feed.
+        // Back to Home, then open the Keep Up With feed.
         Espresso.pressBack()
         composeTestRule.onNodeWithText("Feed").performClick()
         assertOnFeedView()
-        composeTestRule.onNodeWithText("Following").performClick()
+        composeTestRule.onNodeWithText("Keep Up With").performClick()
 
-        // Tap the first post in the Following feed -> post detail.
+        // Tap the first post in the Keep Up With feed -> post detail.
         composeTestRule.waitUntil(timeoutMillis = 5000) {
             composeTestRule.onAllNodesWithContentDescription("Post Image").fetchSemanticsNodes().isNotEmpty()
         }

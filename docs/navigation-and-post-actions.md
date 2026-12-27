@@ -20,7 +20,7 @@ up to three batches (e.g. 30 → 40 → 50 → 60 posts).
 
 **Finishing a feed or profile** (issue #528). Once a list has run out — a
 page comes back empty — a **"You finished!"** banner closes it, on every
-client, after the last post of each Feed segment (For You, Following, Top)
+client, after the last post of each Feed segment (For You, Keep Up With, Top)
 and of any profile grid, your own or someone else's. Its line says what was
 finished: "You've seen every post in your feed. Check back soon for more good
 vibes!", "You've seen every post from the people you follow.", "That's the
