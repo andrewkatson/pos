@@ -36,6 +36,7 @@ class NotificationSettingsViewModelTest {
 
     private lateinit var viewModel: NotificationSettingsViewModel
     private lateinit var api: PositiveOnlySocialAPI
+    private lateinit var keychainHelper: KeychainHelperProtocol
 
     private val prefs = listOf(
         NotificationPreference("all", "Push notifications", true),
@@ -47,7 +48,7 @@ class NotificationSettingsViewModelTest {
     @Before
     fun setup() {
         api = mock()
-        val keychainHelper = mock<KeychainHelperProtocol>()
+        keychainHelper = mock()
         whenever(keychainHelper.load(any<Class<UserSession>>(), any(), any()))
             .thenReturn(UserSession("token123", "ada", "1", false, null, null))
         viewModel = NotificationSettingsViewModel(api, keychainHelper)
@@ -153,5 +154,29 @@ class NotificationSettingsViewModelTest {
         assertEquals(true, saved)
         assertEquals(false, enabled("new_like"))
         assertNull(viewModel.errorMessage.value)
+    }
+
+    @Test
+    fun `load waits for a save from an earlier visit`() = runTest {
+        load()
+        val gate = CompletableDeferred<Unit>()
+        api.stub {
+            onBlocking { setNotificationPreference("token123", likesOff) } doSuspendableAnswer {
+                gate.await()
+                Response.success(null)
+            }
+        }
+        viewModel.update("new_like", false)
+        viewModel.viewModelScope.cancel()
+
+        // The screen is reopened before the save finishes.
+        val reopened = NotificationSettingsViewModel(api, keychainHelper)
+        reopened.load()
+        verify(api, times(1)).getNotificationPreferences("token123")
+        assertEquals(true, reopened.isLoading.value)
+
+        gate.complete(Unit)
+        verify(api, times(2)).getNotificationPreferences("token123")
+        assertFalse(reopened.isLoading.value)
     }
 }

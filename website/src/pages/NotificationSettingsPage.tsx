@@ -3,7 +3,11 @@ import { Navigate, useNavigate } from 'react-router'
 import { apiClient } from '../api/client'
 import type { ApiError } from '../api/client'
 import type { NotificationPreference } from '../api/types'
-import { visibleNotificationRows } from '../api/notificationPreferences'
+import {
+  loadNotificationPreferences,
+  saveNotificationPreference,
+  visibleNotificationRows,
+} from '../api/notificationPreferences'
 import './MainApp.css'
 
 /**
@@ -31,8 +35,7 @@ function NotificationSettingsView() {
   // client change; rows nest under their parent and hide while it is off (#444).
   useEffect(() => {
     let cancelled = false
-    apiClient
-      .getNotificationPreferences()
+    loadNotificationPreferences()
       .then(loaded => {
         if (!cancelled) setPrefs(loaded)
       })
@@ -57,7 +60,7 @@ function NotificationSettingsView() {
     setPrefs(prev => prev.map(p => (p.type === pref.type ? { ...p, enabled: next } : p)))
     setSavingTypes(prev => [...prev, pref.type])
     try {
-      await apiClient.setNotificationPreference(pref.type, next)
+      await saveNotificationPreference(pref.type, next)
     } catch {
       setPrefs(prev => prev.map(p => (p.type === pref.type ? { ...p, enabled: !next } : p)))
       setErrorMessage('Could not update notification settings. Please try again.')

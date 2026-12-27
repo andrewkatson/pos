@@ -97,4 +97,17 @@ struct Positive_Only_SocialTests_NotificationSettingsViewModel {
         #expect(sut.errorMessage != nil)
         #expect(sut.savingTypes.isEmpty)
     }
+
+    @Test func testLoad_WaitsForASaveFromAnEarlierVisit() async throws {
+        let firstVisit = try await makeSignedInSUT()
+        await firstVisit.load()
+        firstVisit.update(try pref("new_like", in: firstVisit), enabled: false)
+
+        // The screen is reopened before the save finishes.
+        let secondVisit = NotificationSettingsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: account)
+        await secondVisit.load()
+
+        #expect(firstVisit.savingTypes.isEmpty, "The save finished before the load")
+        #expect(try !pref("new_like", in: secondVisit).enabled)
+    }
 }

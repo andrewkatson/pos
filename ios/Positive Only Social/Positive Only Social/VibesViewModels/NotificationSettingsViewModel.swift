@@ -23,6 +23,9 @@ final class NotificationSettingsViewModel: ObservableObject {
     /// `update` ignores a re-toggle while present, so concurrent saves for one
     /// type can't race.
     @Published var savingTypes: Set<String> = []
+    /// Saves not yet finished, shared by every instance because a save outlives
+    /// its screen: the user can leave and reopen it while one is in flight.
+    private static var pendingSaves: [UUID: Task<Void, Never>] = [:]
 
     init(api: Networking, keychainHelper: KeychainHelperProtocol, account: String = "userSessionToken") {
         self.api = api
@@ -34,11 +37,14 @@ final class NotificationSettingsViewModel: ObservableObject {
         try keychainHelper.load(UserSession.self, from: keychainService, account: account)
     }
 
-    /// Loads the toggles, one per push type the backend reports.
+    /// Loads the toggles, one per push type the backend reports. Waits for any
+    /// outstanding save first, so a reopened screen can't show (or race) a value
+    /// that is about to change.
     func load() async {
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
+        for save in Self.pendingSaves.values { await save.value }
         do {
             guard let session = try loadSession() else {
                 NSLog("%@", "No active session found — cannot load notification preferences")
@@ -65,8 +71,12 @@ final class NotificationSettingsViewModel: ObservableObject {
         errorMessage = nil
         setLocal(type: pref.type, enabled: enabled)
         savingTypes.insert(pref.type)
-        return Task {
-            defer { savingTypes.remove(pref.type) }
+        let saveID = UUID()
+        let save = Task {
+            defer {
+                savingTypes.remove(pref.type)
+                Self.pendingSaves[saveID] = nil
+            }
             do {
                 guard let session = try loadSession() else {
                     setLocal(type: pref.type, enabled: pref.enabled)
@@ -82,6 +92,8 @@ final class NotificationSettingsViewModel: ObservableObject {
                 errorMessage = "Could not update notification settings: \(error.userFacingMessage)"
             }
         }
+        Self.pendingSaves[saveID] = save
+        return save
     }
 
     private func setLocal(type: String, enabled: Bool) {

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router'
 import { vi, beforeEach, test, expect } from 'vitest'
@@ -103,8 +103,13 @@ test('a second click while a toggle save is in flight is ignored', async () => {
   mockGetNotifPrefs.mockResolvedValue([
     { type: 'post_rejected', label: 'Post moderation', enabled: true },
   ])
-  // Never resolves: the first save stays in flight for the whole test.
-  mockSetNotifPref.mockImplementation(() => new Promise(() => {}))
+  let finishSave = () => {}
+  mockSetNotifPref.mockImplementation(
+    () =>
+      new Promise(resolve => {
+        finishSave = () => resolve({ type: 'post_rejected', enabled: false })
+      }),
+  )
   renderPage()
 
   const toggle = await screen.findByRole('button', { name: /Post moderation/ })
@@ -115,6 +120,36 @@ test('a second click while a toggle save is in flight is ignored', async () => {
   expect(toggle).toBeDisabled()
   await userEvent.click(toggle)
   expect(mockSetNotifPref).toHaveBeenCalledTimes(1)
+
+  finishSave()
+  await waitFor(() => expect(toggle).toBeEnabled())
+})
+
+test('reopening the page waits for a save still in flight', async () => {
+  let enabled = true
+  mockGetNotifPrefs.mockImplementation(async () => [
+    { type: 'post_rejected', label: 'Post moderation', enabled },
+  ])
+  let finishSave = () => {}
+  mockSetNotifPref.mockImplementation(
+    () =>
+      new Promise(resolve => {
+        finishSave = () => {
+          enabled = false
+          resolve({ type: 'post_rejected', enabled })
+        }
+      }),
+  )
+  const firstVisit = renderPage()
+  await userEvent.click(await screen.findByRole('button', { name: /Post moderation/ }))
+  firstVisit.unmount()
+
+  renderPage()
+  await Promise.resolve()
+  expect(mockGetNotifPrefs).toHaveBeenCalledTimes(1)
+
+  finishSave()
+  expect(await screen.findByRole('button', { name: /Post moderation/ })).toHaveTextContent('Off')
 })
 
 test('a later successful toggle clears a previous toggle error', async () => {

@@ -9,12 +9,15 @@ import com.example.positiveonlysocial.data.model.NotificationPreference
 import com.example.positiveonlysocial.data.model.SetNotificationPreferenceRequest
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "NotificationSettingsVM"
 
@@ -54,12 +57,17 @@ class NotificationSettingsViewModel(
     private fun session(): UserSession? =
         keychainHelper.load(UserSession::class.java, service, account)
 
-    /** Loads the toggles, one per push type the backend reports. */
+    /**
+     * Loads the toggles, one per push type the backend reports. Waits for any
+     * outstanding save first, so a reopened screen can't show (or race) a value
+     * that is about to change.
+     */
     fun load() {
         _isLoading.value = true
         _errorMessage.value = null
         viewModelScope.launch {
             try {
+                pendingSaves.toList().joinAll()
                 val userSession = session()
                 if (userSession == null) {
                     Log.e(TAG, "No active session found — cannot load notification preferences")
@@ -92,11 +100,13 @@ class NotificationSettingsViewModel(
         _errorMessage.value = null
         setLocal(type, enabled)
         _savingTypes.value = _savingTypes.value + type
-        viewModelScope.launch {
+        val job = viewModelScope.launch {
             // Leaving the screen clears this ViewModel and cancels its scope; a
             // save already under way must still reach the backend.
             withContext(NonCancellable) { save(type, enabled, previous) }
         }
+        pendingSaves += job
+        job.invokeOnCompletion { pendingSaves -= job }
     }
 
     private suspend fun save(type: String, enabled: Boolean, previous: Boolean?) {
@@ -129,6 +139,12 @@ class NotificationSettingsViewModel(
     }
 
     private companion object {
+        /**
+         * Saves not yet finished, shared by every instance because a save
+         * outlives its screen: the user can leave and reopen it meanwhile.
+         */
+        val pendingSaves: MutableSet<Job> = ConcurrentHashMap.newKeySet()
+
         const val LOAD_FAILED = "Could not load notification settings."
         const val UPDATE_FAILED = "Could not update notification settings."
     }
