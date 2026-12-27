@@ -53,7 +53,7 @@ val TUTORIAL_STEPS = listOf(
     TutorialStep(
         route = Screen.Feed.route,
         title = "Your feed",
-        body = "For You suggests posts, Following shows the people you follow, and Top shows the most-liked posts and most-followed profiles."
+        body = "For You suggests posts, Keep Up With shows the people you follow, and Top shows the most-liked posts and most-followed profiles."
     ),
     TutorialStep(
         route = Screen.NewPost.route,

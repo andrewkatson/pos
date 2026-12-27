@@ -75,6 +75,12 @@ bring the user back to look.
   new `PUSH_TYPE_TREE` entry and a `send_push` call that passes its type. (This
   is separate from the OS-level notification switch, which the user can also
   flip.)
+
+  The toggles are on their own screen, opened from a **Notifications** row in
+  Settings the way Blocked Users and Appeals are, so the list doesn't crowd
+  Settings (issue #593): `/notifications` on the website,
+  `NotificationSettingsView` on iOS and `NotificationSettingsScreen` on Android.
+  They load when that screen opens, and a failed load shows an error there.
 - **Send path.** `user_system.push.send_push(user, payload, notification_type)`
   fans out to all of
   a user's tokens, called by `classify_post` on a resolved rejection and by the

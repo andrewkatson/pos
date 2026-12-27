@@ -4,17 +4,26 @@ import { vi, beforeEach, afterEach, test, expect } from 'vitest'
 import NewPostTab from './NewPostTab'
 
 vi.mock('../api/client', () => ({
-  apiClient: { createPost: vi.fn() },
+  apiClient: { createPost: vi.fn(), getUncompressedQuota: vi.fn() },
 }))
 
 vi.mock('../api/s3Uploader', () => ({
-  uploadImage: vi.fn(),
+  uploadPostImage: vi.fn(),
 }))
 
 import { apiClient } from '../api/client'
-import { uploadImage } from '../api/s3Uploader'
+import { uploadPostImage } from '../api/s3Uploader'
 const mockCreatePost = vi.mocked(apiClient.createPost)
-const mockUploadImage = vi.mocked(uploadImage)
+const mockGetQuota = vi.mocked(apiClient.getUncompressedQuota)
+const mockUploadImage = vi.mocked(uploadPostImage)
+
+function quota(used: number) {
+  return {
+    uncompressed_images_used: used,
+    uncompressed_image_limit: 25,
+    max_uncompressed_image_bytes: 1000,
+  }
+}
 
 function makeFile() {
   return new File(['fake-bytes'], 'photo.png', { type: 'image/png' })
@@ -28,6 +37,7 @@ async function switchToImagePost() {
 beforeEach(() => {
   mockCreatePost.mockReset()
   mockUploadImage.mockReset()
+  mockGetQuota.mockReset().mockResolvedValue(quota(3))
   // jsdom doesn't implement object URLs.
   vi.stubGlobal('URL', {
     ...URL,
@@ -91,9 +101,10 @@ test('disables the share button and shows the over-limit counter past 125 charac
 })
 
 test('uploads the photo to S3 and creates the post on success', async () => {
-  mockUploadImage.mockResolvedValue(
-    'https://goodvibesonly-images.s3.us-east-2.amazonaws.com/user-123/abc.jpeg',
-  )
+  mockUploadImage.mockResolvedValue({
+    imageUrl: 'https://goodvibesonly-images.s3.us-east-2.amazonaws.com/user-123/abc.jpeg',
+    imageSha256: 'abc123',
+  })
   mockCreatePost.mockResolvedValue({ post_identifier: 'p1' })
   const onPosted = vi.fn()
   render(<NewPostTab onPosted={onPosted} />)
@@ -104,9 +115,11 @@ test('uploads the photo to S3 and creates the post on success', async () => {
   await userEvent.type(screen.getByLabelText('Caption'), 'great day')
   await userEvent.click(screen.getByRole('button', { name: 'Share Post' }))
 
-  await waitFor(() => expect(mockUploadImage).toHaveBeenCalledWith(file))
+  await waitFor(() => expect(mockUploadImage).toHaveBeenCalledWith(file, undefined))
   expect(mockCreatePost).toHaveBeenCalledWith({
     image_url: 'https://goodvibesonly-images.s3.us-east-2.amazonaws.com/user-123/abc.jpeg',
+    image_sha256: 'abc123',
+    uncompressed: false,
     caption: 'great day',
     audience: 'public',
     caption_font: 'default',
@@ -175,9 +188,10 @@ test('shows the review-in-progress message for a pending post (#282)', async () 
 })
 
 test('shows the appeal message when the post is hidden pending appeal', async () => {
-  mockUploadImage.mockResolvedValue(
-    'https://goodvibesonly-images.s3.us-east-2.amazonaws.com/user-123/abc.jpeg',
-  )
+  mockUploadImage.mockResolvedValue({
+    imageUrl: 'https://goodvibesonly-images.s3.us-east-2.amazonaws.com/user-123/abc.jpeg',
+    imageSha256: 'abc123',
+  })
   mockCreatePost.mockResolvedValue({
     post_identifier: 'p1',
     hidden: true,
@@ -207,9 +221,10 @@ test('hides the background-color control on the Image tab (#421, #520)', async (
 })
 
 test('sends the default background color for an image post even if one was picked on the Text tab (#421)', async () => {
-  mockUploadImage.mockResolvedValue(
-    'https://goodvibesonly-images.s3.us-east-2.amazonaws.com/user-123/abc.jpeg',
-  )
+  mockUploadImage.mockResolvedValue({
+    imageUrl: 'https://goodvibesonly-images.s3.us-east-2.amazonaws.com/user-123/abc.jpeg',
+    imageSha256: 'abc123',
+  })
   mockCreatePost.mockResolvedValue({ post_identifier: 'p1' })
   render(<NewPostTab onPosted={() => {}} />)
 
@@ -431,9 +446,10 @@ test("the Image tab previews the caption under a photo placeholder before a phot
 })
 
 test('a successful image post resets the composer to the Text tab (#520)', async () => {
-  mockUploadImage.mockResolvedValue(
-    'https://goodvibesonly-images.s3.us-east-2.amazonaws.com/user-123/abc.jpeg',
-  )
+  mockUploadImage.mockResolvedValue({
+    imageUrl: 'https://goodvibesonly-images.s3.us-east-2.amazonaws.com/user-123/abc.jpeg',
+    imageSha256: 'abc123',
+  })
   mockCreatePost.mockResolvedValue({ post_identifier: 'p1' })
   render(<NewPostTab onPosted={() => {}} />)
 
@@ -463,4 +479,43 @@ test('sends comments_disabled when the author turns off commenting (#492)', asyn
       expect.objectContaining({ caption: 'quiet post', comments_disabled: true }),
     ),
   )
+})
+
+test('keeps the photo uncompressed when asked (#651)', async () => {
+  mockUploadImage.mockResolvedValue({ imageUrl: 'https://bucket/a.jpeg', imageSha256: 'abc123' })
+  mockCreatePost.mockResolvedValue({ post_identifier: 'p1' })
+  render(<NewPostTab onPosted={() => {}} />)
+
+  const file = makeFile()
+  await switchToImagePost()
+  expect(await screen.findByText(/3 of 25 used/)).toBeInTheDocument()
+  await userEvent.upload(screen.getByLabelText('Choose a photo'), file)
+  await userEvent.type(screen.getByLabelText('Caption'), 'great day')
+  await userEvent.click(screen.getByRole('checkbox', { name: 'Keep this photo uncompressed' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Share Post' }))
+
+  await waitFor(() => expect(mockUploadImage).toHaveBeenCalledWith(file, 1000))
+  expect(mockCreatePost).toHaveBeenCalledWith(
+    expect.objectContaining({
+      image_url: 'https://bucket/a.jpeg',
+      uncompressed: true,
+      image_sha256: 'abc123',
+    }),
+  )
+})
+
+test('cannot keep another photo uncompressed once every slot is used (#651)', async () => {
+  mockGetQuota.mockResolvedValue(quota(25))
+  render(<NewPostTab onPosted={() => {}} />)
+  await switchToImagePost()
+  expect(await screen.findByText(/All 25 used/)).toBeInTheDocument()
+  expect(screen.getByRole('checkbox', { name: 'Keep this photo uncompressed' })).toBeDisabled()
+})
+
+test('hides the uncompressed option when the allowance is unknown (#651)', async () => {
+  mockGetQuota.mockRejectedValue(new Error('offline'))
+  render(<NewPostTab onPosted={() => {}} />)
+  await switchToImagePost()
+  await waitFor(() => expect(mockGetQuota).toHaveBeenCalled())
+  expect(screen.queryByText('Keep uncompressed')).not.toBeInTheDocument()
 })

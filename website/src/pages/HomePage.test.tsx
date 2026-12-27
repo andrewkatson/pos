@@ -31,8 +31,6 @@ vi.mock('../api/client', () => ({
     getToken: vi.fn().mockReturnValue('tok'),
     getCurrentUser: vi.fn().mockResolvedValue({ username: 'ada', email: 'ada@example.com' }),
     changePassword: vi.fn().mockResolvedValue({ message: 'ok' }),
-    getNotificationPreferences: vi.fn().mockResolvedValue([]),
-    setNotificationPreference: vi.fn().mockResolvedValue({ type: 'post_rejected', enabled: false }),
     setToken: vi.fn(),
     likePost: vi.fn(),
     unlikePost: vi.fn(),

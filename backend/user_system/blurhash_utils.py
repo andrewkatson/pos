@@ -74,10 +74,11 @@ def compute_blurhash_for_image_url(image_url):
             return None
         response = client.get_object(Bucket=bucket, Key=key)
         image = Image.open(BytesIO(response['Body'].read()))
+        # Shrunk first: a JPEG is then decoded small, not at up to 50 megapixels.
+        image.thumbnail((_ENCODE_MAX_DIMENSION, _ENCODE_MAX_DIMENSION))
         # exif_transpose so the blur matches the orientation the clients render;
         # convert to RGB so the encoder always sees three 0-255 channels.
         image = ImageOps.exif_transpose(image).convert('RGB')
-        image.thumbnail((_ENCODE_MAX_DIMENSION, _ENCODE_MAX_DIMENSION))
         return blurhash.encode(
             _image_to_pixel_rows(image),
             BLURHASH_X_COMPONENTS,

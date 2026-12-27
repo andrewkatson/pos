@@ -19,7 +19,7 @@ _ALWAYS_READONLY_FIELDS = ("verification_token", "verification_token_expires",
 class PositiveOnlySocialUserAdmin(UserAdmin):
     fieldsets = UserAdmin.fieldsets + (
         ("Profile", {"fields": (
-            "identity_is_verified", "is_adult",
+            "identity_is_verified", "is_adult", "uncompressed_image_limit",
             "report_id", "verification_report_status",
             "verification_token", "verification_token_expires",
             "reset_token", "reset_token_expires",

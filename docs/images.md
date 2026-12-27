@@ -100,6 +100,74 @@ later run re-attempts it, letting a transient failure recover. Supports
 `--dry-run`, `--limit`, `--batch-size`, and `--target posts|profiles|all`
 (default `all`).
 
+## Uncompressed photos (issue #651)
+
+Every upload is normally re-encoded as a JPEG of at most 10 MB. A member can
+instead keep a limited number of posts' photos **uncompressed**: the source
+bucket then holds the photo as they took it, minus its metadata. Lists and the
+post itself still show the compressed copy; the original loads only when
+someone opens it from the indicator.
+
+- **Slots.** An account may hold 25 at once (`User.uncompressed_image_limit`,
+  editable per account in the admin; the default is
+  `DEFAULT_UNCOMPRESSED_IMAGE_LIMIT`). Deleting a post frees its slot. So does a
+  final rejection, since that deletes the image; a post that is pending or hidden
+  but appealable still holds one. `GET /posts/uncompressed-quota/` returns
+  `uncompressed_images_used`, `uncompressed_image_limit` and
+  `max_uncompressed_image_bytes`.
+- **Posting.** The Image composer has a "Keep uncompressed" switch, shown once
+  the quota is known and disabled when no slot is left. It sends
+  `uncompressed: true` to `POST /posts/create/`. The backend fetches the upload
+  and refuses it if it is over 25 MB or 50 megapixels, is not an intact JPEG, or
+  doesn't match the hash the client sent. The slot check is repeated with the
+  author's row locked, so simultaneous posts can't overrun the limit.
+- **Formats.** A JPEG keeps its exact image data. Anything else (HEIC, PNG) is
+  converted to a full-resolution JPEG at the best quality that fits, because most
+  browsers can't show HEIC. The website can only convert what the browser itself
+  can open, so in most browsers a HEIC photo is refused with a message asking for
+  a JPEG or PNG, for ordinary posts too. The apps convert HEIC themselves.
+- **Metadata** is always removed, keeping only the orientation. Clients strip it
+  before uploading, and the backend strips anything that arrives with some left,
+  for ordinary posts too, refusing a file it can't strip. JFIF, ICC and Adobe
+  blocks are kept only as far as rendering needs: embedded thumbnails (which can
+  hold their own EXIF), FlashPix and multi-picture data go.
+- **Stored copy.** Every new image post, ordinary or uncompressed, uses a new
+  object the backend writes from the bytes it checked, not the uploaded one,
+  which the author's upload URL can overwrite for a few minutes more. The upload
+  is left to the [sweeper](#post-image-cleanup). If the copy can't be written,
+  the post is refused with a 503. The S3 calls use short timeouts and no retries,
+  so a stalled S3 can't hold a gunicorn worker past its 30-second limit.
+- **Ordinary posts** whose image is over 10 MB are refused, so an original can't
+  be stored without using a slot.
+- **Indicator.** Every post payload carries `is_uncompressed`. Clients show a
+  small diamond badge next to the like button: icon only on profile grids, with a
+  label elsewhere. On the post itself it opens `original_image_url`.
+
+Moderation is the same as for any other post. Because these photos keep their
+orientation tag, the classifier turns an image upright before judging it,
+converts CMYK to RGB, and scales anything over 4096px down before sending it to a model.
+
+### Photo hashes
+
+Every new image post stores `Post.image_sha256`, the SHA-256 of the author's
+full-quality photo after metadata stripping, whichever version was uploaded. It
+is there so a member can later replace a compressed photo with its original. It
+is never sent to clients.
+
+- For an uncompressed post the backend computes it from the stored file.
+- For a compressed post it is **only the client's claim**, as the backend never
+  sees the original. A match must not be a reason to skip moderation on
+  re-upload.
+- It is null for text posts, posts made before this existed, posts from older
+  clients, and photos the client couldn't process.
+- A photo that had to be converted from another format may hash differently on
+  another device or OS version.
+
+The hash only works if all four implementations of the stripper produce the same
+bytes: `image_metadata.py`, `jpegMetadata.ts`, `OriginalPhoto.swift` and
+`JpegMetadata.kt`. The client tests share one photo and its expected hash, taken
+from the backend; change them together.
+
 ## Post image cleanup
 
 Post images live in two S3 buckets: clients upload the original to the source
@@ -108,7 +176,9 @@ bucket (`AWS_STORAGE_BUCKET_NAME`) and a Lambda mirrors a compressed copy to
 the same buckets under the same `{user_id}/` prefix and are cleaned up the same
 way.
 
-Every client strips image metadata before uploading. Each uploader (web
+Every client strips image metadata before uploading. Except for
+[uncompressed photos](#uncompressed-photos-issue-651), which are stripped
+without re-encoding, each uploader (web
 `s3Uploader.ts`, iOS `AWSManager.swift`, Android `ImageUploader.kt`) always
 decodes the picked photo and re-encodes it as a fresh JPEG rather than sending
 the original file, so no EXIF — most importantly the camera's GPS coordinates —
@@ -119,8 +189,8 @@ without EXIF, so the compressed bucket is metadata-free too.
 Images uploaded before clients stripped metadata can be cleaned in place with
 the `strip_image_metadata` management command. It sweeps both buckets and
 rewrites, losslessly (pixel data is copied verbatim, never re-encoded), any
-JPEG that carries metadata: EXIF/XMP, IPTC, comments, and post-EOI trailers
-are dropped, keeping only the EXIF Orientation tag so old photos — whose
+JPEG that carries metadata: EXIF/XMP, IPTC, comments, embedded thumbnails and
+post-EOI trailers are dropped, keeping only the EXIF Orientation tag so old photos — whose
 pixels were never rotated upright by a client — still display correctly.
 Already-clean objects are left untouched, so re-running it is cheap and safe.
 Use `--dry-run` to preview. It needs the backend's AWS credentials with

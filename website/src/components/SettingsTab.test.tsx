@@ -17,8 +17,6 @@ vi.mock('../api/client', () => ({
     disableTotp: vi.fn(),
     getCurrentUser: vi.fn(),
     changePassword: vi.fn(),
-    getNotificationPreferences: vi.fn(),
-    setNotificationPreference: vi.fn(),
     setAccountPrivacy: vi.fn(),
     changeUsername: vi.fn(),
     requestEmailChange: vi.fn(),
@@ -39,8 +37,6 @@ const mockConfirmTotp = vi.mocked(apiClient.confirmTotp)
 const mockDisableTotp = vi.mocked(apiClient.disableTotp)
 const mockGetCurrentUser = vi.mocked(apiClient.getCurrentUser)
 const mockChangePassword = vi.mocked(apiClient.changePassword)
-const mockGetNotifPrefs = vi.mocked(apiClient.getNotificationPreferences)
-const mockSetNotifPref = vi.mocked(apiClient.setNotificationPreference)
 const mockSetPrivacy = vi.mocked(apiClient.setAccountPrivacy)
 const mockChangeUsername = vi.mocked(apiClient.changeUsername)
 const mockRequestEmailChange = vi.mocked(apiClient.requestEmailChange)
@@ -58,6 +54,7 @@ function renderTab() {
         <Route path="/" element={<div>Landing page</div>} />
         <Route path="/appeals" element={<div>Appeals page</div>} />
         <Route path="/blocked" element={<div>Blocked users page</div>} />
+        <Route path="/notifications" element={<div>Notifications page</div>} />
         <Route path="/saved" element={<div>Saved posts page</div>} />
         <Route path="/follow-requests" element={<div>Follow requests page</div>} />
       </Routes>
@@ -86,10 +83,6 @@ beforeEach(() => {
   mockChangeUsername.mockReset()
   mockRequestEmailChange.mockReset()
   mockCancelEmailChange.mockReset().mockResolvedValue({ message: 'ok' })
-  // Default: no notification types, so the Notifications section stays hidden
-  // for the existing tests; the toggle test overrides this.
-  mockGetNotifPrefs.mockReset().mockResolvedValue([])
-  mockSetNotifPref.mockReset().mockResolvedValue({ type: 'post_rejected', enabled: false })
   mockGetToken.mockReset().mockReturnValue('tok')
   vi.stubGlobal('localStorage', {
     getItem: vi.fn(),
@@ -302,87 +295,10 @@ test('opens the saved posts page', async () => {
   expect(await screen.findByText('Saved posts page')).toBeInTheDocument()
 })
 
-test('notification toggle flips the preference and persists it (#342/#343)', async () => {
-  mockGetNotifPrefs.mockResolvedValue([
-    { type: 'post_rejected', label: 'Post moderation', enabled: true },
-  ])
+test('the notification toggles live on their own page (#593)', async () => {
   renderTab()
-
-  const toggle = await screen.findByRole('button', { name: /Post moderation/ })
-  expect(toggle).toHaveTextContent('On')
-
-  await userEvent.click(toggle)
-
-  expect(mockSetNotifPref).toHaveBeenCalledWith('post_rejected', false)
-  expect(toggle).toHaveTextContent('Off')
-})
-
-test('turning a parent notification off hides its children (#444)', async () => {
-  mockGetNotifPrefs.mockResolvedValue([
-    { type: 'all', label: 'Push notifications', parent: null, enabled: true },
-    { type: 'new_like', label: 'Likes', parent: 'all', enabled: true },
-    { type: 'new_like_friend', label: 'From friends', parent: 'new_like', enabled: true },
-  ])
-  renderTab()
-
-  const likes = await screen.findByRole('button', { name: /Likes/ })
-  expect(screen.getByRole('button', { name: /From friends/ })).toHaveAttribute('data-depth', '2')
-
-  await userEvent.click(likes)
-
-  expect(mockSetNotifPref).toHaveBeenCalledWith('new_like', false)
-  expect(screen.queryByRole('button', { name: /From friends/ })).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: /Push notifications/ })).toBeInTheDocument()
-})
-
-test('a failed notification toggle reverts and surfaces an error', async () => {
-  mockGetNotifPrefs.mockResolvedValue([
-    { type: 'post_rejected', label: 'Post moderation', enabled: true },
-  ])
-  mockSetNotifPref.mockRejectedValue(new Error('nope'))
-  renderTab()
-
-  const toggle = await screen.findByRole('button', { name: /Post moderation/ })
-  await userEvent.click(toggle)
-
-  expect(await screen.findByRole('alert')).toHaveTextContent('Could not update notification settings')
-  expect(toggle).toHaveTextContent('On')
-})
-
-test('a second click while a toggle save is in flight is ignored', async () => {
-  mockGetNotifPrefs.mockResolvedValue([
-    { type: 'post_rejected', label: 'Post moderation', enabled: true },
-  ])
-  // Never resolves: the first save stays in flight for the whole test.
-  mockSetNotifPref.mockImplementation(() => new Promise(() => {}))
-  renderTab()
-
-  const toggle = await screen.findByRole('button', { name: /Post moderation/ })
-  await userEvent.click(toggle)
-  expect(mockSetNotifPref).toHaveBeenCalledTimes(1)
-
-  // The row is disabled while saving, so a rapid re-click can't race.
-  expect(toggle).toBeDisabled()
-  await userEvent.click(toggle)
-  expect(mockSetNotifPref).toHaveBeenCalledTimes(1)
-})
-
-test('a later successful toggle clears a previous toggle error', async () => {
-  mockGetNotifPrefs.mockResolvedValue([
-    { type: 'post_rejected', label: 'Post moderation', enabled: true },
-  ])
-  mockSetNotifPref.mockRejectedValueOnce(new Error('nope')).mockResolvedValue({
-    type: 'post_rejected',
-    enabled: false,
-  })
-  renderTab()
-
-  const toggle = await screen.findByRole('button', { name: /Post moderation/ })
-  await userEvent.click(toggle) // fails -> error banner
-  expect(await screen.findByRole('alert')).toBeInTheDocument()
-
-  await userEvent.click(toggle) // succeeds -> banner cleared
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Notifications' }))
+  expect(await screen.findByText('Notifications page')).toBeInTheDocument()
 })
 
 test('the private account toggle saves the new setting (#96)', async () => {

@@ -2,7 +2,7 @@ import os
 import boto3
 import logging
 from botocore.config import Config
-from PIL import Image
+from PIL import Image, ImageOps
 from io import BytesIO
 from urllib.parse import urlparse
 from .classifier_constants import (
@@ -21,6 +21,11 @@ logger = logging.getLogger(__name__)
 def _testing_mode():
     testing = os.environ.get("TESTING", False)
     return testing if isinstance(testing, bool) else convert_to_bool(testing)
+
+
+# A full-size original (issue #651) as a PNG can run to 100 MB, which a provider
+# refuses — leaving the post pending forever. No model looks closer than this.
+MAX_IMAGE_DIMENSION = 4096
 
 
 def load_image_from_url(image_url):
@@ -107,6 +112,14 @@ def load_image_from_url(image_url):
     image_data = response['Body'].read()
     image = Image.open(BytesIO(image_data))
     logger.debug("PIL image opened — size=%s mode=%s", image.size, image.mode)
+    # First of all, so the steps below never copy a 50-megapixel bitmap.
+    image.thumbnail((MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION))
+    # An uncompressed photo (issue #651) keeps its EXIF orientation instead of
+    # having it baked in, so turn it upright: judge what viewers will see.
+    image = ImageOps.exif_transpose(image)
+    # It may also still be CMYK, which can't be saved as the PNG models get.
+    if image.mode == 'CMYK':
+        image = image.convert('RGB')
     return image
 
 

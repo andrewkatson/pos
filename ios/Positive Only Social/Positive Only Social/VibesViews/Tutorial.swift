@@ -23,7 +23,7 @@ struct TutorialStep: Equatable {
         TutorialStep(
             tab: GVOAppConstants.feedTabIndex,
             title: "Your feed",
-            body: "For You suggests posts, Following shows the people you follow, and Top shows the most-liked posts and most-followed profiles."
+            body: "For You suggests posts, Keep Up With shows the people you follow, and Top shows the most-liked posts and most-followed profiles."
         ),
         TutorialStep(
             tab: GVOAppConstants.newPostTabIndex,

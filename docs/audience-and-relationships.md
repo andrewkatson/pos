@@ -45,6 +45,10 @@ returns the whole following feed, as before). Feed filtering is an exact-categor
 match — "show me my family" means just family — while post audience nests, since
 sharing with a wider circle should naturally include the closer ones.
 
+In the apps the followed feed is the Feed tab's **Keep Up With** segment. It is
+deliberately not called "Following", because *Following* is one of the groups
+you can filter it by (issue #652). It opens on **Everyone**.
+
 **Comments** carry the same mechanics (issue #445). A comment or reply is
 created with an optional `audience` (`comment_on_post` / `reply_to_comment_thread`
 accept it, defaulting to `public` so older clients are unaffected), scoped by the

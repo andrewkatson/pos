@@ -21,6 +21,7 @@ from django.urls import reverse
 
 from .test_parent_case import PositiveOnlySocialTransactionTestCase
 from .. import moderation, tasks
+from ..classifiers.classifier_constants import POSITIVE_IMAGE_FILENAME, POSITIVE_TEXT
 from ..constants import Fields, HIDDEN_REASON_REPORTS, REVIEW_STATUS_HIDDEN, REVIEW_STATUS_PENDING
 from ..models import Comment, ModerationReview, Post
 
@@ -29,6 +30,7 @@ TIMEOUT = 15
 
 POST_ROW_LOCK = ('FROM "user_system_post"', 'FOR NO KEY UPDATE')
 COMMENT_ROW_LOCK = ('FROM "user_system_comment"', 'FOR NO KEY UPDATE')
+USER_ROW_LOCK = ('FROM "user_system_positiveonlysocialuser"', 'FOR NO KEY UPDATE')
 POST_UPDATE = ('UPDATE "user_system_post"',)
 COMMENT_UPDATE = ('UPDATE "user_system_comment"',)
 
@@ -285,3 +287,21 @@ class RowLockOrderTests(PositiveOnlySocialTransactionTestCase):
         self.post.refresh_from_db()
         self.assertEqual(review.status, REVIEW_STATUS_HIDDEN)
         self.assertTrue(self.post.hidden)
+
+    def test_two_posts_cannot_both_take_the_last_uncompressed_slot(self):
+        """Issue #651: the second post waits for the first and then counts it."""
+        author = self.post.author
+        author.uncompressed_image_limit = 1
+        author.save()
+        image_url = f'https://test-bucket.s3.amazonaws.com/{author.pk}/{POSITIVE_IMAGE_FILENAME}'
+
+        def share():
+            return Client().post(
+                reverse('make_post'),
+                data={Fields.image_url: image_url, Fields.caption: POSITIVE_TEXT, Fields.uncompressed: True},
+                content_type='application/json', **self.author_header)
+
+        with patch('user_system.views.store_verified_upload', return_value=(image_url, 'a' * 64)):
+            first, second = self._run_second_while_first_holds_lock(share, USER_ROW_LOCK, share)
+        self.assertEqual((first.status_code, second.status_code), (201, 400))
+        self.assertEqual(author.post_set.filter(is_uncompressed=True).count(), 1)

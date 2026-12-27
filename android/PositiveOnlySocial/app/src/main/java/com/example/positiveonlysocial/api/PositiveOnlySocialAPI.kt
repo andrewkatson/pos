@@ -206,6 +206,11 @@ interface PositiveOnlySocialAPI {
         @Header("Authorization") token: String
     ): Response<CreateUploadUrlResponse>
 
+    @GET("posts/uncompressed-quota/")
+    suspend fun getUncompressedQuota(
+        @Header("Authorization") token: String
+    ): Response<UncompressedQuota>
+
     @POST("posts/create/")
     suspend fun makePost(
         @Header("Authorization") token: String,

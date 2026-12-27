@@ -241,6 +241,10 @@ struct Post: Codable, Identifiable, Hashable {
     /// decodes as comments allowed.
     var commentsDisabled: Bool = false
 
+    /// Whether the photo was kept uncompressed (issue #651), in which case
+    /// `originalImageUrl` is the author's original.
+    var isUncompressed: Bool = false
+
     /// Hashtags parsed from the caption (issue #379), normalized to lowercase
     /// and sorted. Rendered as tappable links to the tag feed. Defaulted so a
     /// response from an older backend (which omits the field) still decodes.
@@ -310,6 +314,7 @@ struct Post: Codable, Identifiable, Hashable {
         case appealable
         case audience
         case commentsDisabled = "comments_disabled"
+        case isUncompressed = "is_uncompressed"
         case tags
     }
 
@@ -340,6 +345,7 @@ struct Post: Codable, Identifiable, Hashable {
         appealable: Bool? = nil,
         audience: String? = nil,
         commentsDisabled: Bool = false,
+        isUncompressed: Bool = false,
         tags: [String] = []
     ) {
         self.postIdentifier = postIdentifier
@@ -368,6 +374,7 @@ struct Post: Codable, Identifiable, Hashable {
         self.appealable = appealable
         self.audience = audience
         self.commentsDisabled = commentsDisabled
+        self.isUncompressed = isUncompressed
         self.tags = tags
     }
 
@@ -410,6 +417,7 @@ struct Post: Codable, Identifiable, Hashable {
         // Whether the author has disabled commenting (#492); absent on older
         // backends, so default to comments allowed.
         commentsDisabled = try container.decodeIfPresent(Bool.self, forKey: .commentsDisabled) ?? false
+        isUncompressed = try container.decodeIfPresent(Bool.self, forKey: .isUncompressed) ?? false
         // Hashtags (#379); absent on older backends, so default to none.
         tags = try container.decodeIfPresent([String].self, forKey: .tags) ?? []
     }
@@ -499,6 +507,22 @@ struct EditCommentResponse: Codable {
 }
 
 // MARK: - Post Creation (upload-url and create endpoints)
+
+/// The caller's uncompressed photo allowance (issue #651).
+struct UncompressedQuota: Codable, Equatable {
+    let used: Int
+    let limit: Int
+    /// The largest file accepted.
+    let maxBytes: Int
+
+    var remaining: Int { max(0, limit - used) }
+
+    enum CodingKeys: String, CodingKey {
+        case used = "uncompressed_images_used"
+        case limit = "uncompressed_image_limit"
+        case maxBytes = "max_uncompressed_image_bytes"
+    }
+}
 
 /// The response from createUploadUrl: a short-lived presigned S3 PUT URL to
 /// send the JPEG bytes to, and the canonical object URL (no signing query)
@@ -1175,6 +1199,8 @@ struct PostDisplayData: Identifiable, Equatable {
     /// Whether the author has turned off commenting on this post (issue #492),
     /// either at creation or afterward via lockComments/unlockComments.
     var commentsDisabled: Bool = false
+    /// Whether the photo was kept uncompressed (issue #651).
+    var isUncompressed: Bool = false
     /// Whether the caption was changed after posting (issue #462), so the view
     /// can say "edited".
     var isEdited: Bool = false

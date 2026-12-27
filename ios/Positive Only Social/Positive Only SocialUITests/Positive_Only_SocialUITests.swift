@@ -1351,7 +1351,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
         XCTAssertTrue(feedPicker.waitForExistence(timeout: TestConstants.shortTimeout))
 
         // 2. Find the button INSIDE the picker
-        let followingSegment = feedPicker.buttons["Following"]
+        let followingSegment = feedPicker.buttons["Keep Up With"]
         XCTAssertTrue(followingSegment.waitForExistence(timeout: TestConstants.shortTimeout))
         followingSegment.tap()
         
@@ -1426,7 +1426,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
         XCTAssertTrue(feedPicker2.waitForExistence(timeout: TestConstants.shortTimeout))
 
         // 2. Find the button INSIDE the picker
-        let followingSegment2 = feedPicker2.buttons["Following"]
+        let followingSegment2 = feedPicker2.buttons["Keep Up With"]
         XCTAssertTrue(followingSegment2.waitForExistence(timeout: TestConstants.shortTimeout))
         followingSegment2.tap()
         
@@ -1621,7 +1621,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
         expectation(for: NSPredicate(format: "label == '1'"), evaluatedWith: followersLabel, handler: nil)
         waitForExpectations(timeout: TestConstants.timeout, handler: nil)
 
-        // Go back to the feed and switch to the Following tab.
+        // Go back to the feed and switch to the Keep Up With tab.
         let backButton = app.navigationBars.firstMatch.buttons.element(boundBy: 0)
         XCTAssertTrue(backButton.waitForExistence(timeout: TestConstants.shortTimeout))
         backButton.tap()
@@ -1634,7 +1634,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
 
         let feedPicker = app.segmentedControls["FeedTypePicker"]
         XCTAssertTrue(feedPicker.waitForExistence(timeout: TestConstants.shortTimeout))
-        let followingSegment = feedPicker.buttons["Following"]
+        let followingSegment = feedPicker.buttons["Keep Up With"]
         XCTAssertTrue(followingSegment.waitForExistence(timeout: TestConstants.shortTimeout))
         followingSegment.tap()
 

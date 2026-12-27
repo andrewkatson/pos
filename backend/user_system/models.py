@@ -26,6 +26,7 @@ from .constants import (
     PROFILE_IMAGE_STATUS_NONE,
     DEFAULT_STYLE_KEY,
     DEVICE_PLATFORM_CHOICES, MAX_DEVICE_TOKEN_LENGTH,
+    DEFAULT_UNCOMPRESSED_IMAGE_LIMIT,
 )
 
 logger = logging.getLogger(__name__)
@@ -246,6 +247,10 @@ class PositiveOnlySocialUser(AbstractUser):
     # exactly like the bio (rejected, never stored, when it is not positive).
     # Empty string means "no mood".
     mood = models.TextField(default="", blank=True)
+
+    # How many uncompressed post images this account may hold at once (issue
+    # #651). Per account so it can be raised for one member without a deploy.
+    uncompressed_image_limit = models.PositiveIntegerField(default=DEFAULT_UNCOMPRESSED_IMAGE_LIMIT)
 
     # Private account (issue #96). A private account's posts are visible only to
     # its approved followers (and itself), and following it takes a request the
@@ -525,6 +530,14 @@ class Post(models.Model):
     # decoded the image; stays null for text-only posts, or when encoding fails
     # (the clients then fall back to their existing plain placeholder).
     image_blurhash = models.TextField(null=True, blank=True, default=None)
+    # Whether the source image is the author's original rather than a re-encoded
+    # copy (issue #651). Holds one of the author's uncompressed_image_limit slots.
+    is_uncompressed = models.BooleanField(default=False)
+    # SHA-256 (hex) of the author's original photo with its metadata stripped,
+    # so the original can be recognized if it is uploaded later. Verified by us
+    # only when is_uncompressed; otherwise it is whatever the client claimed.
+    # Null for text posts, posts older than this, and older clients.
+    image_sha256 = models.CharField(max_length=64, null=True, blank=True, default=None)
     caption = models.TextField(null=True)
     # Whole-caption font choice and whole-tile background color (issue #318),
     # stored as curated allow-list keys (see ALLOWED_CAPTION_FONTS /

@@ -20,6 +20,9 @@ public enum ImageUploadError: Error, LocalizedError {
     /// still carry EXIF metadata such as GPS coordinates (issue #346).
     case imageProcessingFailed
 
+    /// An uncompressed photo is over the size the backend accepts (issue #651).
+    case tooLargeUncompressed(maxBytes: Int)
+
     public var errorDescription: String? {
         switch self {
         case .invalidUploadURL:
@@ -28,6 +31,8 @@ public enum ImageUploadError: Error, LocalizedError {
             return "The image upload was rejected with status code \(statusCode)."
         case .imageProcessingFailed:
             return "The image could not be processed for upload."
+        case .tooLargeUncompressed(let maxBytes):
+            return "This photo is larger than \(maxBytes / (1024 * 1024)) MB. Turn off “Keep uncompressed” to share it."
         }
     }
 }
@@ -48,12 +53,21 @@ final class S3Uploader {
     /// Compresses `data` to a JPEG and PUTs it to `uploadURL` (a presigned S3 URL).
     func upload(data: Data, to uploadURL: URL) async throws {
         let compressedData = try self.compressImage(data: data, maxSizeBytes: 10 * 1024 * 1024) // 10 MB
+        try await put(compressedData, to: uploadURL)
+    }
 
+    /// PUTs an already prepared, metadata-free JPEG as it is. Only pass what
+    /// `OriginalPhoto.jpeg` returned: picked bytes would leak their metadata.
+    func uploadOriginal(_ jpeg: Data, to uploadURL: URL) async throws {
+        try await put(jpeg, to: uploadURL)
+    }
+
+    private func put(_ jpeg: Data, to uploadURL: URL) async throws {
         var request = URLRequest(url: uploadURL)
         request.httpMethod = "PUT"
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
 
-        let (_, response) = try await URLSession.shared.upload(for: request, from: compressedData)
+        let (_, response) = try await URLSession.shared.upload(for: request, from: jpeg)
 
         guard let httpResponse = response as? HTTPURLResponse,
               (200..<300).contains(httpResponse.statusCode) else {

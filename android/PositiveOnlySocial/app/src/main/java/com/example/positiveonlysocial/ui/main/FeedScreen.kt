@@ -68,7 +68,8 @@ fun FeedScreen(
         // Which board the Top tab shows (issue #588). Held here so it survives
         // switching to another feed tab and back.
         var topBoard by rememberSaveable { mutableStateOf(TopBoard.POSTS) }
-        val tabs = listOf("For You", "Following", "Top")
+        // Not "Following": that is one of the groups inside this feed (issue #652).
+        val tabs = listOf("For You", "Keep Up With", "Top")
 
         Column(modifier = Modifier.fillMaxSize()) {
             TabRow(selectedTabIndex = selectedTab) {

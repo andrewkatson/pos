@@ -35,7 +35,7 @@ class ImageUploader {
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        // Uploads can be up to ~10MB on a slow cellular link.
+        // Uploads can be up to ~25MB on a slow cellular link.
         .writeTimeout(120, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
@@ -45,11 +45,47 @@ class ImageUploader {
      * Throws [ImageUploadException] if S3 rejects the upload.
      */
     suspend fun upload(data: ByteArray, uploadUrl: String) = withContext(Dispatchers.IO) {
-        val compressedData = compressImage(data, 10 * 1024 * 1024) // 10MB
+        put(compressImage(data, 10 * 1024 * 1024), uploadUrl) // 10MB
+    }
 
+    /**
+     * PUTs an already prepared, metadata-free JPEG as it is (issue #651). Only
+     * pass what [originalJpeg] returned: picked bytes would leak their metadata.
+     */
+    suspend fun uploadOriginal(jpeg: ByteArray, uploadUrl: String) = withContext(Dispatchers.IO) {
+        put(jpeg, uploadUrl)
+    }
+
+    /**
+     * The photo as the author has it, minus metadata (issue #651). A JPEG keeps
+     * its exact image data; any other format is converted at the best quality
+     * that fits [maxBytes], never dropping below what an ordinary upload roughly
+     * starts at, so the result can still exceed [maxBytes].
+     */
+    suspend fun originalJpeg(data: ByteArray, maxBytes: Long = Long.MAX_VALUE): ByteArray =
+        withContext(Dispatchers.Default) {
+            if (JpegMetadata.isJpeg(data)) return@withContext JpegMetadata.strip(data)
+            val decoded = BitmapFactory.decodeByteArray(data, 0, data.size)
+                ?: throw IllegalArgumentException("Failed to decode image data")
+            val bitmap = rotateImageIfRequired(data, decoded)
+            try {
+                var jpeg = ByteArray(0)
+                for (quality in listOf(100, 95, 90)) {
+                    val stream = ByteArrayOutputStream()
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, quality, stream)
+                    jpeg = stream.toByteArray()
+                    if (jpeg.size <= maxBytes) break
+                }
+                jpeg
+            } finally {
+                bitmap.recycle()
+            }
+        }
+
+    private fun put(jpeg: ByteArray, uploadUrl: String) {
         val request = Request.Builder()
             .url(uploadUrl)
-            .put(compressedData.toRequestBody(contentType.toMediaType()))
+            .put(jpeg.toRequestBody(contentType.toMediaType()))
             .build()
 
         httpClient.newCall(request).execute().use { response ->
@@ -72,6 +108,16 @@ class ImageUploader {
                 ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
                 ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
                 ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> {
+                    matrix.postRotate(90f)
+                    matrix.postScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_TRANSVERSE -> {
+                    matrix.postRotate(270f)
+                    matrix.postScale(-1f, 1f)
+                }
                 else -> return bitmap
             }
             val rotatedBitmap = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
