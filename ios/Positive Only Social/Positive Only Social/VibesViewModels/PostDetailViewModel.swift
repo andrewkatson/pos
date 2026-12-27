@@ -1080,15 +1080,16 @@ final class PostDetailViewModel: ObservableObject {
 
     /// While a replacement is being checked, asks now and then whether it is
     /// done. Gives up after two minutes; opening the post again shows the
-    /// outcome too.
+    /// outcome too. Keeps this object alive meanwhile: the author may be back in
+    /// a list, which has to show the new photo too, before the check is done.
     private func watchPhotoReplacement() {
         photoCheck?.cancel()
         guard photoReplacement?.isPending == true else { return }
-        photoCheck = Task { [weak self, photoCheckInterval] in
+        photoCheck = Task {
             for _ in 0..<24 {
                 try? await Task.sleep(for: photoCheckInterval)
-                guard !Task.isCancelled, let self else { return }
-                if await self.showCheckedPhoto() { return }
+                guard !Task.isCancelled else { return }
+                if await showCheckedPhoto() { return }
             }
         }
     }

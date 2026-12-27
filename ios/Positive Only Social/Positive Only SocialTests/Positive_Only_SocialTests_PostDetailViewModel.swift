@@ -902,6 +902,23 @@ struct Positive_Only_SocialTests_PostDetailViewModel {
         #expect(sut.photoReplacement == nil)
     }
 
+    @Test func testReplacePhoto_ListsHearOfItAfterThePageIsClosed() async throws {
+        let account = "replacePhotoClosed_account"
+        var sut: PostDetailViewModel?
+        let token, postID: String
+        (sut, token, postID) = try await setupPhotoPost(account: account)
+        let list = PostActionsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: account)
+        let rows = try await stubAPI.getPostsForUser(sessionManagementToken: token, username: "author", batch: 0)
+        let row = try #require(try JSONDecoder().decode([Post].self, from: rows).first)
+        stubAPI.nextImageReplacement = ImageReplacement(status: "pending", message: "Being checked")
+        try await sut?.replacePhoto(with: try original(), maxBytes: 1_000_000)
+
+        sut = nil
+        stubAPI.finishImageReplacement(postIdentifier: postID, as: nil)
+        for _ in 0..<100 where !list.photo(for: row).isUncompressed { try await Task.sleep(for: .milliseconds(30)) }
+        #expect(list.photo(for: row).isUncompressed)
+    }
+
     @Test func testReplacePhoto_LoadSentBeforeTheSwapNeitherHidesNorUndoesIt() async throws {
         let (sut, _, postID) = try await setupPhotoPost(account: "replacePhotoStaleLoad_account")
         let pending = ImageReplacement(status: "pending", message: "Being checked")

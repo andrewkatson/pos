@@ -180,8 +180,9 @@ post, stores a `PostImageReplacement` and returns 202. A worker then:
   job, so a duplicate delivery does nothing.
 - `sweep_classifications` re-queues stuck replacements and clears old failures.
   The [sweeper](#post-image-cleanup) leaves pending images alone.
-- In the apps, lists that are already loaded show the new photo once the post's
-  page has shown it. The website reloads its lists when they are opened.
+- In the apps, lists that are already loaded show the new photo once the
+  app sees the check finish. It looks for two minutes after the swap is sent,
+  even if the post's page is closed, and when that page is opened. The website reloads its lists when they are opened.
 
 Because a matching hash is trusted for step 1, an author with a modified client
 could swap in a *different* photo by claiming its hash when first posting. It

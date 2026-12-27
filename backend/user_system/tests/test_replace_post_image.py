@@ -12,7 +12,8 @@ from .. import s3, tasks
 from ..classifiers.classifier_constants import REASON_PHRASES
 from ..classifiers.classifier_utils import API_CLAUDE, ClassificationResult
 from ..constants import (
-    CLASSIFICATION_MAX_ATTEMPTS, Fields, HIDDEN_REASON_CLASSIFIER, HIDDEN_REASON_PENDING_CLASSIFICATION,
+    CLASSIFICATION_MAX_ATTEMPTS, Fields, HIDDEN_REASON_CLASSIFIER, HIDDEN_REASON_CLASSIFIER_FINAL,
+    HIDDEN_REASON_PENDING_CLASSIFICATION,
     IMAGE_REPLACEMENT_DIFFERENT, IMAGE_REPLACEMENT_FAILED, IMAGE_REPLACEMENT_PENDING, IMAGE_REPLACEMENT_REJECTED,
     REVIEW_STATUS_CLEARED, REVIEW_STATUS_DISMISSED, REVIEW_STATUS_ESCALATED, REVIEW_STATUS_HIDDEN,
     REVIEW_STATUS_PENDING,
@@ -327,6 +328,16 @@ class ReplacePostImageTests(PositiveOnlySocialTestCase):
                 self.assertRefused(self.replace(), "can't be changed", 409)
         ModerationReview.objects.filter(pk=review.pk).update(status=REVIEW_STATUS_CLEARED)
         self.assertEqual(self.replace().status_code, 202)
+
+    def test_slots_are_counted_in_one_query(self):
+        """Two would miss a swap that finishes between them."""
+        self.make_post_row(is_uncompressed=True)
+        self.make_post_row(is_uncompressed=True, hidden=True, hidden_reason=HIDDEN_REASON_CLASSIFIER_FINAL)
+        PostImageReplacement.objects.create(post=self.post, image_sha256='a' * 64)
+        PostImageReplacement.objects.create(
+            post=self.make_post_row(), image_sha256='a' * 64, status=IMAGE_REPLACEMENT_FAILED)
+        with self.assertNumQueries(1):
+            self.assertEqual(uncompressed_images_used(self.user), 2)
 
     def test_full_account_is_refused(self):
         self.user.uncompressed_image_limit = 1

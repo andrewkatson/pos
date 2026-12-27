@@ -27,7 +27,11 @@ import com.example.positiveonlysocial.data.model.SetCommentsDisabledResponse
 import com.example.positiveonlysocial.data.model.UserSession
 import java.util.Date
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import androidx.lifecycle.viewModelScope
+import com.example.positiveonlysocial.util.PostEvents
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -508,6 +512,24 @@ class PostDetailViewModelTest {
         assertEquals(true, own.postDetail.value?.isUncompressed)
         assertNull(own.postDetail.value?.imageReplacement)
         assertFalse(own.canReplacePhoto())
+    }
+
+    @Test
+    fun `lists hear of a swap that finishes after the page is closed (#651)`() = runTest {
+        val own = openReplaceDialog()
+        whenever(api.replacePostImage(any(), any(), any()))
+            .thenReturn(Response.success(ReplacePostImageResponse(checking)))
+        own.replacePhoto { byteArrayOf(9) }
+        own.awaitReplacement()
+        val announced = mutableListOf<Post>()
+        val listening = launch(mainDispatcherRule.testDispatcher) { PostEvents.uncompressedPhotos.collect { announced += it } }
+
+        own.viewModelScope.cancel()
+        serverHas(ownPhoto(isUncompressed = true))
+        mainDispatcherRule.testDispatcher.scheduler.advanceTimeBy(PHOTO_CHECK_INTERVAL_MS + 1)
+
+        assertEquals(listOf(ownPhoto(isUncompressed = true)), announced)
+        listening.cancel()
     }
 
     @Test

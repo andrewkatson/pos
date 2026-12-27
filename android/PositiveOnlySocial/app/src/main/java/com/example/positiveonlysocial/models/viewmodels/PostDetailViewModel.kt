@@ -15,6 +15,7 @@ import com.example.positiveonlysocial.util.withSavedAudience
 import com.example.positiveonlysocial.util.parseBackendDate
 import com.example.positiveonlysocial.util.savedEditIsNewer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -1083,11 +1084,12 @@ class PostDetailViewModel(
     }
 
     /** While a replacement is being checked, asks now and then whether it is
-     * done. */
+     * done, for two minutes at most. Outlives this screen: the author may be
+     * back in a list, which has to show the new photo too, before that. */
     private fun watchPhotoReplacement() {
         photoCheck?.cancel()
         if (_postDetail.value?.imageReplacement?.isPending != true) return
-        photoCheck = viewModelScope.launch {
+        photoCheck = CoroutineScope(Dispatchers.Main.immediate).launch {
             repeat(MAX_PHOTO_CHECKS) {
                 delay(PHOTO_CHECK_INTERVAL_MS)
                 if (showCheckedPhoto()) return@launch

@@ -19,6 +19,7 @@ import uuid
 
 from botocore.config import Config
 from django.conf import settings
+from django.db.models import Q
 from PIL import Image
 
 from .constants import (
@@ -27,7 +28,6 @@ from .constants import (
     REVIEW_STATUS_ESCALATED, REVIEW_STATUS_PENDING, TERMINAL_REVIEW_STATUSES,
 )
 from .image_metadata import canonicalize_jpeg
-from .models import PostImageReplacement
 from .photo_similarity import is_same_photo
 from .s3 import UPLOAD_CONTENT_TYPE, _s3_client, image_url_to_key
 
@@ -60,11 +60,13 @@ def is_valid_sha256(value):
 def uncompressed_images_used(user):
     """How many slots `user` is holding. A finally rejected post keeps its row
     as a tombstone but its image is deleted, so it holds none. An original
-    waiting to replace a post's photo holds one already."""
-    return (user.post_set.filter(is_uncompressed=True).exclude(
-                hidden_reason=HIDDEN_REASON_CLASSIFIER_FINAL).count()
-            + PostImageReplacement.objects.filter(
-                post__author=user, status=IMAGE_REPLACEMENT_PENDING).count())
+    waiting to replace a post's photo holds one already.
+
+    One query, so a swap finishing meanwhile, which moves its slot from the
+    replacement to the post, can't be counted as neither."""
+    return user.post_set.filter(
+        Q(is_uncompressed=True) & ~Q(hidden_reason=HIDDEN_REASON_CLASSIFIER_FINAL)
+        | Q(image_replacement__status=IMAGE_REPLACEMENT_PENDING)).count()
 
 
 def has_free_slot(user):
