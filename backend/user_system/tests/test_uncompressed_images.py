@@ -3,6 +3,8 @@ import hashlib
 import io
 import os
 import socket
+import threading
+import time
 from unittest.mock import MagicMock, patch
 
 from botocore.config import Config
@@ -22,7 +24,7 @@ from ..constants import (
 from ..image_metadata import canonicalize_jpeg
 from ..models import Post
 from ..uncompressed_images import (
-    _REQUEST_S3_CONFIG, UncompressedImageError, _server_only_key, store_compressed_upload,
+    _REQUEST_S3_CONFIG, _REQUEST_S3_SECONDS, UncompressedImageError, _server_only_key, store_compressed_upload,
 )
 from ..views import get_user_with_username
 
@@ -255,9 +257,65 @@ class StalledStorageTests(SimpleTestCase):
             with self.assertRaises(TimeoutError):
                 server.accept()  # no second attempt
 
-    def test_worst_case_fits_the_worker_timeout(self):
-        config = _REQUEST_S3_CONFIG
-        self.assertLess(2 * config.connect_timeout + 3 * config.read_timeout, 30)
+    @patch.dict(os.environ, {'AWS_ACCESS_KEY_ID': 'k', 'AWS_SECRET_ACCESS_KEY': 's'})
+    def test_download_that_keeps_trickling_is_given_up_on(self):
+        """Each byte comes well within the read timeout, so only the deadline ends it."""
+        stop = threading.Event()
+
+        def trickle(server):
+            connection = server.accept()[0]
+            with connection:
+                connection.recv(65536)
+                connection.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n')
+                while not stop.wait(0.05):
+                    connection.sendall(b'x')
+
+        with socket.create_server(('127.0.0.1', 0)) as server:
+            server.settimeout(5)
+            sender = threading.Thread(target=trickle, args=(server,), daemon=True)
+            sender.start()
+            started = time.monotonic()
+            try:
+                with patch.dict(os.environ, {'AWS_ENDPOINT_URL_S3': f'http://127.0.0.1:{server.getsockname()[1]}'}), \
+                        patch('user_system.uncompressed_images._REQUEST_S3_SECONDS', 1), \
+                        override_settings(AWS_STORAGE_BUCKET_NAME='test-bucket'), \
+                        self.assertRaises(UncompressedImageError) as raised:
+                    store_compressed_upload('https://test-bucket.s3.amazonaws.com/u/a.jpeg')
+                elapsed = time.monotonic() - started
+                self.assertTrue(sender.is_alive())  # it was still sending
+            finally:
+                stop.set()
+                sender.join(5)
+        self.assertEqual(raised.exception.status, 503)
+        self.assertLess(elapsed, 5)
+
+    def test_fetching_and_storing_share_one_deadline(self):
+        s3 = s3_holding(make_jpeg())
+        release = threading.Event()
+        self.addCleanup(release.set)
+        s3.put_object.side_effect = lambda **_: release.wait(10)
+        with patch(S3_CLIENT, return_value=s3), \
+                patch('user_system.uncompressed_images._REQUEST_S3_SECONDS', 0.5), \
+                self.assertRaises(UncompressedImageError) as raised:
+            store_compressed_upload('https://test-bucket.s3.amazonaws.com/u/a.jpeg')
+        self.assertEqual(raised.exception.status, 503)
+
+    def test_nothing_is_stored_once_the_deadline_has_passed(self):
+        s3 = s3_holding(make_jpeg())
+
+        def slow_check(data, key):
+            time.sleep(0.6)
+            return data
+
+        with patch(S3_CLIENT, return_value=s3), \
+                patch('user_system.uncompressed_images._REQUEST_S3_SECONDS', 0.5), \
+                patch('user_system.uncompressed_images._without_metadata', slow_check), \
+                self.assertRaises(UncompressedImageError):
+            store_compressed_upload('https://test-bucket.s3.amazonaws.com/u/a.jpeg')
+        s3.put_object.assert_not_called()
+
+    def test_deadline_fits_the_worker_timeout(self):
+        self.assertLessEqual(_REQUEST_S3_SECONDS, 25)
 
 
 class ServerOnlyKeyTests(SimpleTestCase):

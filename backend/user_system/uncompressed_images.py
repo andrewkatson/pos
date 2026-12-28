@@ -15,7 +15,10 @@ import hashlib
 import io
 import logging
 import re
+import threading
+import time
 import uuid
+from concurrent.futures import Future
 
 from botocore.config import Config
 from django.conf import settings
@@ -36,8 +39,9 @@ logger = logging.getLogger(__name__)
 _SHA256_PATTERN = re.compile(r'[0-9a-f]{64}')
 _MB = 1024 * 1024
 # These calls run inside a request, and gunicorn kills a worker (one of three)
-# after 30 seconds. A stalled S3 can cost a connect, a wait for the headers and a
-# wait for the body, then a connect and a wait for the PUT: 22 seconds in all.
+# after 30 seconds. The timeouts below only catch an S3 that goes quiet, not one
+# that keeps trickling, so the request as a whole has a deadline too.
+_REQUEST_S3_SECONDS = 20
 _REQUEST_S3_CONFIG = Config(connect_timeout=2, read_timeout=6, retries={'total_max_attempts': 1})
 _WORKER_S3_CONFIG = Config(connect_timeout=5, read_timeout=10, retries={'max_attempts': 2})
 _NOT_A_JPEG = "The uploaded photo is not a valid JPEG."
@@ -105,16 +109,47 @@ def _server_only_key(uploaded_key):
     return f"{uploaded_key.partition('/')[0]}/{uuid.uuid4()}.jpeg"
 
 
-def _fetch_upload(client, key, max_bytes, too_large_message):
-    try:
+def _request_deadline():
+    return time.monotonic() + _REQUEST_S3_SECONDS
+
+
+def _by(deadline, call):
+    """The result of `call()`, or TimeoutError once `deadline` has passed.
+
+    It runs in a thread because a slow transfer can't be interrupted. One that
+    is given up on may still finish; an object it stores that way belongs to no
+    post, so cleanup_orphan_images removes it.
+    """
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError
+    future = Future()
+
+    def run():
+        try:
+            future.set_result(call())
+        except BaseException as error:
+            future.set_exception(error)
+
+    # Not an executor: a worker shutting down would wait for its threads.
+    threading.Thread(target=run, daemon=True).start()
+    return future.result(timeout=remaining)
+
+
+def _fetch_upload(client, key, max_bytes, too_large_message, deadline):
+    def fetch():
         response = client.get_object(Bucket=settings.AWS_STORAGE_BUCKET_NAME, Key=key)
         # Never pull an oversized object into memory just to refuse it.
-        if response['ContentLength'] <= max_bytes:
-            return response['Body'].read()
+        return response['Body'].read() if response['ContentLength'] <= max_bytes else None
+
+    try:
+        data = _by(deadline, fetch)
     except Exception:
         logger.exception("Could not fetch the upload for key=%s", key)
         raise UncompressedImageError(_TRY_AGAIN, status=503)
-    raise UncompressedImageError(too_large_message)
+    if data is None:
+        raise UncompressedImageError(too_large_message)
+    return data
 
 
 def _without_metadata(data, key):
@@ -128,7 +163,7 @@ def _without_metadata(data, key):
         raise UncompressedImageError(_NOT_A_JPEG)
 
 
-def _store_checked_copy(client, image_url, key, data):
+def _store_checked_copy(client, image_url, key, data, deadline):
     """Store `data`, the checked bytes of the upload at `key`, as a new object
     and return its URL.
 
@@ -140,8 +175,8 @@ def _store_checked_copy(client, image_url, key, data):
     try:
         # Not copy_object: that raises a different S3 event from an upload, and
         # the compression Lambda has to run for this object too.
-        client.put_object(Bucket=settings.AWS_STORAGE_BUCKET_NAME, Key=stored_key, Body=data,
-                          ContentType=UPLOAD_CONTENT_TYPE)
+        _by(deadline, lambda: client.put_object(
+            Bucket=settings.AWS_STORAGE_BUCKET_NAME, Key=stored_key, Body=data, ContentType=UPLOAD_CONTENT_TYPE))
     except Exception:
         logger.exception("Could not store the checked copy of key=%s", key)
         raise UncompressedImageError(_TRY_AGAIN, status=503)
@@ -157,9 +192,10 @@ def store_verified_upload(image_url, claimed_sha256=None):
     client = _s3_client(_REQUEST_S3_CONFIG)
     if client is None:
         raise UncompressedImageError(_TRY_AGAIN, status=503)
+    deadline = _request_deadline()
     key = image_url_to_key(image_url)
     data = _fetch_upload(client, key, MAX_UNCOMPRESSED_IMAGE_BYTES,
-                         f"Uncompressed photos can be at most {MAX_UNCOMPRESSED_IMAGE_BYTES // _MB} MB.")
+                         f"Uncompressed photos can be at most {MAX_UNCOMPRESSED_IMAGE_BYTES // _MB} MB.", deadline)
     if claimed_sha256 is not None and hashlib.sha256(data).hexdigest() != claimed_sha256:
         raise UncompressedImageError("The photo did not upload correctly. Please try again.")
 
@@ -184,7 +220,7 @@ def store_verified_upload(image_url, claimed_sha256=None):
         logger.warning("Uncompressed upload has damaged pixel data: key=%s", key, exc_info=True)
         raise UncompressedImageError("The uploaded photo is damaged.")
 
-    return _store_checked_copy(client, image_url, key, canonical), hashlib.sha256(canonical).hexdigest()
+    return _store_checked_copy(client, image_url, key, canonical, deadline), hashlib.sha256(canonical).hexdigest()
 
 
 def store_compressed_upload(image_url):
@@ -199,6 +235,7 @@ def store_compressed_upload(image_url):
         # Only without AWS credentials (local development and tests), when no
         # upload URL can have been signed either.
         return image_url
+    deadline = _request_deadline()
     key = image_url_to_key(image_url)
-    data = _fetch_upload(client, key, MAX_COMPRESSED_IMAGE_BYTES, "The photo is too large.")
-    return _store_checked_copy(client, image_url, key, _without_metadata(data, key))
+    data = _fetch_upload(client, key, MAX_COMPRESSED_IMAGE_BYTES, "The photo is too large.", deadline)
+    return _store_checked_copy(client, image_url, key, _without_metadata(data, key), deadline)
