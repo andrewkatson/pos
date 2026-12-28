@@ -15,6 +15,7 @@ import com.example.positiveonlysocial.util.UsernameChange
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -162,13 +163,31 @@ class AuthenticationManagerTest {
         whenever(keychain.delete(any(), any())).thenThrow(IllegalStateException("keystore is unreadable"))
         val manager = AuthenticationManager(keychain)
         manager.login(session)
+
+        assertDropsWaitingSaves { manager.logout() }
+    }
+
+    @Test
+    fun `a login that can't be stored drops audience saves still waiting (#650)`() = runTest {
+        val keychain = mock<KeychainHelperProtocol>()
+        val manager = AuthenticationManager(keychain)
+        manager.login(session)
+        whenever(keychain.save(any<UserSession>(), any(), any())).thenThrow(IllegalStateException("keystore is unreadable"))
+
+        // The same session, as when a rename updates it.
+        assertDropsWaitingSaves { runCatching { manager.login(session) } }
+        assertFalse(manager.isLoggedIn.value)
+    }
+
+    /** [endSession] runs while one save is being sent and another waits for it. */
+    private suspend fun TestScope.assertDropsWaitingSaves(endSession: suspend () -> Unit) {
         val respond = CompletableDeferred<Unit>()
         val ran = mutableListOf<String>()
-        launch { AudienceSaves.inOrder("logoutPost", { ran += "first dropped" }) { respond.await(); ran += "first" } }
-        launch { AudienceSaves.inOrder("logoutPost", { ran += "second dropped" }) { ran += "second" } }
+        launch { AudienceSaves.inOrder("signOutPost", { ran += "first dropped" }) { respond.await(); ran += "first" } }
+        launch { AudienceSaves.inOrder("signOutPost", { ran += "second dropped" }) { ran += "second" } }
         runCurrent()
 
-        manager.logout()
+        endSession()
         respond.complete(Unit)
         runCurrent()
 

@@ -206,6 +206,7 @@ class AuthenticationManager(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to save session", e)
+                AudienceSaves.dropWaiting()
                 _session.value = null
                 _isLoggedIn.value = false
                 throw SessionPersistenceException(e)
