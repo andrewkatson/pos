@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router'
 import { vi, beforeEach, afterEach, test, expect } from 'vitest'
+import { recordAudience } from '../utils/audienceSaves'
 import PostDetailPage from './PostDetailPage'
 import type { Comment, PostDetails } from '../api/types'
 import { USERNAME_CHANGED_EVENT } from '../api/sessionEvents'
@@ -1206,6 +1207,74 @@ test('your own comment: audience can change even with comments turned off (#650)
   await userEvent.click(screen.getByRole('button', { name: 'Save' }))
 
   expect(mockSetCommentAudience).toHaveBeenCalledWith('p1', 't1', 'c1', 'friends')
+  expect(await screen.findByLabelText('Visible to friends and family')).toBeInTheDocument()
+})
+
+test('a comment read after a save finished keeps its newer audience (#650)', async () => {
+  localStorage.setItem('username', 'bob')
+  let finishPost: (value: typeof post) => void = () => {}
+  mockGetDetails.mockReturnValue(new Promise(resolve => (finishPost = resolve)))
+  mockGetThreadRefs.mockResolvedValue([{ comment_thread_identifier: 't1' }])
+  // Made public again on another device before this page asks for it.
+  mockGetThreadComments.mockResolvedValue([{ ...comment, audience: 'public' }])
+  renderDetail()
+  recordAudience('c1', 'family')
+  finishPost(post)
+
+  await screen.findByText('love this')
+  expect(screen.getByLabelText('Visible to anyone')).toBeInTheDocument()
+})
+
+test('a comment that shifts onto the next page is shown once, with the saved audience (#650)', async () => {
+  localStorage.setItem('username', 'bob')
+  mockGetThreadRefs.mockResolvedValue([{ comment_thread_identifier: 't1' }])
+  const others = Array.from({ length: 29 }, (_, i) => ({
+    ...comment,
+    comment_identifier: `other${i}`,
+    author_username: 'cy',
+    body: `other ${i}`,
+  }))
+  mockGetThreadComments.mockImplementation(async (_thread, batch) => {
+    if (batch > 0) return [{ ...comment, audience: 'family' }]
+    // Saved once this page has been read, before the next is asked for.
+    recordAudience('c1', 'family')
+    return [{ ...comment, audience: 'public' }, ...others]
+  })
+  renderDetail()
+
+  expect(await screen.findAllByText('love this')).toHaveLength(1)
+  expect(screen.getByLabelText('Visible to family only')).toBeInTheDocument()
+})
+
+test('audiences saved after their screen closed reach the reopened one (#650)', async () => {
+  localStorage.setItem('username', 'bob')
+  mockGetDetails.mockResolvedValue({ ...post, author_username: 'bob', audience: 'family' })
+  mockGetThreadRefs.mockResolvedValue([{ comment_thread_identifier: 't1' }])
+  mockGetThreadComments.mockResolvedValue([{ ...comment, audience: 'family' }])
+  let finishPost: (saved: { audience: 'public' }) => void = () => {}
+  let finishComment: (saved: { audience: 'friends' }) => void = () => {}
+  mockSetPostAudience.mockReturnValue(new Promise(resolve => (finishPost = resolve)))
+  mockSetCommentAudience.mockReturnValue(new Promise(resolve => (finishComment = resolve)))
+  const closed = renderDetail()
+  await screen.findByText('love this')
+  for (const [menu, audience] of [
+    ['Post options', 'public'],
+    ['Options for comment by bob', 'friends'],
+  ]) {
+    await userEvent.click(screen.getByRole('button', { name: menu }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
+    await userEvent.selectOptions(screen.getByLabelText('Who can see this?'), audience)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  }
+  closed.unmount()
+
+  renderDetail()
+  await screen.findByText('love this')
+  expect(screen.getAllByLabelText('Visible to family only')).toHaveLength(2)
+
+  finishPost({ audience: 'public' })
+  finishComment({ audience: 'friends' })
+  expect(await screen.findByLabelText('Visible to anyone')).toBeInTheDocument()
   expect(await screen.findByLabelText('Visible to friends and family')).toBeInTheDocument()
 })
 

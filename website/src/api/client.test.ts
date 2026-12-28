@@ -5,6 +5,7 @@ import {
   ApiClient,
   ApiError,
   SessionSupersededError,
+  UNCONFIRMED_MESSAGE,
   sanitizeErrorMessage,
 } from './client'
 
@@ -208,6 +209,43 @@ describe('friendly error messages', () => {
     await expect(client.getFeed(0)).rejects.toThrow(
       'You appear to be offline. Please check your connection and try again.',
     )
+  })
+})
+
+describe('audience saves (#650)', () => {
+  test('give up after a deadline, even while the body is being read, and say so', async () => {
+    const deadline = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+    const untilAborted = (signal: AbortSignal) =>
+      new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+    const fetchFn = vi
+      .fn()
+      .mockImplementationOnce((_url, init: RequestInit) => untilAborted(init.signal!))
+      .mockImplementationOnce(async (_url, init: RequestInit) => ({
+        ok: true,
+        text: () => untilAborted(init.signal!),
+      }))
+    const client = new ApiClient({ token: 'sometoken', fetchFn })
+
+    const saves = [
+      client.setPostAudience('p1', 'family'),
+      client.setCommentAudience('p1', 't1', 'c1', 'family'),
+    ].map(save => expect(save).rejects.toThrow(UNCONFIRMED_MESSAGE))
+    await vi.waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(2))
+    deadline.abort()
+    await Promise.all(saves)
+    timeout.mockRestore()
+  })
+
+  test('say so when the connection drops partway through the answer, not when offline', async () => {
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, text: () => Promise.reject(new TypeError('terminated')) })
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const client = new ApiClient({ token: 'sometoken', fetchFn })
+
+    await expect(client.setPostAudience('p1', 'family')).rejects.toThrow(UNCONFIRMED_MESSAGE)
+    await expect(client.setPostAudience('p1', 'family')).rejects.not.toThrow(UNCONFIRMED_MESSAGE)
   })
 })
 

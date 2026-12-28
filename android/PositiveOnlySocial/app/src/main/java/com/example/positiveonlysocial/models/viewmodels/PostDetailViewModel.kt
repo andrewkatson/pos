@@ -208,7 +208,25 @@ class PostDetailViewModel(
     }
 
     init {
+        // Audiences saved here or on another screen (issue #650), even one that
+        // has closed since: a save outlives the screen that sent it.
+        viewModelScope.launch {
+            PostEvents.audienceChanges.collect { (identifier, audience) -> showAudience(identifier, audience) }
+        }
         loadAllData()
+    }
+
+    private fun showAudience(identifier: String, audience: String) {
+        if (identifier == postIdentifier) {
+            _postDetail.value = _postDetail.value?.copy(audience = audience)
+            return
+        }
+        _commentThreads.value = _commentThreads.value.map { thread ->
+            if (thread.comments.none { it.id == identifier }) thread
+            else thread.copy(comments = thread.comments.map {
+                if (it.id == identifier) it.copy(audience = audience) else it
+            })
+        }
     }
 
     /** Switch the comment filter and reload. A no-op when unchanged so tapping
@@ -389,6 +407,9 @@ class PostDetailViewModel(
             val threadDtos = threadListResponse.body() ?: emptyList()
             val threadIdentifiers = threadDtos.map { it.threadIdentifier }
 
+            // When each comment was read: an audience save may finish between requests.
+            val commentMarks = mutableMapOf<String, Long>()
+
             // 3. Fetch all comments for *each* thread in parallel
             val loadedThreads = coroutineScope {
                 threadIdentifiers.map { threadId ->
@@ -404,6 +425,7 @@ class PostDetailViewModel(
                             // connection) keeps the pages already loaded;
                             // pull-to-refresh retries the rest. A failure on the
                             // first page still fails the load as before.
+                            val pageMark = AudienceSaves.mark()
                             val response = try {
                                 api.getCommentsForThread(token, threadId, commentBatch, category)
                             } catch (e: CancellationException) {
@@ -422,6 +444,7 @@ class PostDetailViewModel(
                             // shift onto the next page between requests; keep the
                             // first copy. The full-page check uses the raw page.
                             page.filterTo(comments) { seenIds.add(it.commentIdentifier) }
+                            page.forEach { commentMarks.getOrPut(it.commentIdentifier) { pageMark } }
                             if (page.size < COMMENT_BATCH_SIZE) break
                             commentBatch++
                         }
@@ -471,7 +494,7 @@ class PostDetailViewModel(
                 .map { thread ->
                     // Saved audiences (issue #650) go on last for the same reason.
                     thread.copy(comments = thread.comments.map {
-                        applySavedEdit(it).copy(audience = AudienceSaves.current(it.id, it.audience, audienceMark))
+                        applySavedEdit(it).copy(audience = AudienceSaves.current(it.id, it.audience, commentMarks[it.id] ?: audienceMark))
                     })
                 }
                 .sortedBy { it.comments.firstOrNull()?.createdDate }
@@ -1103,46 +1126,42 @@ class PostDetailViewModel(
      * really has would be the wrong way to be wrong.
      */
     fun setPostAudience(audience: PostAudience) = saveAudience(
-        request = { token -> api.setPostAudience(token, postIdentifier, SetAudienceRequest(audience.value)) },
-        apply = { saved ->
-            _postDetail.value = _postDetail.value?.copy(audience = saved)
-            PostEvents.audienceChanged(postIdentifier, saved)
-        }
+        identifier = postIdentifier,
+        request = { token -> api.setPostAudience(token, postIdentifier, SetAudienceRequest(audience.value)) }
     )
 
     /** The comment counterpart of [setPostAudience]. */
     fun setCommentAudience(comment: CommentViewData, audience: PostAudience) = saveAudience(
+        identifier = comment.id,
         request = { token ->
             api.setCommentAudience(token, postIdentifier, comment.threadId, comment.id, SetAudienceRequest(audience.value))
-        },
-        apply = { saved ->
-            AudienceSaves.record(comment.id, saved)
-            _commentThreads.value = _commentThreads.value.map { thread ->
-                if (thread.id != comment.threadId) thread
-                else thread.copy(comments = thread.comments.map {
-                    if (it.id == comment.id) it.copy(audience = saved) else it
-                })
-            }
         }
     )
 
     private fun saveAudience(
-        request: suspend (String) -> Response<SetAudienceResponse>,
-        apply: (String) -> Unit
+        identifier: String,
+        request: suspend (String) -> Response<SetAudienceResponse>
     ) {
         viewModelScope.launch {
             try {
+                val queuedIn = AudienceSaves.currentSession()
                 val userSession = keychainHelper.load(UserSession::class.java, service, account)
                 if (userSession == null) {
                     _alertMessage.value = "Not logged in."
                     return@launch
                 }
-                val response = request(userSession.sessionToken)
-                val saved = response.body()
-                if (response.isSuccessful && saved != null) {
-                    apply(saved.audience)
-                } else {
-                    _alertMessage.value = ApiErrors.messageFor(response, fallback = "Failed to change the audience. Please try again.")
+                AudienceSaves.inOrder(
+                    identifier,
+                    queuedIn,
+                    onDropped = { _alertMessage.value = "This change wasn't sent because your session ended." }
+                ) {
+                    val response = request(userSession.sessionToken)
+                    val saved = response.body()
+                    if (response.isSuccessful && saved != null) {
+                        PostEvents.audienceChanged(identifier, saved.audience)
+                    } else {
+                        _alertMessage.value = ApiErrors.messageFor(response, fallback = "Failed to change the audience. Please try again.")
+                    }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to change audience", e)

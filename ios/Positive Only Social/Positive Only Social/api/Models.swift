@@ -460,6 +460,32 @@ struct SavedAudience: Equatable {
     /// Whether this save finished after a read noted `mark`. If not, the read
     /// is newer and may carry a later change made elsewhere.
     func isNewer(thanReadAt mark: Int) -> Bool { sequence > mark }
+
+    /// The latest save of each post or comment changed this session, by id.
+    private static var saves: [String: Task<Void, Never>] = [:]
+
+    /// Tokens of the sessions that ended while the app was running. Kept in
+    /// memory: deleting one from the Keychain and revoking it on the server can
+    /// both fail, and a save still waiting must not be sent regardless.
+    private static var endedSessions: Set<String> = []
+
+    /// Call when a session ends.
+    static func endSession(_ token: String) { endedSessions.insert(token) }
+
+    static func hasEnded(session token: String) -> Bool { endedSessions.contains(token) }
+
+    /// Runs `save`, the whole of an audience save, once any earlier one for the
+    /// same post or comment has finished, from whichever screen it came.
+    /// Overlapping saves could reach the server in one order and answer in
+    /// another, leaving a badge that shows a narrower audience than the item
+    /// really has.
+    static func inOrder(_ identifier: String, _ save: @escaping @MainActor () async -> Void) {
+        let previous = saves[identifier]
+        saves[identifier] = Task {
+            await previous?.value
+            await save()
+        }
+    }
 }
 
 extension Array where Element == Post {
@@ -1272,6 +1298,8 @@ struct CommentViewData: Identifiable, Equatable {
     /// When it was last edited, as the server sent it (issue #462) — what a
     /// reload is compared against before it may replace an edit saved here.
     var editedTime: String? = nil
+    /// When it was read, relative to audience saves (see `SavedAudience.mark`).
+    var audienceMark: Int = 0
 }
 
 // A struct representing a full thread, which is just a list of comments

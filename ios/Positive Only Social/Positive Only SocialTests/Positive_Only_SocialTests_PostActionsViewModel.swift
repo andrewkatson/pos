@@ -468,6 +468,68 @@ struct Positive_Only_SocialTests_PostActionsViewModel {
         #expect(sut.audience(for: readBefore) == PostAudience.family.rawValue, "An older read still can't undo the save")
     }
 
+    @Test func testSetAudience_SecondChangeWaitsForTheFirst() async throws {
+        let account = "audienceInOrder_account"
+        let token = try await setupLoggedInUser(username: "audienceOrderer", account: account)
+        _ = try await stubAPI.makePost(sessionManagementToken: token, imageURL: "img/1", caption: "Mine")
+        func fetch() async throws -> Post {
+            let data = try await stubAPI.getPostsForUser(sessionManagementToken: token, username: "audienceOrderer", batch: 0)
+            return try unwrap(try JSONDecoder().decode([Post].self, from: data).first, "the user's own post")
+        }
+        let post = try await fetch()
+        let center = NotificationCenter()
+        let sut = PostActionsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: account, notificationCenter: center)
+        let otherList = PostActionsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: account, notificationCenter: center)
+        // Sent together, the slow first save would land last.
+        stubAPI.beforeSetPostAudience = { audience in
+            if audience == "family" { try? await Task.sleep(for: .milliseconds(300)) }
+        }
+
+        sut.setAudience(post, to: .family)
+        otherList.setAudience(post, to: .friends)
+        for _ in 0..<50 where sut.audience(for: post) != PostAudience.friends.rawValue {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await Task.sleep(for: .milliseconds(500))
+
+        #expect(sut.audience(for: post) == PostAudience.friends.rawValue)
+        #expect(try await fetch().audience == PostAudience.friends.rawValue)
+    }
+
+    @Test func testSetAudience_StillWaitingWhenTheSessionChanges_IsNeverSent() async throws {
+        let account = "audienceSessionEnds_account"
+        let token = try await setupLoggedInUser(username: "audienceLeaver", account: account)
+        _ = try await stubAPI.makePost(sessionManagementToken: token, imageURL: "img/1", caption: "Mine")
+        func fetch() async throws -> Post {
+            let data = try await stubAPI.getPostsForUser(sessionManagementToken: token, username: "audienceLeaver", batch: 0)
+            return try unwrap(try JSONDecoder().decode([Post].self, from: data).first, "the user's own post")
+        }
+        let post = try await fetch()
+        let sut = PostActionsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: account)
+        // Holds the first save until the session has changed.
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let (held, isHeld) = AsyncStream<Void>.makeStream()
+        stubAPI.beforeSetPostAudience = { _ in
+            isHeld.finish()
+            for await _ in gate {}
+        }
+
+        sut.setAudience(post, to: .family)
+        sut.setAudience(post, to: .friends)
+        for await _ in held {}
+        // The list's own copy of the session stays, as if it couldn't be deleted.
+        let auth = AuthenticationManager(shouldAutoLogin: false, keychainHelper: MockKeychainHelper(), notificationCenter: NotificationCenter())
+        auth.login(with: UserSession(sessionToken: token, username: "audienceLeaver", userId: "1", isIdentityVerified: false))
+        auth.logout()
+        release.finish()
+        for _ in 0..<50 where sut.alertMessage == nil {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+
+        #expect(sut.alertMessage != nil)
+        #expect(try await fetch().audience == PostAudience.family.rawValue)
+    }
+
     @Test func testSetAudience_SomeoneElsesPost_DoesNothing() async throws {
         let account = "audienceOthersFromList_account"
         let authorToken = try await registerUserAndGetToken(username: "audienceAuthor")

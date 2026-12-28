@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { PostAudience } from '../api/types'
 import { audienceOptions } from './audienceOptions'
+import Modal from './Modal'
 
 interface ChangeAudienceDialogProps {
   kind: 'post' | 'comment'
@@ -23,33 +24,30 @@ export default function ChangeAudienceDialog({
 }: ChangeAudienceDialogProps) {
   const [selected, setSelected] = useState(audience)
   return (
-    <div className="modal-overlay">
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Change audience">
-        <h2 className="modal__title">Change Audience</h2>
-        <label className="composer-audience">
-          Who can see this?
-          <select
-            className="select-input"
-            autoFocus
-            value={selected}
-            onChange={e => setSelected(e.target.value as PostAudience)}
-          >
-            {audienceOptions(kind).map(opt => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="modal__actions">
-          <button type="button" className="modal__cancel" onClick={onCancel}>
-            Cancel
-          </button>
-          <button type="button" className="modal__confirm" onClick={() => onSave(selected)}>
-            Save
-          </button>
-        </div>
+    <Modal title="Change Audience">
+      <label className="composer-audience">
+        Who can see this?
+        <select
+          className="select-input"
+          autoFocus
+          value={selected}
+          onChange={e => setSelected(e.target.value as PostAudience)}
+        >
+          {audienceOptions(kind).map(opt => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="modal__actions">
+        <button type="button" className="modal__cancel" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="button" className="modal__confirm" onClick={() => onSave(selected)}>
+          Save
+        </button>
       </div>
-    </div>
+    </Modal>
   )
 }

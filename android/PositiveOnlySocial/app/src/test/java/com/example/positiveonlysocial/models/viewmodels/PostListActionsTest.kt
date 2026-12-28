@@ -13,6 +13,7 @@ import com.example.positiveonlysocial.data.model.ReportRequest
 import com.example.positiveonlysocial.data.model.SetCommentsDisabledResponse
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import com.example.positiveonlysocial.util.AudienceSaves
 import com.example.positiveonlysocial.util.PostEvents
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -416,6 +417,62 @@ class PostListActionsTest {
         viewModel.refreshFeed()
         advanceUntilIdle()
         assertEquals("public", postWithId("2").audience)
+    }
+
+    @Test
+    fun `a second audience change waits for the first (#650)`() = runTest {
+        loadFeed()
+        val respond = CompletableDeferred<Unit>()
+        whenever(api.setPostAudience("token123", "2", SetAudienceRequest("family"))).doSuspendableAnswer {
+            respond.await()
+            Response.success(SetAudienceResponse("family"))
+        }
+        whenever(api.setPostAudience("token123", "2", SetAudienceRequest("public")))
+            .thenReturn(Response.success(SetAudienceResponse("public")))
+
+        actions.setAudience(ownPost, PostAudience.FAMILY)
+        actions.setAudience(ownPost, PostAudience.PUBLIC)
+        advanceUntilIdle()
+        verify(api, never()).setPostAudience("token123", "2", SetAudienceRequest("public"))
+
+        respond.complete(Unit)
+        advanceUntilIdle()
+        verify(api).setPostAudience("token123", "2", SetAudienceRequest("public"))
+        assertEquals("public", postWithId("2").audience)
+    }
+
+    @Test
+    fun `an audience change still waiting when the session changes is never sent (#650)`() = runTest {
+        loadFeed()
+        val respond = CompletableDeferred<Unit>()
+        whenever(api.setPostAudience(any(), any(), any())).doSuspendableAnswer {
+            respond.await()
+            Response.success(SetAudienceResponse(it.getArgument<SetAudienceRequest>(2).audience))
+        }
+        actions.setAudience(ownPost, PostAudience.FAMILY)
+        actions.setAudience(ownPost, PostAudience.PUBLIC)
+
+        AudienceSaves.dropWaiting()
+        respond.complete(Unit)
+        advanceUntilIdle()
+
+        verify(api).setPostAudience("token123", "2", SetAudienceRequest("family"))
+        verify(api, never()).setPostAudience(any(), any(), eq(SetAudienceRequest("public")))
+        assertEquals("family", postWithId("2").audience)
+    }
+
+    @Test
+    fun `an audience change is not sent if the user signs out as its token is read (#650)`() = runTest {
+        loadFeed()
+        whenever(keychainHelper.load(eq(UserSession::class.java), any(), any())).thenAnswer {
+            AudienceSaves.dropWaiting()
+            mockUserSession
+        }
+
+        actions.setAudience(ownPost, PostAudience.FAMILY)
+        advanceUntilIdle()
+
+        verify(api, never()).setPostAudience(any(), any(), any())
     }
 
     @Test

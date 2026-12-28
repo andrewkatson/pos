@@ -371,8 +371,13 @@ final class PostActionsViewModel: ObservableObject {
     /// the post really has would be the wrong way to be wrong.
     func setAudience(_ post: Post, to audience: PostAudience) {
         guard state(for: post).isOwn else { return }
-        Task {
-            guard let token = loadToken(for: "change audience") else { return }
+        guard let token = loadToken(for: "change audience") else { return }
+        SavedAudience.inOrder(post.id) { [self] in
+            // Signing in again must not carry out a choice still waiting.
+            guard !SavedAudience.hasEnded(session: token) else {
+                alertMessage = "This change wasn't sent because your session ended."
+                return
+            }
             do {
                 let data = try await api.setPostAudience(sessionManagementToken: token, postIdentifier: post.id, audience: audience.rawValue)
                 let saved = SavedAudience(try JSONDecoder().decode(SetAudienceResponse.self, from: data).audience)

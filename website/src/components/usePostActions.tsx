@@ -1,9 +1,15 @@
-import { useState, type ReactNode } from 'react'
+import { useState, useSyncExternalStore, type ReactNode } from 'react'
 import { apiClient } from '../api/client'
 import type { FeedPost, PostAudience } from '../api/types'
 import { MAX_CAPTION_LENGTH } from '../auth/requirements'
 import { savedEditIsNewer } from '../utils/editedTime'
-import { currentAudience, savedAudience, type SavedAudience } from '../utils/audienceSaves'
+import {
+  audienceMark,
+  currentAudience,
+  onAudienceSaved,
+  recordAudience,
+  saveInOrder,
+} from '../utils/audienceSaves'
 import { postShareUrl, shareLink } from '../utils/shareLink'
 import AnchoredMenu, { AnchoredMenuItem } from './AnchoredMenu'
 import ChangeAudienceDialog from './ChangeAudienceDialog'
@@ -30,9 +36,6 @@ interface PostOverride {
   isReported?: boolean
   reportReason?: string | null
   commentsDisabled?: boolean
-  /** Who can see the post, as last changed from this menu (issue #650). Shown
-   * only over rows read before that save finished. */
-  audience?: SavedAudience
   /** The caption as last saved from the Edit dialog (issue #462), with the
    * edit time the server stamped on it. */
   caption?: string
@@ -114,7 +117,7 @@ export function usePostActions({
 }: UsePostActionsOptions): {
   stateFor: (post: FeedPost) => PostActionState
   /** The post as the list should render it, with a caption edited (issue #462)
-   * or audience changed (issue #650) from this menu applied over the fetched one. */
+   * or audience changed (issue #650) since applied over the fetched one. */
   withEdits: (post: FeedPost) => FeedPost
   toggleLike: (post: FeedPost) => void
   toggleSave: (post: FeedPost) => void
@@ -127,6 +130,8 @@ export function usePostActions({
 } {
   const [overrides, setOverrides] = useState<Record<string, PostOverride>>({})
   const [dialog, setDialog] = useState<Dialog | null>(null)
+  // Renders again whenever an audience is saved, here or on another screen.
+  useSyncExternalStore(onAudienceSaved, audienceMark)
   // Names this account gave up this session (issue #594): rows fetched before a
   // rename still carry them, and they are reserved for this account.
   const ownUsernames = useOwnUsernames()
@@ -154,13 +159,12 @@ export function usePostActions({
 
   function withEdits(post: FeedPost): FeedPost {
     const override = overrides[post.post_identifier]
-    if (!override) return post
-    const audience = currentAudience(override.audience, {
+    const audience = currentAudience(post.post_identifier, {
       audience: post.audience,
       mark: post.audience_mark ?? 0,
     })
     const shown = audience === post.audience ? post : { ...post, audience }
-    if (!overrideIsNewer(post, override)) return shown
+    if (!override || !overrideIsNewer(post, override)) return shown
     return {
       ...shown,
       caption: override.caption ?? post.caption,
@@ -309,8 +313,10 @@ export function usePostActions({
   async function submitAudience(post: FeedPost, audience: PostAudience) {
     setDialog(null)
     try {
-      const saved = await apiClient.setPostAudience(post.post_identifier, audience)
-      setOverride(post.post_identifier, { audience: savedAudience(saved.audience) })
+      const saved = await saveInOrder(post.post_identifier, () =>
+        apiClient.setPostAudience(post.post_identifier, audience),
+      )
+      recordAudience(post.post_identifier, saved.audience)
     } catch (err) {
       onError(messageFrom(err, 'Failed to change audience.'))
     }

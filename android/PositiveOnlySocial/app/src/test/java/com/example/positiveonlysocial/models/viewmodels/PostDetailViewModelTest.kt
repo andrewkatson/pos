@@ -28,8 +28,11 @@ import com.example.positiveonlysocial.data.model.UserSession
 import java.util.Date
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
 import androidx.lifecycle.viewModelScope
+import com.example.positiveonlysocial.util.AudienceSaves
 import com.example.positiveonlysocial.util.PostEvents
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -44,6 +47,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import kotlinx.coroutines.test.advanceUntilIdle
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
@@ -418,12 +422,20 @@ class PostDetailViewModelTest {
             Response.success(Post(postIdentifier, "url", "caption", "testuser", 1, audience = "public"))
         }
 
-        // Two overlapping loads, both sent before the saves.
+        val respondComments = kotlinx.coroutines.CompletableDeferred<Unit>()
+        whenever(api.getCommentsForThread("token123", "t1", 0, null)).doSuspendableAnswer {
+            respondComments.await()
+            Response.success(listOf(CommentDto("c1", "my comment", "testuser", "2024-01-01T00:00:00Z", "2024-01-01T00:00:00Z", 0)))
+        }
+
+        // Two overlapping loads, each request sent before the save it races.
         own.loadAllData()
         own.loadAllData()
         own.setPostAudience(PostAudience.FAMILY)
-        own.setCommentAudience(comment, PostAudience.FRIENDS)
         respond.complete(Unit)
+        advanceUntilIdle()
+        own.setCommentAudience(comment, PostAudience.FRIENDS)
+        respondComments.complete(Unit)
         advanceUntilIdle()
 
         assertEquals("family", own.postDetail.value?.audience)
@@ -433,6 +445,99 @@ class PostDetailViewModelTest {
         own.refresh()
         advanceUntilIdle()
         assertEquals("public", own.postDetail.value?.audience)
+    }
+
+    @Test
+    fun `audience changes of one post or comment are sent one at a time (#650)`() = runTest {
+        val own = ownPostViewModel()
+        val comment = own.commentThreads.value.single().comments.single()
+        val respond = kotlinx.coroutines.CompletableDeferred<Unit>()
+        whenever(api.setPostAudience(any(), any(), any())).doSuspendableAnswer {
+            respond.await()
+            Response.success(SetAudienceResponse(it.getArgument<SetAudienceRequest>(2).audience))
+        }
+        whenever(api.setCommentAudience(any(), any(), any(), any(), any())).doSuspendableAnswer {
+            respond.await()
+            Response.success(SetAudienceResponse(it.getArgument<SetAudienceRequest>(4).audience))
+        }
+
+        own.setPostAudience(PostAudience.FAMILY)
+        own.setPostAudience(PostAudience.PUBLIC)
+        own.setCommentAudience(comment, PostAudience.FAMILY)
+        own.setCommentAudience(comment, PostAudience.FRIENDS)
+        advanceUntilIdle()
+        verify(api, never()).setPostAudience("token123", postIdentifier, SetAudienceRequest("public"))
+        verify(api, never()).setCommentAudience("token123", postIdentifier, "t1", "c1", SetAudienceRequest("friends"))
+
+        respond.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("public", own.postDetail.value?.audience)
+        assertEquals("friends", own.commentThreads.value.single().comments.single().audience)
+    }
+
+    @Test
+    fun `audiences saved after their screen closed reach the reopened one (#650)`() = runTest {
+        val closed = ownPostViewModel()
+        val respond = kotlinx.coroutines.CompletableDeferred<Unit>()
+        whenever(api.setPostAudience(any(), any(), any())).doSuspendableAnswer {
+            respond.await()
+            Response.success(SetAudienceResponse("family"))
+        }
+        whenever(api.setCommentAudience(any(), any(), any(), any(), any())).doSuspendableAnswer {
+            respond.await()
+            Response.success(SetAudienceResponse(it.getArgument<SetAudienceRequest>(4).audience))
+        }
+        closed.setPostAudience(PostAudience.FAMILY)
+        // The second one is still waiting for the first when the screen closes.
+        val comment = closed.commentThreads.value.single().comments.single()
+        closed.setCommentAudience(comment, PostAudience.FAMILY)
+        closed.setCommentAudience(comment, PostAudience.FRIENDS)
+        closed.viewModelScope.cancel()
+
+        val reopened = ownPostViewModel()
+        advanceUntilIdle()
+        respond.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("family", reopened.postDetail.value?.audience)
+        assertEquals("friends", reopened.commentThreads.value.single().comments.single().audience)
+    }
+
+    @Test
+    fun `a comment read after a save finished keeps its newer audience (#650)`() = runTest {
+        val own = ownPostViewModel()
+        val respond = kotlinx.coroutines.CompletableDeferred<Unit>()
+        whenever(api.getPostDetails("token123", postIdentifier)).doSuspendableAnswer {
+            respond.await()
+            Response.success(Post(postIdentifier, "url", "caption", "testuser", 1))
+        }
+        // Made public again on another device before this load asks for it.
+        whenever(api.getCommentsForThread("token123", "t1", 0, null)).thenReturn(
+            Response.success(listOf(CommentDto("c1", "my comment", "testuser", "2024-01-01T00:00:00Z", "2024-01-01T00:00:00Z", 0).copy(audience = "public")))
+        )
+
+        own.loadAllData()
+        PostEvents.audienceChanged("c1", "family")
+        respond.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("public", own.commentThreads.value.single().comments.single().audience)
+    }
+
+    @Test
+    fun `an audience change is not sent if the user signs out as its token is read (#650)`() = runTest {
+        val own = ownPostViewModel()
+        val session = keychainHelper.load(UserSession::class.java, "", "")
+        whenever(keychainHelper.load(eq(UserSession::class.java), any(), any())).thenAnswer {
+            AudienceSaves.dropWaiting()
+            session
+        }
+
+        own.setPostAudience(PostAudience.FAMILY)
+        advanceUntilIdle()
+
+        verify(api, never()).setPostAudience(any(), any(), any())
+        assertEquals("This change wasn't sent because your session ended.", own.alertMessage.value)
     }
 
     @Test

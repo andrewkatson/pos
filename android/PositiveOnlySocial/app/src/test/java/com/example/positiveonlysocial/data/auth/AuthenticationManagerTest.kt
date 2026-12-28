@@ -9,9 +9,14 @@ import com.example.positiveonlysocial.data.model.CurrentUserResponse
 import com.example.positiveonlysocial.data.model.RegisterRequest
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import com.example.positiveonlysocial.util.AudienceSaves
 import com.example.positiveonlysocial.util.SessionEvents
 import com.example.positiveonlysocial.util.UsernameChange
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.CancellationException
@@ -150,6 +155,44 @@ class AuthenticationManagerTest {
                 "userSessionToken"
             )
         )
+    }
+
+    @Test
+    fun `logout drops audience saves still waiting, even if the stored session can't be deleted (#650)`() = runTest {
+        val keychain = mock<KeychainHelperProtocol>()
+        whenever(keychain.delete(any(), any())).thenThrow(IllegalStateException("keystore is unreadable"))
+        val manager = AuthenticationManager(keychain)
+        manager.login(session)
+
+        assertDropsWaitingSaves { manager.logout() }
+    }
+
+    @Test
+    fun `a login that can't be stored drops audience saves still waiting (#650)`() = runTest {
+        val keychain = mock<KeychainHelperProtocol>()
+        val manager = AuthenticationManager(keychain)
+        manager.login(session)
+        whenever(keychain.save(any<UserSession>(), any(), any())).thenThrow(IllegalStateException("keystore is unreadable"))
+
+        // The same session, as when a rename updates it.
+        assertDropsWaitingSaves { runCatching { manager.login(session) } }
+        assertFalse(manager.isLoggedIn.value)
+    }
+
+    /** [endSession] runs while one save is being sent and another waits for it. */
+    private suspend fun TestScope.assertDropsWaitingSaves(endSession: suspend () -> Unit) {
+        val respond = CompletableDeferred<Unit>()
+        val ran = mutableListOf<String>()
+        val queuedIn = AudienceSaves.currentSession()
+        launch { AudienceSaves.inOrder("signOutPost", queuedIn, { ran += "first dropped" }) { respond.await(); ran += "first" } }
+        launch { AudienceSaves.inOrder("signOutPost", queuedIn, { ran += "second dropped" }) { ran += "second" } }
+        runCurrent()
+
+        endSession()
+        respond.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("first", "second dropped"), ran)
     }
 
     // --- Privacy policy re-accept (issue #620) ---
