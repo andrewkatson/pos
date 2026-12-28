@@ -31,6 +31,14 @@ class ExtractMentionNamesTests(SimpleTestCase):
         for text in ('sam-@example.com', 'sam+@example.co.uk', '-sam.@example.com', 'mail sam-@example.com.'):
             self.assertEqual(extract_mention_names(text), [], text)
 
+    def test_every_character_an_email_may_have_before_the_at(self):
+        for char in "!#$%&'*+-/=?^_`{|}~.":
+            for text in (f'sam{char}@example.com', f'(sam.b{char}{char}@example.com)'):
+                self.assertEqual(extract_mention_names(text), [], text)
+
+    def test_punctuation_between_a_word_and_a_mention(self):
+        self.assertEqual(extract_mention_names('Thanks!@sam. a=@bo, @zoe!@kim/@lee'), ['sam', 'bo', 'zoe', 'kim'])
+
     def test_punctuation_alone_before_the_at_is_still_a_mention(self):
         self.assertEqual(extract_mention_names('-@sam. Thanks...@zoe!'), ['sam', 'zoe'])
 

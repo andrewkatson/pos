@@ -15,7 +15,7 @@ from .models import UsernameHold
 # Splits text into runs of the characters an email's local part may hold, and
 # single other characters. Every position matches, so it never backtracks: a
 # pattern for a whole email address was flagged as slow on hostile input.
-_TOKEN_RE = re.compile(r"[\w.+%'-]+|[^\w.+%'-]")
+_TOKEN_RE = re.compile(r"[\w.!#$%&'*+/=?^`{|}~-]+|[^\w.!#$%&'*+/=?^`{|}~-]")
 # The characters a username is made of (Patterns.username).
 _NAME_RE = re.compile(r'\w+')
 # The start of a dotted domain, as in an email address.
@@ -32,13 +32,13 @@ def _mentioned_names(text):
 
     The '@' must not follow a word character, '/' or another '@', so a profile
     URL (site.com/@sam) tags nobody. Nor does an email address, whose local part
-    may end in punctuation (sam-@example.com), or a handle on another site
+    may end in punctuation (sam!@example.com), or a handle on another site
     (@sam@example.com). The local part needs a word character, so a sign-off
     like "-@sam" still counts.
     """
     tokens = ['', *_TOKEN_RE.findall(text), '', '', '']
     for before, at, after, next_at, domain in zip(*(tokens[i:] for i in range(5))):
-        if at != '@' or before in ('/', '@') or _NAME_RE.match(before[-1:]):
+        if at != '@' or before.endswith(('/', '@')) or _NAME_RE.match(before[-1:]):
             continue
         if _is_address(before, at, after) or _is_address(after, next_at, domain):
             continue
