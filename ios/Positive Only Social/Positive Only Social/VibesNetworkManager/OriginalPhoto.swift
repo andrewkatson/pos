@@ -29,6 +29,18 @@ enum OriginalPhoto {
         return best
     }
 
+    /// The photo ready to upload, and its hash. Off the main actor, since a
+    /// large photo takes a moment. Throws if it is over `maxBytes`.
+    static func prepare(_ data: Data, maxBytes: Int = .max) async throws -> (jpeg: Data, sha256: String) {
+        try await Task.detached(priority: .userInitiated) {
+            let jpeg = try OriginalPhoto.jpeg(from: data, maxBytes: maxBytes)
+            guard jpeg.count <= maxBytes else {
+                throw ImageUploadError.tooLargeUncompressed(maxBytes: maxBytes)
+            }
+            return (jpeg, OriginalPhoto.sha256(of: jpeg))
+        }.value
+    }
+
     /// SHA-256 in lowercase hex, as the backend stores it.
     static func sha256(of data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()

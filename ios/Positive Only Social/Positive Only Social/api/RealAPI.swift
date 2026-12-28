@@ -199,6 +199,12 @@ final class RealAPI: Networking {
         let category: String
     }
 
+    private struct ReplaceImageBody: Encodable {
+        let image_url: String
+        // Omitted when nil.
+        let image_sha256: String?
+    }
+
     private struct AudienceBody: Encodable {
         let audience: String
     }
@@ -754,6 +760,15 @@ final class RealAPI: Networking {
             pathSegments: [GVOAppConstants.pathSegmentPosts, postIdentifier, GVOAppConstants.pathSegmentEdit],
             method: .post,
             body: requestBody,
+            authToken: sessionManagementToken
+        )
+    }
+
+    func replacePostImage(sessionManagementToken: String, postIdentifier: String, imageURL: String, imageSHA256: String?) async throws -> Data {
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmentPosts, postIdentifier, GVOAppConstants.pathSegmentReplaceImage],
+            method: .post,
+            body: try encode(ReplaceImageBody(image_url: imageURL, image_sha256: imageSHA256)),
             authToken: sessionManagementToken
         )
     }

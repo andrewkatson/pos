@@ -9,6 +9,7 @@ for the other, that neither deadlocks, and that the one that waited re-checks
 what the first committed. They are skipped unless the database is PostgreSQL
 (the backend workflow's PostgreSQL job runs them).
 """
+from itertools import chain, repeat
 from unittest import skipUnless
 from unittest.mock import patch
 import os
@@ -21,9 +22,11 @@ from django.urls import reverse
 
 from .test_parent_case import PositiveOnlySocialTransactionTestCase
 from .. import moderation, tasks
+from ..classifiers.classifier_utils import ClassificationResult
 from ..classifiers.classifier_constants import POSITIVE_IMAGE_FILENAME, POSITIVE_TEXT
 from ..constants import Fields, HIDDEN_REASON_REPORTS, REVIEW_STATUS_HIDDEN, REVIEW_STATUS_PENDING
-from ..models import Comment, ModerationReview, Post
+from ..models import Comment, ModerationReview, Post, PostImageReplacement
+from ..uncompressed_images import has_free_slot
 
 # Generous: a timeout here means a lock was never released, not a slow runner.
 TIMEOUT = 15
@@ -305,3 +308,88 @@ class RowLockOrderTests(PositiveOnlySocialTransactionTestCase):
             first, second = self._run_second_while_first_holds_lock(share, USER_ROW_LOCK, share)
         self.assertEqual((first.status_code, second.status_code), (201, 400))
         self.assertEqual(author.post_set.filter(is_uncompressed=True).count(), 1)
+
+    def test_photo_swap_and_new_post_cannot_both_take_the_last_uncompressed_slot(self):
+        """Issue #651: a swap waiting to be checked holds the slot already."""
+        author = self.post.author
+        author.uncompressed_image_limit = 1
+        author.save()
+        image_url = f'https://test-bucket.s3.amazonaws.com/{author.pk}/{POSITIVE_IMAGE_FILENAME}'
+
+        def send(url_name, *args, **fields):
+            return Client().post(reverse(url_name, args=args), data={Fields.image_url: image_url, **fields},
+                                 content_type='application/json', **self.author_header)
+
+        with patch('user_system.views.store_verified_upload', return_value=(image_url, 'a' * 64)), \
+                patch('user_system.tasks.enqueue_image_replacement'):
+            first, second = self._run_second_while_first_holds_lock(
+                lambda: send('replace_post_image', self.post.pk), USER_ROW_LOCK,
+                lambda: send('make_post', **{Fields.caption: POSITIVE_TEXT, Fields.uncompressed: True}))
+        self.assertEqual((first.status_code, second.status_code), (202, 400))
+
+    def test_new_post_waits_for_a_swap_to_move_its_slot(self):
+        """Issue #651: the slot goes from the pending swap to the post. Counting
+        halfway through must not find it in neither."""
+        author = self.post.author
+        author.uncompressed_image_limit = 1
+        author.save()
+        image_url = f'https://test-bucket.s3.amazonaws.com/{author.pk}/{POSITIVE_IMAGE_FILENAME}'
+        Post.objects.filter(pk=self.post.pk).update(image_url=image_url, image_sha256='a' * 64)
+        PostImageReplacement.objects.create(post=self.post, image_url=image_url + '.jpeg', image_sha256='a' * 64)
+
+        def share():
+            return Client().post(
+                reverse('make_post'), content_type='application/json', **self.author_header,
+                data={Fields.image_url: image_url, Fields.caption: POSITIVE_TEXT, Fields.uncompressed: True})
+
+        # The first check is made without a lock and could see any moment; the one
+        # that decides comes after it.
+        with patch('user_system.views.store_verified_upload', return_value=(image_url, 'a' * 64)), \
+                patch('user_system.views.has_free_slot', side_effect=chain([True], map(has_free_slot, repeat(author)))), \
+                patch('user_system.tasks.image_classifier_class.is_image_positive',
+                      return_value=ClassificationResult(allowed=True)), \
+                patch('user_system.tasks.compute_blurhash', return_value=None), \
+                patch('user_system.tasks.delete_image'):
+            _, second = self._run_second_while_first_holds_lock(
+                lambda: tasks.classify_image_replacement(self.post.pk), USER_ROW_LOCK, share)
+        self.assertEqual(second.status_code, 400)
+        self.assertEqual(author.post_set.filter(is_uncompressed=True).count(), 1)
+
+    def _delete_during_swap(self, url_name, **kwargs):
+        """Issue #651: run a delete that arrives as a swap is being saved. The
+        cascade reaches the replacement before the post, the swap the reverse."""
+        image_url = f'https://test-bucket.s3.amazonaws.com/{self.post.author.pk}/{POSITIVE_IMAGE_FILENAME}'
+        Post.objects.filter(pk=self.post.pk).update(image_url=image_url, image_sha256='a' * 64)
+        PostImageReplacement.objects.create(post=self.post, image_url=image_url + '.jpeg', image_sha256='a' * 64)
+        with patch('user_system.views.delete_image') as deleted, \
+                patch('user_system.tasks.image_classifier_class.is_image_positive',
+                      return_value=ClassificationResult(allowed=True)), \
+                patch('user_system.tasks.compute_blurhash', return_value=None):
+            _, response = self._run_second_while_first_holds_lock(
+                lambda: tasks.classify_image_replacement(self.post.pk), POST_ROW_LOCK,
+                lambda: Client().post(reverse(url_name, kwargs=kwargs), **self.author_header))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertFalse(Post.objects.filter(pk=self.post.pk).exists())
+        return [call.args[0] for call in deleted.call_args_list], image_url + '.jpeg'
+
+    def test_post_delete_waits_for_a_swap_without_deadlocking(self):
+        deleted, new_url = self._delete_during_swap('delete_post', post_identifier=self.post.pk)
+        self.assertEqual(deleted, [new_url], "The photo just swapped in is the one to delete")
+
+    def test_account_delete_waits_for_a_swap_without_deadlocking(self):
+        self._delete_during_swap('delete_user')
+
+    def _delete_account_during(self, url_name):
+        """Likes and saves lock the author, then need the post; the delete needs
+        both."""
+        interacted, deleted = self._run_second_while_first_holds_lock(
+            lambda: Client().post(reverse(url_name, args=[self.post.pk]), **self.reporter_header),
+            USER_ROW_LOCK, lambda: Client().post(reverse('delete_user'), **self.author_header))
+        self.assertEqual((interacted.status_code, deleted.status_code), (200, 200), deleted.content)
+        self.assertFalse(Post.objects.filter(pk=self.post.pk).exists())
+
+    def test_account_delete_waits_for_a_like_without_deadlocking(self):
+        self._delete_account_during('like_post')
+
+    def test_account_delete_waits_for_a_save_without_deadlocking(self):
+        self._delete_account_during('save_post')

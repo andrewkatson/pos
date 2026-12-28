@@ -147,17 +147,58 @@ Moderation is the same as for any other post. Because these photos keep their
 orientation tag, the classifier turns an image upright before judging it,
 converts CMYK to RGB, and scales anything over 4096px down before sending it to a model.
 
+### Replacing a compressed photo with the original
+
+The author of a live post with a compressed photo can swap in the original:
+**Replace with uncompressed photo** in the post's menu, on the post's own page.
+Likes, comments and the caption stay, and the post isn't marked as edited.
+
+`POST /posts/<id>/replace-image/` takes `image_url` (a finished upload) and an
+optional `image_sha256`. It checks and copies the file as for a new uncompressed
+post, stores a `PostImageReplacement` and returns 202. A worker then:
+
+1. **Checks it is the same photo.** A match with `Post.image_sha256` is enough.
+   Without one (no hash stored, or a photo converted differently on another
+   device), `photo_similarity.py` compares how the two look: shape, overall
+   difference, and the most different spot. Crops, edits and other photos are
+   refused.
+2. **Moderates it**, through the same image cascade as a new post, even when the
+   hash matches: that hash was only the client's claim.
+3. **Swaps it** with the post locked. The old image is left to the
+   [sweeper](#post-image-cleanup), since an older post can share its upload with
+   another post or a profile photo.
+
+- The post keeps its current photo until all three pass, and for good if any
+  fails. A failure never hides the post or counts against the author.
+- A pending replacement holds one of the author's slots. A failed one frees it.
+- One attempt at a time. Refused with a 409 while the post is hidden, has a
+  report under review, or was decided by a moderator, as for caption edits.
+- `GET /posts/<id>/details/` gives the author `image_replacement`: null, or
+  `{status, message}` with status `pending`, `different_photo`, `rejected` or
+  `failed`. Clients show `message` as is, and check back while it is pending.
+- One worker at a time checks a replacement: it claims the row for the length of a
+  job, so a duplicate delivery does nothing.
+- `sweep_classifications` re-queues stuck replacements and clears old failures.
+  The [sweeper](#post-image-cleanup) leaves pending images alone.
+- In the apps, lists that are already loaded show the new photo once the
+  app sees the check finish. It looks for two minutes after the swap is sent,
+  even if the post's page is closed, and when that page is opened. The website reloads its lists when they are opened.
+
+Because a matching hash is trusted for step 1, an author with a modified client
+could swap in a *different* photo by claiming its hash when first posting. It
+would still have to pass moderation.
+
 ### Photo hashes
 
 Every new image post stores `Post.image_sha256`, the SHA-256 of the author's
 full-quality photo after metadata stripping, whichever version was uploaded. It
-is there so a member can later replace a compressed photo with its original. It
-is never sent to clients.
+is there so a member can [replace a compressed photo with its
+original](#replacing-a-compressed-photo-with-the-original). It is never sent to
+clients.
 
 - For an uncompressed post the backend computes it from the stored file.
 - For a compressed post it is **only the client's claim**, as the backend never
-  sees the original. A match must not be a reason to skip moderation on
-  re-upload.
+  sees the original. A match is therefore never a reason to skip moderation.
 - It is null for text posts, posts made before this existed, posts from older
   clients, and photos the client couldn't process.
 - A photo that had to be converted from another format may hash differently on

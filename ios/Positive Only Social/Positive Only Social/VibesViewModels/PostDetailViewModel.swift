@@ -91,6 +91,17 @@ final class PostDetailViewModel: ObservableObject {
     /// Drive the sheet for changing who can see the user's own post or one of
     /// their own comments (issue #650).
     @Published var showChangeAudienceSheet = false
+    @Published var showReplacePhotoSheet = false
+    /// The latest attempt to swap the post's photo for the original (issue
+    /// #651): being checked, or why it didn't go through. Nil otherwise.
+    @Published private(set) var photoReplacement: ImageReplacement?
+    private var photoCheck: Task<Void, Never>?
+    /// Counts the changes to the post's photo or its replacement seen here, so
+    /// a load sent before the latest one keeps what it brought.
+    private var photoVersion = 0
+    /// Replaced in tests, along with the upload to S3.
+    var photoCheckInterval: Duration = .seconds(5)
+    var uploadOriginal: (Data, URL) async throws -> Void = { try await S3Uploader().uploadOriginal($0, to: $1) }
     @Published var commentToChangeAudience: CommentViewData?
 
     /// Edit is offered on the user's own post once it's live — a pending,
@@ -251,6 +262,7 @@ final class PostDetailViewModel: ObservableObject {
 
     private func performLoad() async {
             let audienceMark = SavedAudience.mark
+            let photoMark = photoVersion
             do {
                 // These authenticated GETs need the session token so the backend can
                 // report whether the current user has liked the post / each comment.
@@ -267,6 +279,7 @@ final class PostDetailViewModel: ObservableObject {
                 let postData = try await api.getPostDetails(sessionManagementToken: token, postIdentifier: postIdentifier)
                 let postFields = try self.decodeSingle(from: postData, type: PostDetailsFields.self)
 
+                let shown = self.postDetail
                 self.postDetail = self.applyingSavedEdit(to: PostDisplayData(
                     id: postFields.post_identifier,
                     imageURL: postFields.image_url,
@@ -291,6 +304,15 @@ final class PostDetailViewModel: ObservableObject {
                     isHidden: postFields.hidden ?? false,
                     editedTime: postFields.edited_time
                 ), fetchedEditedTime: postFields.edited_time)
+                if let shown, self.photoVersion != photoMark {
+                    self.postDetail?.imageURL = shown.imageURL
+                    self.postDetail?.originalImageURL = shown.originalImageURL
+                    self.postDetail?.isUncompressed = shown.isUncompressed
+                } else {
+                    self.photoReplacement = postFields.image_replacement
+                    self.watchPhotoReplacement()
+                    self.announceUncompressedPhoto()
+                }
                 // Server truth for the reported flag, so it survives reloads.
                 self.isPostReported = postFields.is_reported ?? false
 
@@ -1011,6 +1033,93 @@ final class PostDetailViewModel: ObservableObject {
         }
     }
 
+    // MARK: - Swapping the photo for the original (issue #651)
+
+    /// Offered on your own live post whose photo is still compressed, one
+    /// attempt at a time.
+    var canReplacePhoto: Bool {
+        guard let post = postDetail, post.imageURL != nil else { return false }
+        return isOwnPost && !post.isUncompressed && !post.isHidden && photoReplacement?.isPending != true
+    }
+
+    func uncompressedQuota() async throws -> UncompressedQuota {
+        try JSONDecoder().decode(
+            UncompressedQuota.self, from: try await api.getUncompressedQuota(sessionManagementToken: try sessionToken()))
+    }
+
+    /// Uploads the original and asks for the swap. The post keeps its photo
+    /// until the backend has checked this one.
+    func replacePhoto(with data: Data, maxBytes: Int) async throws {
+        NSLog("%@", "ACTION: Replace photo of post \(postIdentifier)")
+        let token = try sessionToken()
+        // Checked before asking for an upload URL, so a photo that is too large
+        // never uses one up.
+        let original = try await OriginalPhoto.prepare(data, maxBytes: maxBytes)
+        let upload = try JSONDecoder().decode(
+            UploadUrlResponse.self, from: try await api.createUploadUrl(sessionManagementToken: token))
+        guard let uploadURL = URL(string: upload.uploadUrl) else { throw ImageUploadError.invalidUploadURL }
+        try await uploadOriginal(original.jpeg, uploadURL)
+        let response = try await api.replacePostImage(
+            sessionManagementToken: token, postIdentifier: postIdentifier,
+            imageURL: upload.imageUrl, imageSHA256: original.sha256)
+        photoReplacement = try decodeSingle(from: response, type: ReplacePostImageResponse.self).imageReplacement
+        photoVersion += 1
+        if photoReplacement != nil {
+            watchPhotoReplacement()
+        } else if !(await showCheckedPhoto()) {
+            await refresh()
+        }
+    }
+
+    private func sessionToken() throws -> String {
+        guard let session = try keychainHelper.load(UserSession.self, from: keychainService, account: account) else {
+            throw APIError.badServerResponse(statusCode: 401)
+        }
+        return session.sessionToken
+    }
+
+    /// While a replacement is being checked, asks now and then whether it is
+    /// done. Gives up after two minutes; opening the post again shows the
+    /// outcome too. Keeps this object alive meanwhile: the author may be back in
+    /// a list, which has to show the new photo too, before the check is done.
+    private func watchPhotoReplacement() {
+        photoCheck?.cancel()
+        guard photoReplacement?.isPending == true else { return }
+        photoCheck = Task {
+            for _ in 0..<24 {
+                try? await Task.sleep(for: photoCheckInterval)
+                guard !Task.isCancelled else { return }
+                if await showCheckedPhoto() { return }
+            }
+        }
+    }
+
+    /// Shows the outcome of the latest replacement. False if it is still being
+    /// checked, or can't be fetched. Not a `refresh()`, which is skipped while
+    /// the page is loading.
+    private func showCheckedPhoto() async -> Bool {
+        guard let token = try? sessionToken(),
+              let data = try? await api.getPostDetails(sessionManagementToken: token, postIdentifier: postIdentifier),
+              let fields = try? decodeSingle(from: data, type: PostDetailsFields.self),
+              // Cancelled means a newer load or attempt has taken over.
+              !Task.isCancelled, fields.image_replacement?.isPending != true else { return false }
+        photoVersion += 1
+        postDetail?.imageURL = fields.image_url
+        postDetail?.originalImageURL = fields.original_image_url
+        postDetail?.isUncompressed = fields.is_uncompressed ?? false
+        photoReplacement = fields.image_replacement
+        announceUncompressedPhoto()
+        return true
+    }
+
+    /// Lets lists loaded before a swap show the new photo. Also after a load, as
+    /// the check may have finished while this screen was closed.
+    private func announceUncompressedPhoto() {
+        guard isOwnPost, let post = postDetail, post.isUncompressed else { return }
+        let photo = PostPhoto(imageUrl: post.imageURL, originalImageUrl: post.originalImageURL, isUncompressed: true)
+        NotificationCenter.default.post(name: .postPhotoUncompressed, object: postIdentifier, userInfo: ["photo": photo])
+    }
+
     // MARK: - Changing the audience (issue #650)
 
     /// Changes who can see the user's own post. The badge changes only once the
@@ -1125,6 +1234,8 @@ final class PostDetailViewModel: ObservableObject {
         /// Whether the photo was kept uncompressed (issue #651); absent on
         /// older responses.
         let is_uncompressed: Bool?
+        /// Author-only: the latest attempt to swap the photo for the original.
+        let image_replacement: ImageReplacement?
         /// When the caption was last edited (issue #462); nil if never, and
         /// absent on older responses.
         let edited_time: String?

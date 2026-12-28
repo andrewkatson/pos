@@ -446,6 +446,10 @@ class Fields:
     uncompressed_images_used = "uncompressed_images_used"
     uncompressed_image_limit = "uncompressed_image_limit"
     max_uncompressed_image_bytes = "max_uncompressed_image_bytes"
+    # On the post's own page, author only: the swap of its photo for the
+    # original that is being checked or didn't go through, else null.
+    image_replacement = "image_replacement"
+    message = "message"
     # A user's own profile photo (the approved, live one) and, for the owner,
     # the pending/rejected state of a photo still under async review.
     profile_image_url = "profile_image_url"
@@ -659,6 +663,12 @@ MAX_BIO_LENGTH = 500
 # may be. The pixel cap leaves room for a 48 MP phone photo while keeping what
 # the workers have to decode bounded.
 DEFAULT_UNCOMPRESSED_IMAGE_LIMIT = 25
+# Where swapping an existing post's photo for the original stands. There is no
+# "approved": the swap is then done and its record deleted.
+IMAGE_REPLACEMENT_PENDING = 'pending'
+IMAGE_REPLACEMENT_DIFFERENT = 'different_photo'
+IMAGE_REPLACEMENT_REJECTED = 'rejected'
+IMAGE_REPLACEMENT_FAILED = 'failed'
 MAX_UNCOMPRESSED_IMAGE_BYTES = 25 * 1024 * 1024
 MAX_UNCOMPRESSED_IMAGE_PIXELS = 50_000_000
 # What every client compresses an ordinary post image down to before uploading.

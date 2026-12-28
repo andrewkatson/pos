@@ -139,6 +139,10 @@ fileprivate struct MockPost {
     var commentsDisabled: Bool = false
     /// Whether the photo was kept uncompressed (issue #651).
     var isUncompressed: Bool = false
+    /// The latest attempt to swap the photo for the original (issue #651).
+    var imageReplacement: ImageReplacement?
+    /// The original that attempt puts in place once it is approved.
+    var replacementImageURL: String?
     /// Hashtags parsed from the caption (issue #379), normalized and sorted.
     var tags: [String] = []
     let createdDate = Date()
@@ -1295,8 +1299,9 @@ final class StatefulStubbedAPI: Networking {
     /// Uncompressed photos each account may hold (issue #651); tests can lower it.
     public var uncompressedImageLimit = 25
 
+    /// An original still being checked holds its slot already (issue #651).
     private func uncompressedUsed(by userId: UUID) -> Int {
-        posts.filter { $0.authorId == userId && $0.isUncompressed }.count
+        posts.filter { $0.authorId == userId && ($0.isUncompressed || $0.imageReplacement?.isPending == true) }.count
     }
 
     func getUncompressedQuota(sessionManagementToken: String) async throws -> Data {
@@ -1464,6 +1469,41 @@ final class StatefulStubbedAPI: Networking {
             editedTime: post.editedDate.map { ISO8601DateFormatter().string(from: $0) },
             tags: post.tags
         ))
+    }
+
+    /// What the next `replacePostImage` leads to (issue #651). Nil swaps the
+    /// photo at once, like the backend without a queue.
+    public var nextImageReplacement: ImageReplacement?
+
+    func replacePostImage(sessionManagementToken: String, postIdentifier: String, imageURL: String, imageSHA256: String?) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken),
+              let postIndex = posts.firstIndex(where: { $0.postIdentifier == postIdentifier && $0.authorId == user.id }),
+              posts[postIndex].imageURL != nil, !posts[postIndex].isUncompressed else { throw APIError.badServerResponse(statusCode: 400) }
+        if posts[postIndex].imageReplacement?.isPending == true {
+            throw APIError.serverError(statusCode: 409, serverMessage: "An uncompressed photo for this post is already being checked")
+        }
+        guard uncompressedUsed(by: user.id) < uncompressedImageLimit else {
+            throw APIError.serverError(statusCode: 400, serverMessage: "You are already using all \(uncompressedImageLimit) of your uncompressed photos. Delete one to free it up.")
+        }
+        posts[postIndex].replacementImageURL = imageURL
+        if nextImageReplacement?.isPending == true {
+            posts[postIndex].imageReplacement = nextImageReplacement
+        } else {
+            finishImageReplacement(postIdentifier: postIdentifier, as: nextImageReplacement)
+        }
+        return try createSerializedResponse(fields: ReplacePostImageResponse(imageReplacement: nextImageReplacement))
+    }
+
+    /// Finishes the check of a replacement left pending: nil approves it.
+    public func finishImageReplacement(postIdentifier: String, as outcome: ImageReplacement?) {
+        guard let postIndex = posts.firstIndex(where: { $0.postIdentifier == postIdentifier }) else { return }
+        posts[postIndex].imageReplacement = outcome
+        if outcome == nil {
+            posts[postIndex].imageURL = posts[postIndex].replacementImageURL
+            posts[postIndex].isUncompressed = true
+        }
+        posts[postIndex].replacementImageURL = nil
     }
 
     /// Owner-only: changes who may see an existing post (issue #650).
@@ -1858,6 +1898,10 @@ final class StatefulStubbedAPI: Networking {
         return try createSerializedListResponse(fieldsList: fieldObjects)
     }
 
+    /// Holds back the next `getPostDetails` answer, which by then is decided,
+    /// so tests can have something happen in between.
+    public var beforeNextPostDetails: (() async -> Void)?
+
     func getPostDetails(sessionManagementToken: String, postIdentifier: String) async throws -> Data {
         await simulateNetwork()
         guard let user = findUser(bySessionToken: sessionManagementToken) else { throw APIError.badServerResponse(statusCode: 401) }
@@ -1887,6 +1931,7 @@ final class StatefulStubbedAPI: Networking {
             let audience: String?
             let comments_disabled: Bool
             let is_uncompressed: Bool
+            let image_replacement: ImageReplacement?
             let tags: [String]
             let author_profile_image_url: String?
             let author_profile_image_original_url: String?
@@ -1919,12 +1964,17 @@ final class StatefulStubbedAPI: Networking {
             audience: post.audience,
             comments_disabled: post.commentsDisabled,
             is_uncompressed: post.isUncompressed,
+            image_replacement: post.authorId == user.id ? post.imageReplacement : nil,
             tags: post.tags,
             author_profile_image_url: authorAvatar,
             author_profile_image_original_url: authorAvatar,
             author_mood: authorMood(forUserId: post.authorId),
             edited_time: post.editedDate.map { ISO8601DateFormatter().string(from: $0) }
         )
+        if let hold = beforeNextPostDetails {
+            beforeNextPostDetails = nil
+            await hold()
+        }
         return try createSerializedResponse(fields: fields)
     }
 

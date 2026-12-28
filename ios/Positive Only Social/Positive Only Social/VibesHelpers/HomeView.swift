@@ -292,7 +292,7 @@ struct PostActionBar: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .accessibilityIdentifier("PostListLikeCount")
-            if post.isUncompressed {
+            if postActions.photo(for: post).isUncompressed {
                 UncompressedBadgeView(compact: !showsPostDetails)
             }
             // Who can see this post, on your own posts only (issue #518). The
@@ -615,6 +615,8 @@ struct GridPostImage: View {
                     .resizable()
                     .scaledToFill()
                     .frame(width: geometry.size.width, height: geometry.size.height)
+                    // Another photo (issue #651) gets its own try at the compressed copy.
+                    .onChange(of: SignedImageURL.unsigned(imageUrl)) { useOriginal = false }
             }
         } else {
             CaptionTileView(caption: caption, captionFont: captionFont, backgroundColor: backgroundColor)

@@ -400,6 +400,10 @@ class MockPositiveOnlySocialAPI : PositiveOnlySocialAPI {
         return Response.success(EditPostResponse(request.caption, null, emptyList()))
     }
 
+    override suspend fun replacePostImage(token: String, postId: String, request: ReplacePostImageRequest): Response<ReplacePostImageResponse> {
+        return Response.success(ReplacePostImageResponse(null))
+    }
+
     override suspend fun setPostAudience(token: String, postId: String, request: SetAudienceRequest): Response<SetAudienceResponse> {
         return Response.success(SetAudienceResponse(request.audience))
     }

@@ -32,7 +32,7 @@ public enum ImageUploadError: Error, LocalizedError {
         case .imageProcessingFailed:
             return "The image could not be processed for upload."
         case .tooLargeUncompressed(let maxBytes):
-            return "This photo is larger than \(maxBytes / (1024 * 1024)) MB. Turn off “Keep uncompressed” to share it."
+            return "This photo is larger than \(maxBytes / (1024 * 1024)) MB, the limit for uncompressed photos."
         }
     }
 }

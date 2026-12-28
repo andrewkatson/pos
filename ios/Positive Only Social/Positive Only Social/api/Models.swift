@@ -524,6 +524,26 @@ struct UncompressedQuota: Codable, Equatable {
     }
 }
 
+/// An attempt to swap a post's photo for the uncompressed original (issue #651).
+struct ImageReplacement: Codable, Equatable {
+    /// "pending" while it is being checked. Any other value means it didn't go
+    /// through and the post kept its photo.
+    let status: String
+    /// Ready to show the author.
+    let message: String
+
+    var isPending: Bool { status == "pending" }
+}
+
+/// The response from replacePostImage; nil means the original is already in place.
+struct ReplacePostImageResponse: Codable {
+    let imageReplacement: ImageReplacement?
+
+    enum CodingKeys: String, CodingKey {
+        case imageReplacement = "image_replacement"
+    }
+}
+
 /// The response from createUploadUrl: a short-lived presigned S3 PUT URL to
 /// send the JPEG bytes to, and the canonical object URL (no signing query)
 /// to hand back to makePost.
@@ -1157,15 +1177,22 @@ struct UserSession: Codable, Equatable {
     }
 }
 
+/// A post's photo as a list row shows it (issue #651).
+struct PostPhoto: Equatable {
+    var imageUrl: String?
+    var originalImageUrl: String?
+    var isUncompressed: Bool
+}
+
 // A simple, identifiable struct representing the post in the post detail view
 struct PostDisplayData: Identifiable, Equatable {
     let id: String // postIdentifier
     /// Nil for a text-only post (#307).
-    let imageURL: String?
+    var imageURL: String?
     /// The full-resolution original image URL, used as a fallback when the
     /// compressed `imageURL` fails to load (see `Post.originalImageUrl`).
     /// Optional for backward compatibility with responses that predate the field.
-    let originalImageURL: String?
+    var originalImageURL: String?
     /// `var` so a saved caption edit (issue #462) can update it in place.
     var caption: String
     /// Caption font + background color keys (issue #318); "default" is normal.

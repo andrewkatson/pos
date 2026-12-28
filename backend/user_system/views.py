@@ -34,6 +34,7 @@ from .classifiers.prefilter import prefilter_text
 from .constants import Patterns, Params, POST_BATCH_SIZE, \
     MAX_CAPTION_LENGTH, MAX_COMMENT_LENGTH, MAX_BIO_LENGTH, MAX_MOOD_LENGTH, MOOD_PRESETS, \
     MAX_UNCOMPRESSED_IMAGE_BYTES, \
+    IMAGE_REPLACEMENT_PENDING, IMAGE_REPLACEMENT_DIFFERENT, IMAGE_REPLACEMENT_REJECTED, \
     COMMENT_BATCH_SIZE, Fields, COMMENT_THREAD_BATCH_SIZE, LIKE_BATCH_SIZE, FOLLOW_REQUEST_BATCH_SIZE, \
     VERIFY_RESET_MAX_ATTEMPTS, VERIFY_RESET_LOCKOUT_MINUTES, \
     ACCOUNT_BANNED, EMAIL_NOT_VERIFIED, EMAIL_VERIFICATION_TOKEN_HOURS, BAN_TYPE_OUTRIGHT, \
@@ -68,7 +69,7 @@ from .input_validator import is_valid_pattern
 from .models import LoginCookie, Session, Post, CommentThread, PositiveOnlySocialUser, Comment, CommentLike, \
     PostLike, SavedPost, UserBlock, UserBan, UserFollow, KnownDevice, Appeal, TwoFactorChallenge, RecoveryCode, \
     InterestCategory, UserFreeformInterest, DeviceToken, NotificationPreference, FollowRequest, AccountReport, \
-    UsernameHold
+    UsernameHold, PostImageReplacement
 from .utils import convert_to_bool, generate_login_cookie_token, generate_management_token, generate_series_identifier, \
     get_queryset_batch
 from .cloudfront import sign_compressed_url, sign_original_url
@@ -76,7 +77,7 @@ from .s3 import delete_image, generate_presigned_upload, image_url_to_key, is_so
     strip_query_and_fragment
 from .tags import set_post_tags
 from .uncompressed_images import UncompressedImageError, has_free_slot, \
-    is_valid_sha256, store_compressed_upload, store_verified_upload, \
+    is_valid_sha256, photo_can_be_replaced, store_compressed_upload, store_verified_upload, \
     uncompressed_images_used
 from .visibility import audience_admits, can_view_post, in_same_age_band, privacy_admits, \
     searchable_users, searchable_users_q, \
@@ -1598,7 +1599,13 @@ def delete_user(request):
         user_to_delete = request.user
         user_id = user_to_delete.id
         logout(request)  # Log out of Django session first
-        user_to_delete.delete()  # This will cascade and delete sessions, posts, etc.
+        with transaction.atomic():
+            # The posts, then their author, before anything the delete cascades
+            # to: the order a photo swap locks them in. The posts with no_key, as
+            # a like or save holds the author's lock while it refers to the post.
+            list(user_to_delete.post_set.select_for_update(no_key=True).order_by('pk').values_list('pk', flat=True))
+            get_user_model().objects.select_for_update().filter(pk=user_id).first()
+            user_to_delete.delete()  # This will cascade and delete sessions, posts, etc.
         logger.info(f"User deleted successfully: user_id: {user_id}")
         return log_and_return_json("delete_user", {'message': 'User deleted successfully'})
     except Exception as e:
@@ -2712,8 +2719,21 @@ def _rejected_edit_response(view_name, what, text_result):
 
 def _uncompressed_limit_response(user):
     return log_and_return_json("make_post", {
-        'error': f"You are already using all {user.uncompressed_image_limit} of your uncompressed photos. "
+        'error': f"{_uncompressed_limit_message(user)} "
                  "Delete one to free it up, or share this photo compressed."}, status=400)
+
+
+def _uncompressed_limit_message(user):
+    return f"You are already using all {user.uncompressed_image_limit} of your uncompressed photos."
+
+
+def _is_own_upload_url(image_url, user):
+    """Whether `image_url` is an object in our own bucket under this user's
+    prefix (clients upload to `{user_id}/...`). Anything else would let the
+    classifier fetch and the URL signing run on objects we do not own."""
+    return (is_valid_pattern(image_url, Patterns.image_url)
+            and is_source_bucket_url(image_url)
+            and image_url_to_key(image_url).startswith(f"{user.id}/"))
 
 
 @csrf_exempt
@@ -2757,16 +2777,7 @@ def make_post(request):
     invalid_fields.extend(style_invalid)
 
     if image_url:
-        if not is_valid_pattern(image_url, Patterns.image_url):
-            invalid_fields.append(Params.image)
-        # The URL must target our own images bucket, not an attacker-controlled
-        # S3 host — otherwise the classifier fetch and the CloudFront/compressed
-        # URL minting below would run against objects we do not own (an
-        # SSRF-ish gap).
-        elif not is_source_bucket_url(image_url):
-            invalid_fields.append(Params.image)
-        # The key must be scoped to this user (clients upload to `{user_id}/...`).
-        elif not image_url_to_key(image_url).startswith(f"{request.user.id}/"):
+        if not _is_own_upload_url(image_url, request.user):
             invalid_fields.append(Params.image)
     if not _is_valid_caption(caption):
         invalid_fields.append(Params.caption)
@@ -2888,12 +2899,18 @@ def delete_post(request, post_identifier):
         return log_and_return_json("delete_post", {'error': f"Invalid fields {Fields.post_identifier}"}, status=400)
 
     try:
-        post = request.user.post_set.get(post_identifier=post_identifier)
-        image_url = post.image_url
-        post.delete()
+        with transaction.atomic():
+            # The post before anything the delete cascades to, the order a photo
+            # swap and report reviews lock them in.
+            post = request.user.post_set.select_for_update().get(post_identifier=post_identifier)
+            image_url = post.image_url
+            replacement = PostImageReplacement.objects.filter(post=post).first()
+            post.delete()
         # Remove the backing image from both buckets so deleting a post does not
-        # orphan its S3 objects.
+        # orphan its S3 objects, and any original waiting to replace it.
         delete_image(image_url)
+        if replacement is not None and replacement.image_url:
+            delete_image(replacement.image_url)
         logger.info(f"Post deleted successfully: post_id: {post_identifier} by user_id: {request.user.id}")
         return log_and_return_json("delete_post", {'message': 'Post deleted'})
     except Post.DoesNotExist:
@@ -2973,6 +2990,104 @@ def set_post_audience(request, post_identifier):
 
     logger.info(f"Post audience changed: post_id: {post_identifier} by user_id: {request.user.id}")
     return log_and_return_json("set_post_audience", {Fields.audience: audience})
+
+
+def _image_replacement_state(post):
+    """What to tell the author about swapping this post's photo for the
+    original (issue #651): `{status, message}`, or None when there is nothing
+    to say, including once it has succeeded."""
+    replacement = getattr(post, 'image_replacement', None)
+    if replacement is None:
+        return None
+    if replacement.status == IMAGE_REPLACEMENT_PENDING:
+        message = "Your uncompressed photo is being checked. The post shows its current photo until then."
+    elif replacement.status == IMAGE_REPLACEMENT_DIFFERENT:
+        message = "That doesn't look like the photo in this post, so nothing was changed. Choose the original photo."
+    elif replacement.status == IMAGE_REPLACEMENT_REJECTED:
+        reason = REASON_PHRASES.get(replacement.reason_code, REASON_PHRASES[GENERIC_REASON_CODE])
+        message = f"Your uncompressed photo was not used because it {reason}. The post keeps its current photo."
+    else:
+        message = "Your uncompressed photo could not be used. The post keeps its current photo."
+    return {Fields.status: replacement.status, Fields.message: message}
+
+
+def _image_replacement_refusal(post, user):
+    """Why this post's photo can't be swapped right now, as (message, status),
+    or None if it can."""
+    if post.image_url is None:
+        return "This post has no photo", 400
+    if post.is_uncompressed:
+        return "This post's photo is already uncompressed", 400
+    if not photo_can_be_replaced(post):
+        return "This post's photo can't be changed right now", 409
+    if PostImageReplacement.objects.filter(post=post, status=IMAGE_REPLACEMENT_PENDING).exists():
+        return "An uncompressed photo for this post is already being checked", 409
+    if not has_free_slot(user):
+        return f"{_uncompressed_limit_message(user)} Delete one to free it up.", 400
+    return None
+
+
+@csrf_exempt
+@api_login_required
+@ratelimit(key='user', rate='10/h', block=True)
+@require_POST
+def replace_post_image(request, post_identifier):
+    """Owner-only: swap a post's compressed photo for the uncompressed original
+    (issue #651).
+
+    Nothing about the post changes here. The original is stored and queued, and
+    the worker swaps it in once it has found it to be the same photo and
+    moderated it (tasks.classify_image_replacement)."""
+    logger.info("Endpoint replace_post_image invoked by IP or User")
+
+    def refuse(message, status=400):
+        return log_and_return_json("replace_post_image", {'error': message}, status=status)
+
+    data = _get_json_body(request)
+    if not isinstance(data, dict):
+        return refuse("Invalid JSON data")
+    if not is_valid_pattern(post_identifier, Patterns.uuid4):
+        return refuse("Invalid post identifier")
+    image_url = data.get(Fields.image_url)
+    if isinstance(image_url, str):
+        image_url = strip_query_and_fragment(image_url)
+    if not image_url or not isinstance(image_url, str) or not _is_own_upload_url(image_url, request.user):
+        return refuse(f"Invalid fields {[Params.image]}")
+    image_sha256 = data.get(Fields.image_sha256)
+    if image_sha256 is not None and not is_valid_sha256(image_sha256):
+        return refuse(f"Invalid fields {[Params.image_sha256]}")
+
+    post = request.user.post_set.filter(post_identifier=post_identifier).first()
+    if post is None:
+        return refuse("No post with that identifier by that user")
+    # Checked again under locks below; this avoids fetching a large file in vain.
+    refusal = _image_replacement_refusal(post, request.user)
+    if refusal:
+        return refuse(*refusal)
+    try:
+        stored_url, stored_sha256 = store_verified_upload(image_url, image_sha256)
+    except UncompressedImageError as e:
+        return refuse(str(e), e.status)
+
+    with transaction.atomic():
+        # Post before author, the order comment_on_post takes them too.
+        locked = Post.objects.select_for_update(no_key=True).filter(pk=post.pk).first()
+        if locked is None:
+            return refuse("No post with that identifier by that user")
+        author = get_user_model().objects.select_for_update(no_key=True).get(pk=request.user.pk)
+        refusal = _image_replacement_refusal(locked, author)
+        if refusal:
+            return refuse(*refusal)
+        PostImageReplacement.objects.update_or_create(post=locked, defaults={
+            'image_url': stored_url, 'image_sha256': stored_sha256,
+            'status': IMAGE_REPLACEMENT_PENDING, 'reason_code': None, 'attempts': 0, 'claimed_until': None,
+        })
+    tasks.enqueue_image_replacement(post.pk)
+
+    logger.info(f"Photo replacement queued: post_id: {post_identifier} by user_id: {request.user.id}")
+    # Read back, since without a queue the check has already run.
+    return log_and_return_json("replace_post_image",
+                               {Fields.image_replacement: _image_replacement_state(post)}, status=202)
 
 
 @csrf_exempt
@@ -4014,7 +4129,9 @@ def get_post_details(request, post_identifier):
     if not is_valid_pattern(post_identifier, Patterns.uuid4):
         return log_and_return_json("get_post_details", {'error': "Invalid post identifier"}, status=400)
 
-    post = get_post_with_identifier(post_identifier)
+    # One query for both: a photo swapped in between two would come out as the old
+    # photo with nothing pending, and clients would stop waiting for the new one.
+    post = Post.objects.select_related('image_replacement').filter(post_identifier=post_identifier).first()
     if post is not None and can_view_post(post, request.user):
         total_likes = post.postlike_set.count()
         # The caller's own report (if any), so clients can offer "retract
@@ -4044,6 +4161,8 @@ def get_post_details(request, post_identifier):
             **_post_tags(post),
             **_author_status_fields(post, request.user),
         }
+        if post.author_id == request.user.id:
+            post_data[Fields.image_replacement] = _image_replacement_state(post)
         return log_and_return_json("get_post_details", post_data)
     else:
         logger.warning(f"Get post details failed: Post {post_identifier} not found")

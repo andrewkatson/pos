@@ -43,8 +43,10 @@ fun PostImageWithFallback(
         return
     }
     // Once the compressed URL errors, switch to the original. Keyed to the post id
-    // so a recycled grid cell resets when it's reused for a different post.
-    var useOriginal by remember(post.postIdentifier) { mutableStateOf(false) }
+    // so a recycled grid cell resets when it's reused for a different post, and to
+    // the photo, which can be swapped (issue #651); its signature changes with
+    // every response.
+    var useOriginal by remember(post.postIdentifier, post.imageUrl.substringBefore('?')) { mutableStateOf(false) }
     val model = if (useOriginal) post.originalImageUrl else post.imageUrl
     // The placeholder shown while the image loads (and kept as the error image so
     // a tile whose compressed and original URLs both fail isn't left blank): the

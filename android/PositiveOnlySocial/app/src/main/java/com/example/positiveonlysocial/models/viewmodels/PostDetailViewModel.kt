@@ -7,19 +7,26 @@ import com.example.positiveonlysocial.api.ApiErrors
 import com.example.positiveonlysocial.api.PositiveOnlySocialAPI
 import com.example.positiveonlysocial.data.model.*
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import com.example.positiveonlysocial.data.uploader.ImageUploader
+import com.example.positiveonlysocial.data.uploader.JpegMetadata
 import com.example.positiveonlysocial.util.AudienceSaves
 import com.example.positiveonlysocial.util.PostEvents
 import com.example.positiveonlysocial.util.withSavedAudience
 import com.example.positiveonlysocial.util.parseBackendDate
 import com.example.positiveonlysocial.util.savedEditIsNewer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import retrofit2.Response
 import java.util.Date
 
@@ -29,11 +36,17 @@ private const val TAG = "PostDetailViewModel"
  * A page shorter than this is the thread's last. */
 const val COMMENT_BATCH_SIZE = 30
 
+/** How often, and how many times, an open post asks whether a replacement photo
+ * has been checked (issue #651). Opening the post again shows the outcome too. */
+const val PHOTO_CHECK_INTERVAL_MS = 5_000L
+const val MAX_PHOTO_CHECKS = 24
+
 class PostDetailViewModel(
     private val postIdentifier: String,
     private val api: PositiveOnlySocialAPI,
     private val keychainHelper: KeychainHelperProtocol,
-    private val account: String = "userSessionToken"
+    private val account: String = "userSessionToken",
+    private val imageUploader: ImageUploader = ImageUploader()
 ) : ViewModel() {
 
     // Published State
@@ -149,6 +162,27 @@ class PostDetailViewModel(
 
     private val _commentToChangeAudience = MutableStateFlow<CommentViewData?>(null)
     val commentToChangeAudience: StateFlow<CommentViewData?> = _commentToChangeAudience.asStateFlow()
+
+    // Drive the dialog for swapping the post's photo for the original (issue
+    // #651). It stays open until the photo has been accepted for checking, so a
+    // refused one can be swapped for another.
+    private val _showReplacePhotoDialog = MutableStateFlow(false)
+    val showReplacePhotoDialog: StateFlow<Boolean> = _showReplacePhotoDialog.asStateFlow()
+
+    private val _uncompressedQuota = MutableStateFlow<UncompressedQuota?>(null)
+    val uncompressedQuota: StateFlow<UncompressedQuota?> = _uncompressedQuota.asStateFlow()
+
+    private val _isReplacingPhoto = MutableStateFlow(false)
+    val isReplacingPhoto: StateFlow<Boolean> = _isReplacingPhoto.asStateFlow()
+
+    private val _replacePhotoError = MutableStateFlow<String?>(null)
+    val replacePhotoError: StateFlow<String?> = _replacePhotoError.asStateFlow()
+
+    private var photoCheck: Job? = null
+
+    // Counts the changes to the post's photo or its replacement seen here, so a
+    // load sent before the latest one keeps what it brought.
+    private var photoVersion = 0
 
     // Edits saved on this screen (issue #462). A load whose request went out
     // before a save can land after it with the old text, so every load
@@ -318,6 +352,7 @@ class PostDetailViewModel(
 
     private suspend fun loadAllDataInternal() {
         val audienceMark = AudienceSaves.mark()
+        val photoMark = photoVersion
         try {
             // These authenticated GETs need the session token so the backend can
             // report whether the current user has liked the post / each comment.
@@ -333,7 +368,15 @@ class PostDetailViewModel(
             // 1. Fetch the main post details
             val postResponse = api.getPostDetails(token, postIdentifier)
             if (postResponse.isSuccessful) {
-                _postDetail.value = postResponse.body()?.let { applySavedEdit(it).withSavedAudience(audienceMark) }
+                val shown = _postDetail.value
+                val loaded = postResponse.body()?.let { applySavedEdit(it).withSavedAudience(audienceMark) }
+                if (shown != null && photoVersion != photoMark) {
+                    _postDetail.value = loaded?.withPhotoOf(shown)
+                } else {
+                    _postDetail.value = loaded
+                    watchPhotoReplacement()
+                    announceUncompressedPhoto()
+                }
             } else {
                 throw Exception("Failed to load post details")
             }
@@ -918,6 +961,138 @@ class PostDetailViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to edit comment", e)
                 _alertMessage.value = ApiErrors.messageFor(e, fallback = "Something went wrong. Please try again.")
+            }
+        }
+    }
+
+    /** Offered on the user's own live post whose photo is still compressed, one
+     * attempt at a time (issue #651). */
+    fun canReplacePhoto(): Boolean {
+        val post = _postDetail.value ?: return false
+        return isOwnPost() && post.imageUrl != null && post.isUncompressed != true &&
+            post.hidden != true && post.imageReplacement?.isPending != true
+    }
+
+    fun openReplacePhotoDialog() {
+        _replacePhotoError.value = null
+        _uncompressedQuota.value = null
+        _showReplacePhotoDialog.value = true
+        viewModelScope.launch {
+            try {
+                val userSession = keychainHelper.load(UserSession::class.java, service, account)
+                _uncompressedQuota.value = userSession?.let { api.getUncompressedQuota(it.sessionToken).body() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to load the uncompressed photo allowance", e)
+            }
+            if (_uncompressedQuota.value == null) {
+                _replacePhotoError.value = "Could not load your uncompressed photo allowance. Please try again later."
+            }
+        }
+    }
+
+    fun closeReplacePhotoDialog() {
+        if (!_isReplacingPhoto.value) _showReplacePhotoDialog.value = false
+    }
+
+    /**
+     * Uploads the original and asks for the swap (issue #651). The post keeps
+     * its photo until the backend has checked this one. [readPhoto] returns the
+     * picked file's bytes.
+     */
+    fun replacePhoto(readPhoto: suspend () -> ByteArray?) {
+        val maxBytes = _uncompressedQuota.value?.maxBytes ?: return
+        if (_isReplacingPhoto.value) return
+        _isReplacingPhoto.value = true
+        _replacePhotoError.value = null
+        viewModelScope.launch {
+            try {
+                _replacePhotoError.value = sendOriginal(readPhoto, maxBytes)
+                if (_replacePhotoError.value == null) _showReplacePhotoDialog.value = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to replace the photo", e)
+                _replacePhotoError.value = ApiErrors.messageFor(e, fallback = "We couldn't upload your photo. Please try again.")
+            } finally {
+                _isReplacingPhoto.value = false
+            }
+        }
+    }
+
+    /** Returns what went wrong, or null. */
+    private suspend fun sendOriginal(readPhoto: suspend () -> ByteArray?, maxBytes: Long): String? {
+        val token = keychainHelper.load(UserSession::class.java, service, account)?.sessionToken
+            ?: return "Not logged in."
+        // Checked before asking for an upload URL, so a photo that is too large
+        // never uses one up.
+        val original = try {
+            readPhoto()?.let { imageUploader.originalJpeg(it, maxBytes) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not prepare the original photo", e)
+            null
+        } ?: return "That photo could not be opened."
+        if (original.size > maxBytes) {
+            return "This photo is larger than ${maxBytes / (1024 * 1024)} MB, the limit for uncompressed photos."
+        }
+        val sha256 = withContext(Dispatchers.Default) { JpegMetadata.sha256(original) }
+
+        val uploadResponse = api.createUploadUrl(token)
+        val upload = uploadResponse.body()
+            ?: return ApiErrors.messageFor(uploadResponse, fallback = "We couldn't upload your photo. Please try again.")
+        imageUploader.uploadOriginal(original, upload.uploadUrl)
+        val response = api.replacePostImage(token, postIdentifier, ReplacePostImageRequest(upload.imageUrl, sha256))
+        val result = response.body()
+            ?: return ApiErrors.messageFor(response, fallback = "Failed to replace the photo. Please try again.")
+        photoVersion++
+        _postDetail.value = _postDetail.value?.copy(imageReplacement = result.imageReplacement)
+        if (result.imageReplacement != null) {
+            watchPhotoReplacement()
+        } else if (!showCheckedPhoto()) {
+            refresh()
+        }
+        return null
+    }
+
+    /** Shows the outcome of the latest replacement. False if it is still being
+     * checked, or can't be fetched. Not a [refresh], which is skipped while the
+     * page is loading. */
+    private suspend fun showCheckedPhoto(): Boolean {
+        val latest = try {
+            keychainHelper.load(UserSession::class.java, service, account)
+                ?.let { api.getPostDetails(it.sessionToken, postIdentifier).body() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not check on the replacement photo", e)
+            null
+        }
+        if (latest == null || latest.imageReplacement?.isPending == true) return false
+        photoVersion++
+        _postDetail.value = _postDetail.value?.withPhotoOf(latest)
+        announceUncompressedPhoto()
+        return true
+    }
+
+    /** Lets lists loaded before a swap show the new photo. Also after a load, as
+     * the check may have finished while this screen was closed. */
+    private fun announceUncompressedPhoto() {
+        _postDetail.value?.takeIf { isOwnPost() && it.isUncompressed == true }?.let(PostEvents::photoUncompressed)
+    }
+
+    /** While a replacement is being checked, asks now and then whether it is
+     * done, for two minutes at most. Outlives this screen: the author may be
+     * back in a list, which has to show the new photo too, before that. */
+    private fun watchPhotoReplacement() {
+        photoCheck?.cancel()
+        if (_postDetail.value?.imageReplacement?.isPending != true) return
+        photoCheck = CoroutineScope(Dispatchers.Main.immediate).launch {
+            repeat(MAX_PHOTO_CHECKS) {
+                delay(PHOTO_CHECK_INTERVAL_MS)
+                if (showCheckedPhoto()) return@launch
             }
         }
     }

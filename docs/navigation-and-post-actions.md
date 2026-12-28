@@ -101,6 +101,9 @@ profile grid, and the Feed — without opening the post first:
   [Deleting comments on your post](#deleting-comments-on-your-post-issue-603)).
 - **Edit caption**, offered only on your own posts (see
   [Editing captions and comments](#editing-captions-and-comments-issue-462)).
+- **Replace with uncompressed photo**, on the post-detail screen only, for your own
+  live post with a compressed photo (see
+  [Replacing a compressed photo with the original](images.md#replacing-a-compressed-photo-with-the-original)).
 - **Change audience**, offered only on your own posts and comments (see
   [Changing the audience later](audience-and-relationships.md#changing-the-audience-later-issue-650)).
 - **Share**, offered on every post (see [Sharing](sharing.md)).

@@ -9,11 +9,12 @@ from user_system.constants import (
     CLASSIFICATION_MAX_ATTEMPTS,
     HIDDEN_REASON_CLASSIFIER_FINAL,
     HIDDEN_REASON_PENDING_CLASSIFICATION,
+    IMAGE_REPLACEMENT_PENDING,
     PROFILE_IMAGE_STATUS_PENDING,
     REVIEW_STATUS_ESCALATED,
     REVIEW_STATUS_PENDING,
 )
-from user_system.models import ModerationReview, Post, PositiveOnlySocialUser
+from user_system.models import ModerationReview, Post, PositiveOnlySocialUser, PostImageReplacement
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +143,23 @@ class Command(BaseCommand):
             else:
                 tasks.enqueue_profile_photo_classification(user.id)
 
+        # --- Stuck photo replacements: re-enqueue (issue #651). ---
+        # The job itself gives up once its attempts are spent, which leaves the
+        # post as it was, so there is nothing to alert about. Old failures have
+        # been seen by now and are cleared.
+        stuck_replacements = PostImageReplacement.objects.filter(
+            status=IMAGE_REPLACEMENT_PENDING, updated_time__lte=stuck_cutoff)
+        replacements_requeued = 0
+        for post_id in list(stuck_replacements.values_list('post_id', flat=True)):
+            replacements_requeued += 1
+            if dry_run:
+                self.stdout.write(f"[dry-run] would re-enqueue the new photo check for post {post_id}")
+            else:
+                tasks.enqueue_image_replacement(post_id)
+        if not dry_run:
+            PostImageReplacement.objects.exclude(status=IMAGE_REPLACEMENT_PENDING).filter(
+                updated_time__lte=now - timedelta(days=tombstone_days)).delete()
+
         # --- Stuck report reviews: re-enqueue or escalate (issue #467). ---
         # Same reconciliation, opposite fail direction. Reported content is
         # visible while its review is pending, so a review that fell out of the
@@ -214,6 +232,7 @@ class Command(BaseCommand):
                    f"(fail-closed, {newly_alerted} newly alerted); "
                    f"{photos_requeued} stuck pending profile photo(s); {photos_exhausted} "
                    f"photo(s) exhausted (fail-closed, {photos_newly_alerted} newly alerted); "
+                   f"{replacements_requeued} stuck photo replacement(s); "
                    f"{reviews_requeued} stuck report review(s); {reviews_escalated} escalated "
                    f"to a moderator; "
                    f"{len(unconverted_owner_ids)} public account(s) with unconverted follow requests; "

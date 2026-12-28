@@ -151,6 +151,12 @@ struct PostDetailView: View {
                                     .presentationCompactAdaptation(.popover)
                             }
                         }
+                        if let replacement = viewModel.photoReplacement {
+                            Text(replacement.message)
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                                .accessibilityIdentifier("PhotoReplacementStatus")
+                        }
                         HStack(alignment: .center, spacing: 6) {
                             // The author's profile photo (issue #7) next to their
                             // name.
@@ -414,6 +420,10 @@ struct PostDetailView: View {
                 viewModel.editComment(comment, commentText: commentText, formatting: formatting)
             }
         }
+        // The original for a compressed photo (issue #651).
+        .sheet(isPresented: $viewModel.showReplacePhotoSheet) {
+            ReplacePhotoView(viewModel: viewModel)
+        }
         // Who can see your own post or comment (issue #650).
         .sheet(isPresented: $viewModel.showChangeAudienceSheet) {
             ChangeAudienceView(audience: viewModel.postDetail?.audience) { audience in
@@ -471,6 +481,12 @@ struct PostDetailView: View {
             if viewModel.isOwnPost {
                 menuRow("Change Audience", identifier: "ChangeAudienceActionButton") {
                     viewModel.showChangeAudienceSheet = true
+                }
+            }
+            // Swap the compressed photo for the original (issue #651).
+            if viewModel.canReplacePhoto {
+                menuRow("Replace With Uncompressed Photo", identifier: "ReplacePhotoActionButton") {
+                    viewModel.showReplacePhotoSheet = true
                 }
             }
             // Edit the caption (issue #462), once the post is live.
@@ -567,6 +583,8 @@ struct PostDetailImage: View {
                 .resizable()
                 .scaledToFit()
                 .aspectRatio(1, contentMode: .fit)
+                // Another photo (issue #651) gets its own try at the compressed copy.
+                .onChange(of: SignedImageURL.unsigned(imageUrl)) { useOriginal = false }
         } else {
             // A text-only post (#307): the caption is the tile,
             // with the same square footprint and gestures, styled with the

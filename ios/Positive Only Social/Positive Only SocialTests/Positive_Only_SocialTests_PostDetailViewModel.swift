@@ -14,6 +14,7 @@
 
 import Testing
 import Foundation
+import UIKit
 @testable import Positive_Only_Social
 
 @MainActor
@@ -831,6 +832,181 @@ struct Positive_Only_SocialTests_PostDetailViewModel {
 
         #expect(sut.postDetail?.audience == PostAudience.public.rawValue)
         #expect(sut.alertMessage != nil)
+    }
+
+    // --- Swapping the photo for the original (issue #651) ---
+
+    /// Your own post with a compressed photo, open on its page. Uploads are
+    /// recorded instead of sent.
+    private func setupPhotoPost(account: String) async throws -> (sut: PostDetailViewModel, token: String, postID: String) {
+        let token = try await setupLoggedInUser(username: "author", account: account)
+        let data = try await stubAPI.makePost(sessionManagementToken: token, imageURL: "https://example.com/old.jpeg", caption: "Sunny")
+        struct Created: Decodable { let post_identifier: String }
+        let postID = try JSONDecoder().decode(Created.self, from: data).post_identifier
+        let sut = PostDetailViewModel(postIdentifier: postID, api: stubAPI, keychainHelper: keychainHelper, account: account)
+        sut.photoCheckInterval = .milliseconds(20)
+        sut.uploadOriginal = { _, _ in }
+        await yield()
+        return (sut, token, postID)
+    }
+
+    private func original() throws -> Data {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { $0.fill(CGRect(x: 0, y: 0, width: 8, height: 8)) }
+        return try #require(image.jpegData(compressionQuality: 1))
+    }
+
+    @Test func testReplacePhoto_SwapsItAndUsesASlot() async throws {
+        let (sut, token, _) = try await setupPhotoPost(account: "replacePhoto_account")
+        #expect(sut.canReplacePhoto)
+        var uploaded: Data?
+        sut.uploadOriginal = { data, _ in uploaded = data }
+        let photo = try original()
+        let list = PostActionsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: "replacePhoto_account")
+        let rows = try await stubAPI.getPostsForUser(sessionManagementToken: token, username: "author", batch: 0)
+        let row = try #require(try JSONDecoder().decode([Post].self, from: rows).first)
+        #expect(!list.photo(for: row).isUncompressed)
+
+        try await sut.replacePhoto(with: photo, maxBytes: 1_000_000)
+
+        #expect(uploaded == (try OriginalPhoto.jpeg(from: photo)))
+        #expect(sut.postDetail?.isUncompressed == true)
+        #expect(sut.postDetail?.imageURL != "https://example.com/old.jpeg")
+        #expect(sut.photoReplacement == nil)
+        #expect(!sut.canReplacePhoto, "An uncompressed photo can't be replaced again")
+        #expect(try await sut.uncompressedQuota().used == 1)
+        await yield()
+        #expect(list.photo(for: row) == PostPhoto(
+            imageUrl: sut.postDetail?.imageURL, originalImageUrl: sut.postDetail?.originalImageURL, isUncompressed: true),
+            "A list loaded before the swap shows the new photo")
+    }
+
+    @Test func testReplacePhoto_WaitsForTheCheckThenReloads() async throws {
+        let (sut, token, postID) = try await setupPhotoPost(account: "replacePhotoPending_account")
+        stubAPI.uncompressedImageLimit = 1
+        let pending = ImageReplacement(status: "pending", message: "Being checked")
+        stubAPI.nextImageReplacement = pending
+
+        try await sut.replacePhoto(with: try original(), maxBytes: 1_000_000)
+        #expect(sut.photoReplacement == pending)
+        #expect(sut.postDetail?.isUncompressed == false)
+        #expect(!sut.canReplacePhoto, "One attempt at a time")
+        #expect(try await sut.uncompressedQuota().used == 1, "A pending original holds a slot")
+        do {
+            _ = try await stubAPI.replacePostImage(sessionManagementToken: token, postIdentifier: postID, imageURL: "https://example.com/x.jpeg", imageSHA256: nil)
+            Issue.record("A second replacement was accepted while one is being checked")
+        } catch APIError.serverError(let statusCode, _) {
+            #expect(statusCode == 409)
+        }
+        await #expect(throws: (any Error).self) {
+            try await self.stubAPI.makePost(sessionManagementToken: token, imageURL: "https://example.com/x.jpeg", caption: "Sunny", uncompressed: true)
+        }
+
+        stubAPI.finishImageReplacement(postIdentifier: postID, as: nil)
+        for _ in 0..<100 where sut.postDetail?.isUncompressed != true { try await Task.sleep(for: .milliseconds(30)) }
+        #expect(sut.postDetail?.isUncompressed == true)
+        #expect(sut.postDetail?.imageURL != "https://example.com/old.jpeg")
+        #expect(sut.photoReplacement == nil)
+    }
+
+    @Test func testReplacePhoto_ListsHearOfItAfterThePageIsClosed() async throws {
+        let account = "replacePhotoClosed_account"
+        var sut: PostDetailViewModel?
+        let token, postID: String
+        (sut, token, postID) = try await setupPhotoPost(account: account)
+        let list = PostActionsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: account)
+        let rows = try await stubAPI.getPostsForUser(sessionManagementToken: token, username: "author", batch: 0)
+        let row = try #require(try JSONDecoder().decode([Post].self, from: rows).first)
+        stubAPI.nextImageReplacement = ImageReplacement(status: "pending", message: "Being checked")
+        try await sut?.replacePhoto(with: try original(), maxBytes: 1_000_000)
+
+        sut = nil
+        stubAPI.finishImageReplacement(postIdentifier: postID, as: nil)
+        for _ in 0..<100 where !list.photo(for: row).isUncompressed { try await Task.sleep(for: .milliseconds(30)) }
+        #expect(list.photo(for: row).isUncompressed)
+    }
+
+    @Test func testReplacePhoto_LoadSentBeforeTheSwapNeitherHidesNorUndoesIt() async throws {
+        let (sut, _, postID) = try await setupPhotoPost(account: "replacePhotoStaleLoad_account")
+        let pending = ImageReplacement(status: "pending", message: "Being checked")
+        stubAPI.nextImageReplacement = pending
+        /// Starts a load whose answer is decided now but arrives on `finish`.
+        func startSlowLoad() async -> (load: Task<Void, Never>, finish: AsyncStream<Void>.Continuation) {
+            let (gate, finish) = AsyncStream<Void>.makeStream()
+            let (held, isHeld) = AsyncStream<Void>.makeStream()
+            stubAPI.beforeNextPostDetails = {
+                isHeld.finish()
+                for await _ in gate {}
+            }
+            let load = Task { await sut.refresh() }
+            for await _ in held {}
+            return (load, finish)
+        }
+
+        // Slow enough that the check doesn't finish before the second load.
+        sut.photoCheckInterval = .milliseconds(300)
+        let first = await startSlowLoad()
+        try await sut.replacePhoto(with: try original(), maxBytes: 1_000_000)
+        first.finish.finish()
+        await first.load.value
+        #expect(sut.photoReplacement == pending)
+
+        // The check finishes while another load is still under way.
+        let second = await startSlowLoad()
+        stubAPI.finishImageReplacement(postIdentifier: postID, as: nil)
+        for _ in 0..<100 where sut.postDetail?.isUncompressed != true { try await Task.sleep(for: .milliseconds(30)) }
+        #expect(sut.isLoading)
+        #expect(sut.postDetail?.isUncompressed == true)
+        second.finish.finish()
+        await second.load.value
+        #expect(sut.postDetail?.isUncompressed == true)
+        #expect(sut.postDetail?.imageURL != "https://example.com/old.jpeg")
+        #expect(sut.photoReplacement == nil)
+    }
+
+    @Test func testReplacePhoto_TurnedDownSaysWhyAndCanBeRetried() async throws {
+        let (sut, _, _) = try await setupPhotoPost(account: "replacePhotoDifferent_account")
+        let different = ImageReplacement(status: "different_photo", message: "Another photo")
+        stubAPI.nextImageReplacement = different
+
+        try await sut.replacePhoto(with: try original(), maxBytes: 1_000_000)
+        await sut.refresh()
+
+        #expect(sut.photoReplacement == different)
+        #expect(sut.postDetail?.isUncompressed == false)
+        #expect(sut.postDetail?.imageURL == "https://example.com/old.jpeg")
+        #expect(try await sut.uncompressedQuota().used == 0, "Turned down, it frees its slot")
+        #expect(sut.canReplacePhoto)
+    }
+
+    @Test func testReplacePhoto_TooLargeIsRefusedBeforeUploading() async throws {
+        let (sut, _, _) = try await setupPhotoPost(account: "replacePhotoTooLarge_account")
+        sut.uploadOriginal = { _, _ in Issue.record("Nothing should be uploaded") }
+        let photo = try original()
+        do {
+            try await sut.replacePhoto(with: photo, maxBytes: 10)
+            Issue.record("A photo over the limit was accepted")
+        } catch {
+            #expect(error.userFacingMessage.contains("larger than"))
+        }
+    }
+
+    @Test func testReplacePhoto_NotOfferedForTextOrSomeoneElsesPost() async throws {
+        struct Created: Decodable { let post_identifier: String }
+        let token = try await setupLoggedInUser(username: "author", account: "replacePhotoText_account")
+        let textData = try await stubAPI.makePost(sessionManagementToken: token, imageURL: nil, caption: "Just words")
+        let textID = try JSONDecoder().decode(Created.self, from: textData).post_identifier
+        let text = PostDetailViewModel(postIdentifier: textID, api: stubAPI, keychainHelper: keychainHelper, account: "replacePhotoText_account")
+        await yield()
+        #expect(text.isOwnPost)
+        #expect(!text.canReplacePhoto)
+
+        let otherToken = try await registerUserAndGetToken(username: "photographer")
+        let data = try await stubAPI.makePost(sessionManagementToken: otherToken, imageURL: "https://example.com/a.jpeg", caption: "Theirs")
+        let postID = try JSONDecoder().decode(Created.self, from: data).post_identifier
+        let other = PostDetailViewModel(postIdentifier: postID, api: stubAPI, keychainHelper: keychainHelper, account: "replacePhotoText_account")
+        await yield()
+        #expect(other.postDetail != nil)
+        #expect(!other.canReplacePhoto)
     }
 
     @Test func testEditCaption_OwnPost_SavesCaptionAndMarksEdited() async throws {

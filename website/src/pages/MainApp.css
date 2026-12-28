@@ -1473,6 +1473,12 @@ a.audience-badge {
   line-height: 1;
 }
 
+/* How a photo swap is going (issue #651). */
+.detail-photo-status {
+  margin: 0.5rem 0 0.75rem;
+  color: rgba(255, 255, 255, 0.55);
+}
+
 .detail-caption {
   margin: 0 0 1rem;
   line-height: 1.5;

@@ -5,7 +5,9 @@ import com.example.positiveonlysocial.data.model.CommentRequest
 import com.example.positiveonlysocial.data.model.CreatePostRequest
 import com.example.positiveonlysocial.data.model.EditCommentRequest
 import com.example.positiveonlysocial.data.model.EditPostRequest
+import com.example.positiveonlysocial.data.model.ImageReplacement
 import com.example.positiveonlysocial.data.model.RegisterRequest
+import com.example.positiveonlysocial.data.model.ReplacePostImageRequest
 import com.example.positiveonlysocial.data.model.SetAudienceRequest
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -65,6 +67,45 @@ class StatefulStubbedApiEditTest {
         assertEquals(400, api.editPost(token, postId, EditPostRequest("negative")).code())
         assertFalse(api.editPost(otherToken, postId, EditPostRequest("mine now")).isSuccessful)
         assertEquals("sunny day", api.getPostDetails(token, postId).body()!!.caption)
+    }
+
+    @Test
+    fun `replacePostImage is author-only and takes a slot (#651)`() = runTest {
+        val api = StatefulStubbedAPI()
+        val token = register(api, "author")
+        val otherToken = register(api, "other")
+        val postId = api.makePost(token, CreatePostRequest(imageUrl = "old", caption = "sunny day")).body()!!.postIdentifier
+        val request = ReplacePostImageRequest("new", "a".repeat(64))
+
+        assertFalse(api.replacePostImage(otherToken, postId, request).isSuccessful)
+        assertNull(api.replacePostImage(token, postId, request).body()!!.imageReplacement)
+
+        val details = api.getPostDetails(token, postId).body()!!
+        assertEquals("new", details.imageUrl)
+        assertEquals(true, details.isUncompressed)
+        assertEquals(1, api.getUncompressedQuota(token).body()!!.used)
+        assertFalse(api.replacePostImage(token, postId, request).isSuccessful)
+    }
+
+    @Test
+    fun `a pending replacement holds a slot and a failed one frees it (#651)`() = runTest {
+        val api = StatefulStubbedAPI().apply { uncompressedImageLimit = 1 }
+        val token = register(api, "author")
+        suspend fun post() =
+            api.makePost(token, CreatePostRequest(imageUrl = "old", caption = "sunny day")).body()!!.postIdentifier
+        val (first, second) = post() to post()
+        val request = ReplacePostImageRequest("new", "a".repeat(64))
+
+        api.nextImageReplacement = ImageReplacement("different_photo", "Another photo")
+        assertTrue(api.replacePostImage(token, first, request).isSuccessful)
+        assertEquals(0, api.getUncompressedQuota(token).body()!!.used)
+
+        api.nextImageReplacement = ImageReplacement("pending", "Being checked")
+        assertTrue(api.replacePostImage(token, first, request).isSuccessful)
+        assertEquals(1, api.getUncompressedQuota(token).body()!!.used)
+        assertEquals(409, api.replacePostImage(token, first, request).code())
+        assertEquals(400, api.replacePostImage(token, second, request).code())
+        assertFalse(api.makePost(token, CreatePostRequest(imageUrl = "x", caption = "sunny", uncompressed = true)).isSuccessful)
     }
 
     @Test

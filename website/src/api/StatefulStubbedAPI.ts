@@ -83,6 +83,7 @@ import type {
   RequestResetRequest,
   ResendVerificationEmailRequest,
   ResetPasswordRequest,
+  ReplacePostImageResponse,
   SetAudienceResponse,
   SetCommentsDisabledResponse,
   SetProfilePhotoRequest,
@@ -1304,6 +1305,24 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     }
   }
 
+  async replacePostImage(postIdentifier: string, imageUrl: string): Promise<ReplacePostImageResponse> {
+    const user = this.requireUser()
+    const post = this.findPost(postIdentifier)
+    if (post.authorId !== user.id) {
+      throw new ApiError(400, 'No post with that identifier by that user')
+    }
+    if (!post.imageUrl) throw new ApiError(400, 'This post has no photo')
+    if (post.isUncompressed) throw new ApiError(400, "This post's photo is already uncompressed")
+    const quota = await this.getUncompressedQuota()
+    if (quota.uncompressed_images_used >= quota.uncompressed_image_limit) {
+      throw new ApiError(400, 'You are already using all 25 of your uncompressed photos. Delete one to free it up.')
+    }
+    // Checked instantly, like the backend without a queue.
+    post.imageUrl = imageUrl
+    post.isUncompressed = true
+    return { image_replacement: null }
+  }
+
   async setPostAudience(
     postIdentifier: string,
     audience: PostAudience,
@@ -1672,6 +1691,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       image_url: post.imageUrl,
       original_image_url: post.imageUrl,
       is_uncompressed: post.isUncompressed,
+      ...(post.authorId === user.id && { image_replacement: null }),
       caption: post.caption,
       caption_font: post.captionFont,
       background_color: post.backgroundColor,

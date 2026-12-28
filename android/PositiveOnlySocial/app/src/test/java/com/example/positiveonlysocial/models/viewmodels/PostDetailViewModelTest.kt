@@ -12,7 +12,14 @@ import com.example.positiveonlysocial.data.model.CommentThreadDto
 import com.example.positiveonlysocial.data.model.CommentViewData
 import com.example.positiveonlysocial.data.model.CommentThreadViewData
 import com.example.positiveonlysocial.data.model.GenericResponse
+import com.example.positiveonlysocial.data.model.CreateUploadUrlResponse
+import com.example.positiveonlysocial.data.model.ImageReplacement
 import com.example.positiveonlysocial.data.model.Post
+import com.example.positiveonlysocial.data.model.ReplacePostImageRequest
+import com.example.positiveonlysocial.data.model.ReplacePostImageResponse
+import com.example.positiveonlysocial.data.model.UncompressedQuota
+import com.example.positiveonlysocial.data.uploader.ImageUploader
+import com.example.positiveonlysocial.data.uploader.JpegMetadata
 import com.example.positiveonlysocial.data.model.PostAudience
 import com.example.positiveonlysocial.data.model.SetAudienceRequest
 import com.example.positiveonlysocial.data.model.SetAudienceResponse
@@ -20,7 +27,11 @@ import com.example.positiveonlysocial.data.model.SetCommentsDisabledResponse
 import com.example.positiveonlysocial.data.model.UserSession
 import java.util.Date
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import androidx.lifecycle.viewModelScope
+import com.example.positiveonlysocial.util.PostEvents
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -435,6 +446,168 @@ class PostDetailViewModelTest {
 
         assertEquals(before, own.postDetail.value?.audience)
         assertEquals("Nope", own.alertMessage.value)
+    }
+
+    // --- Swapping the photo for the original (issue #651) ---
+
+    private val original = byteArrayOf(1, 2, 3)
+    private val uploader: ImageUploader = mock()
+    private val checking = ImageReplacement("pending", "Being checked")
+
+    private fun ownPhoto(
+        isUncompressed: Boolean = false, replacement: ImageReplacement? = null,
+        imageUrl: String? = "url", author: String = "testuser", hidden: Boolean? = null
+    ) = Post(
+        postIdentifier, imageUrl, "caption", author, 1,
+        isUncompressed = isUncompressed, imageReplacement = replacement, hidden = hidden
+    )
+
+    private suspend fun serverHas(post: Post) =
+        whenever(api.getPostDetails("token123", postIdentifier)).thenReturn(Response.success(post))
+
+    /** The replace dialog, open on the user's own post, with a slot free. */
+    private suspend fun openReplaceDialog(maxBytes: Long = 100): PostDetailViewModel {
+        serverHas(ownPhoto())
+        whenever(api.getUncompressedQuota("token123")).thenReturn(Response.success(UncompressedQuota(3, 25, maxBytes)))
+        whenever(api.createUploadUrl("token123")).thenReturn(Response.success(CreateUploadUrlResponse("put", "new")))
+        whenever(uploader.originalJpeg(any(), any())).thenReturn(original)
+        val own = PostDetailViewModel(postIdentifier, api, keychainHelper, imageUploader = uploader)
+        assertTrue(own.canReplacePhoto())
+        own.openReplacePhotoDialog()
+        assertEquals(22, own.uncompressedQuota.value?.remaining)
+        return own
+    }
+
+    private fun PostDetailViewModel.awaitReplacement() {
+        // Hashing runs on a real background thread.
+        val deadline = System.currentTimeMillis() + 5_000
+        while (isReplacingPhoto.value && System.currentTimeMillis() < deadline) {
+            Thread.sleep(5)
+            mainDispatcherRule.testDispatcher.scheduler.runCurrent()
+        }
+        assertFalse(isReplacingPhoto.value)
+    }
+
+    @Test
+    fun `replacePhoto uploads the original and reloads once it has been checked (#651)`() = runTest {
+        val own = openReplaceDialog()
+        val request = ReplacePostImageRequest("new", JpegMetadata.sha256(original))
+        whenever(api.replacePostImage("token123", postIdentifier, request))
+            .thenReturn(Response.success(ReplacePostImageResponse(checking)))
+
+        own.replacePhoto { byteArrayOf(9) }
+        own.awaitReplacement()
+
+        verify(uploader).uploadOriginal(original, "put")
+        assertFalse(own.showReplacePhotoDialog.value)
+        assertEquals(checking, own.postDetail.value?.imageReplacement)
+        assertFalse(own.canReplacePhoto())
+
+        serverHas(ownPhoto(replacement = checking))
+        val scheduler = mainDispatcherRule.testDispatcher.scheduler
+        scheduler.advanceTimeBy(PHOTO_CHECK_INTERVAL_MS + 1)
+        assertEquals(checking, own.postDetail.value?.imageReplacement)
+        serverHas(ownPhoto(isUncompressed = true))
+        scheduler.advanceTimeBy(PHOTO_CHECK_INTERVAL_MS + 1)
+        assertEquals(true, own.postDetail.value?.isUncompressed)
+        assertNull(own.postDetail.value?.imageReplacement)
+        assertFalse(own.canReplacePhoto())
+    }
+
+    @Test
+    fun `lists hear of a swap that finishes after the page is closed (#651)`() = runTest {
+        val own = openReplaceDialog()
+        whenever(api.replacePostImage(any(), any(), any()))
+            .thenReturn(Response.success(ReplacePostImageResponse(checking)))
+        own.replacePhoto { byteArrayOf(9) }
+        own.awaitReplacement()
+        val announced = mutableListOf<Post>()
+        val listening = launch(mainDispatcherRule.testDispatcher) { PostEvents.uncompressedPhotos.collect { announced += it } }
+
+        own.viewModelScope.cancel()
+        serverHas(ownPhoto(isUncompressed = true))
+        mainDispatcherRule.testDispatcher.scheduler.advanceTimeBy(PHOTO_CHECK_INTERVAL_MS + 1)
+
+        assertEquals(listOf(ownPhoto(isUncompressed = true)), announced)
+        listening.cancel()
+    }
+
+    @Test
+    fun `a load sent before the swap neither hides its progress nor undoes it (#651)`() = runTest {
+        val own = openReplaceDialog()
+        whenever(api.replacePostImage(any(), any(), any()))
+            .thenReturn(Response.success(ReplacePostImageResponse(checking)))
+        val respond = List(2) { kotlinx.coroutines.CompletableDeferred<Unit>() }
+        // Stubbed once: stubbing over an answer that waits would itself wait.
+        var answer: suspend () -> Post = { ownPhoto() }
+        whenever(api.getPostDetails("token123", postIdentifier)).doSuspendableAnswer { Response.success(answer()) }
+        val scheduler = mainDispatcherRule.testDispatcher.scheduler
+
+        answer = { respond[0].await(); ownPhoto() }
+        own.refresh()
+        own.replacePhoto { byteArrayOf(9) }
+        own.awaitReplacement()
+        respond[0].complete(Unit)
+        scheduler.runCurrent()
+        assertFalse(own.isRefreshing.value)
+        assertEquals(checking, own.postDetail.value?.imageReplacement)
+
+        // The check finishes while another load is still under way.
+        answer = { respond[1].await(); ownPhoto(replacement = checking) }
+        own.refresh()
+        answer = { ownPhoto(isUncompressed = true) }
+        scheduler.advanceTimeBy(PHOTO_CHECK_INTERVAL_MS + 1)
+        assertTrue(own.isRefreshing.value)
+        assertEquals(true, own.postDetail.value?.isUncompressed)
+        respond[1].complete(Unit)
+        scheduler.runCurrent()
+        assertFalse(own.isRefreshing.value)
+        assertEquals(true, own.postDetail.value?.isUncompressed)
+        assertNull(own.postDetail.value?.imageReplacement)
+    }
+
+    @Test
+    fun `replacePhoto refuses a photo over the limit before uploading (#651)`() = runTest {
+        val own = openReplaceDialog(maxBytes = 2)
+
+        own.replacePhoto { byteArrayOf(9) }
+        own.awaitReplacement()
+
+        assertTrue(own.replacePhotoError.value!!.contains("larger than"))
+        assertTrue(own.showReplacePhotoDialog.value)
+        verify(api, never()).createUploadUrl(any())
+    }
+
+    @Test
+    fun `replacePhoto shows why the backend refused and stays open (#651)`() = runTest {
+        val own = openReplaceDialog()
+        whenever(api.replacePostImage(any(), any(), any()))
+            .thenReturn(Response.error(400, "{\"error\":\"All used\"}".toResponseBody()))
+
+        own.replacePhoto { byteArrayOf(9) }
+        own.awaitReplacement()
+        assertEquals("All used", own.replacePhotoError.value)
+        assertTrue(own.showReplacePhotoDialog.value)
+
+        // A photo that can't be read is a different message.
+        own.replacePhoto { null }
+        own.awaitReplacement()
+        assertEquals("That photo could not be opened.", own.replacePhotoError.value)
+    }
+
+    @Test
+    fun `replacing is offered only for your own live compressed photo (#651)`() = runTest {
+        suspend fun offered(post: Post): Boolean {
+            serverHas(post)
+            return PostDetailViewModel(postIdentifier, api, keychainHelper).canReplacePhoto()
+        }
+        assertTrue(offered(ownPhoto()))
+        assertTrue(offered(ownPhoto(replacement = ImageReplacement("different_photo", "Another photo"))))
+        assertFalse(offered(ownPhoto(replacement = checking)))
+        assertFalse(offered(ownPhoto(isUncompressed = true)))
+        assertFalse(offered(ownPhoto(imageUrl = null)))
+        assertFalse(offered(ownPhoto(author = "someone")))
+        assertFalse(offered(ownPhoto(hidden = true)))
     }
 
     @Test

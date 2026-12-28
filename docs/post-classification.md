@@ -185,8 +185,9 @@ own posts only.
 Without `REDIS_URL` (local dev, tests, CI) there is no queue, so the job runs
 eagerly in-process; production must set `REDIS_URL` and run the worker. The
 `sweep_classifications` management command (scheduled, like
-`cleanup_orphan_images`) re-enqueues posts, **pending profile photos** and
-**pending report reviews** stuck past a threshold (default 15 min,
+`cleanup_orphan_images`) re-enqueues posts, **pending profile photos**,
+**pending report reviews** and [replacement
+photos](images.md#replacing-a-compressed-photo-with-the-original) stuck past a threshold (default 15 min,
 `--stuck-minutes`), alerts (log error) once an item has exhausted its retry
 budget — a report review escalates to the moderator queue instead, since its
 content is visible meanwhile — and purges old final-rejection tombstones

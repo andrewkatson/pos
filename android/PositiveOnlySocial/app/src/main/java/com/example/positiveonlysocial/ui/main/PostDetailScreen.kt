@@ -251,6 +251,12 @@ fun PostDetailScreen(
             )
         }
 
+        // The original for a compressed photo (issue #651).
+        val showReplacePhotoDialog by viewModel.showReplacePhotoDialog.collectAsState()
+        if (showReplacePhotoDialog) {
+            ReplacePhotoDialog(viewModel)
+        }
+
         // Who can see your own post or comment (issue #650).
         val showChangeAudienceDialog by viewModel.showChangeAudienceDialog.collectAsState()
         if (showChangeAudienceDialog) {
@@ -430,6 +436,9 @@ fun PostDetailScreen(
                                         },
                                         // Change who can see it (issue #650).
                                         onChangeAudience = { viewModel.setShowChangeAudienceDialog(true) },
+                                        // Swap the compressed photo for the
+                                        // original (issue #651).
+                                        onReplacePhoto = if (viewModel.canReplacePhoto()) ({ viewModel.openReplacePhotoDialog() }) else null,
                                         // Edit the caption (issue #462), once
                                         // the post is live.
                                         editLabel = "Edit Caption",
@@ -438,6 +447,15 @@ fun PostDetailScreen(
                                 }
                             }
                             
+                            post.imageReplacement?.let { replacement ->
+                                Text(
+                                    text = replacement.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("PhotoReplacementStatus")
+                                )
+                            }
+
                             Spacer(modifier = Modifier.height(8.dp))
                             
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -919,6 +937,9 @@ fun ActionMenu(
     // Change who can see your own post or comment (issue #650). Owner-only: the
     // row never shows on someone else's.
     onChangeAudience: (() -> Unit)? = null,
+    // Swap your own post's compressed photo for the original (issue #651). Null
+    // hides the row.
+    onReplacePhoto: (() -> Unit)? = null,
     // Whether Delete is offered. Your own items by default; a post's author can
     // also delete other people's comments on it (issue #603), so someone else's
     // comment there shows Report and Delete.
@@ -947,6 +968,12 @@ fun ActionMenu(
             DropdownMenuItem(
                 text = { Text("Change Audience") },
                 onClick = { onChangeAudience(); onDismiss() }
+            )
+        }
+        if (isOwn && onReplacePhoto != null) {
+            DropdownMenuItem(
+                text = { Text("Replace With Uncompressed Photo") },
+                onClick = { onReplacePhoto(); onDismiss() }
             )
         }
         if (isOwn && onToggleCommentsLock != null) {

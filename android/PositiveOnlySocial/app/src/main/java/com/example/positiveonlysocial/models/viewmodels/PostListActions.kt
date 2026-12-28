@@ -9,6 +9,7 @@ import com.example.positiveonlysocial.data.model.PostAudience
 import com.example.positiveonlysocial.data.model.ReportRequest
 import com.example.positiveonlysocial.data.model.SetAudienceRequest
 import com.example.positiveonlysocial.data.model.UserSession
+import com.example.positiveonlysocial.data.model.withPhotoOf
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
 import com.example.positiveonlysocial.util.CaptionEdit
 import com.example.positiveonlysocial.util.PostEvents
@@ -146,6 +147,14 @@ class PostListActions(
                 updatePost(postId) { it.copy(audience = audience) }
             }
         }
+        // And the photo with one swapped for the original on the post detail
+        // screen (issue #651).
+        scope.launch {
+            PostEvents.uncompressedPhotos.collect { swapped ->
+                swappedPhotos[swapped.postIdentifier] = swapped
+                reconcileSwappedPhotos()
+            }
+        }
         // And show a caption edited anywhere — this list included — in place
         // (issue #462), without refetching and reshuffling the list.
         scope.launch {
@@ -164,14 +173,31 @@ class PostListActions(
         // after it and replace the list with the old caption. Re-apply saved
         // edits to any row older than them whenever the list changes; a row at
         // least as new (a later edit made elsewhere, or a reload that already
-        // carries this one) wins.
+        // carries this one) wins. Likewise for a swapped photo.
         scope.launch {
-            posts.collect { reconcileCaptionEdits() }
+            posts.collect {
+                reconcileCaptionEdits()
+                reconcileSwappedPhotos()
+            }
         }
     }
 
     // Caption edits saved this session, keyed by post id (issue #462).
     private val captionEdits = mutableMapOf<String, CaptionEdit>()
+
+    // Posts whose photo was swapped for the original this session, by id (issue #651).
+    private val swappedPhotos = mutableMapOf<String, Post>()
+
+    /** A swap can't be undone, so a row that is still compressed was read before
+     * it. Any other row keeps its own photo URLs, which may be newer. */
+    private fun reconcileSwappedPhotos() {
+        val current = posts.value
+        val reconciled = current.map { post ->
+            val swapped = swappedPhotos[post.postIdentifier]
+            if (swapped != null && post.isUncompressed != true) post.withPhotoOf(swapped) else post
+        }
+        if (reconciled != current) posts.value = reconciled
+    }
 
     private fun reconcileCaptionEdits() {
         val current = posts.value

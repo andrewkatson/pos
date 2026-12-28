@@ -348,15 +348,6 @@ struct NewPostView: View {
         }
     }
 
-    /// The photo in full quality without its metadata, and its hash. Off the
-    /// main actor, since a large photo takes a moment.
-    private static func prepareOriginal(_ data: Data, maxBytes: Int) async throws -> (jpeg: Data, sha256: String) {
-        try await Task.detached(priority: .userInitiated) {
-            let jpeg = try OriginalPhoto.jpeg(from: data, maxBytes: maxBytes)
-            return (jpeg, OriginalPhoto.sha256(of: jpeg))
-        }.value
-    }
-
     /// An image post as the feed lays it out: the photo (or a placeholder that
     /// holds its place until one is picked) with the caption underneath in the
     /// chosen font (issue #450). The media is the same 1:1 square crop the
@@ -425,16 +416,13 @@ struct NewPostView: View {
                         // that is too large never uses one up.
                         var original: Data?
                         if uncompressed, let maxBytes = uncompressedQuota?.maxBytes {
-                            let prepared = try await Self.prepareOriginal(imageData, maxBytes: maxBytes)
-                            guard prepared.jpeg.count <= maxBytes else {
-                                throw ImageUploadError.tooLargeUncompressed(maxBytes: maxBytes)
-                            }
+                            let prepared = try await OriginalPhoto.prepare(imageData, maxBytes: maxBytes)
                             original = prepared.jpeg
                             imageSHA256 = prepared.sha256
                         } else {
                             // The hash only helps a future re-upload, so never
                             // lose a post over it.
-                            imageSHA256 = try? await Self.prepareOriginal(imageData, maxBytes: .max).sha256
+                            imageSHA256 = try? await OriginalPhoto.prepare(imageData).sha256
                         }
                         let uploadUrlData = try await api.createUploadUrl(
                             sessionManagementToken: userSession.sessionToken

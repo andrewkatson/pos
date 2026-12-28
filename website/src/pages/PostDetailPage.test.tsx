@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router'
 import { vi, beforeEach, afterEach, test, expect } from 'vitest'
@@ -32,13 +32,18 @@ vi.mock('../api/client', () => ({
     retractReportComment: vi.fn(),
     deleteComment: vi.fn(),
     editPost: vi.fn(),
+    getUncompressedQuota: vi.fn(),
+    replacePostImage: vi.fn(),
     setPostAudience: vi.fn(),
     setCommentAudience: vi.fn(),
     editComment: vi.fn(),
   },
 }))
 
+vi.mock('../api/s3Uploader', () => ({ uploadPostImage: vi.fn() }))
+
 import { apiClient } from '../api/client'
+import { uploadPostImage } from '../api/s3Uploader'
 const mockGetDetails = vi.mocked(apiClient.getPostDetails)
 const mockGetThreadRefs = vi.mocked(apiClient.getCommentsForPost)
 const mockGetThreadComments = vi.mocked(apiClient.getCommentsForThread)
@@ -1433,4 +1438,200 @@ test('a slow comment save landing after a refresh showed a later edit changes no
   await new Promise(resolve => setTimeout(resolve, 0))
   expect(screen.getByText('edited elsewhere')).toBeInTheDocument()
   expect(screen.queryByText('love this a lot')).not.toBeInTheDocument()
+})
+
+// ---- Replacing the photo with the uncompressed original (issue #651) ----
+
+const REPLACE = 'Replace with uncompressed photo'
+const checking = { status: 'pending' as const, message: 'Your uncompressed photo is being checked.' }
+const mockQuota = vi.mocked(apiClient.getUncompressedQuota)
+const mockReplace = vi.mocked(apiClient.replacePostImage)
+const mockUpload = vi.mocked(uploadPostImage)
+
+async function openPostMenu() {
+  await screen.findByText('sunshine')
+  await userEvent.click(screen.getByRole('button', { name: 'Post options' }))
+}
+
+function allowance(used: number) {
+  mockQuota.mockReset().mockResolvedValue({
+    uncompressed_images_used: used,
+    uncompressed_image_limit: 25,
+    max_uncompressed_image_bytes: 1000,
+  })
+}
+
+test('own post: sends the original and shows the swap once it is checked', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    localStorage.setItem('username', 'ada')
+    allowance(3)
+    mockGetDetails.mockResolvedValue({ ...post, image_replacement: null })
+    mockUpload.mockReset().mockResolvedValue({ imageUrl: 'http://img/new.jpg', imageSha256: 'abc' })
+    mockReplace.mockReset().mockResolvedValue({ image_replacement: checking })
+    renderDetail()
+    await openPostMenu()
+    await userEvent.click(screen.getByRole('menuitem', { name: REPLACE }))
+
+    const dialog = screen.getByRole('dialog', { name: REPLACE })
+    expect(dialog).toContainElement(document.activeElement as HTMLElement)
+    expect(await within(dialog).findByText(/3 of 25 used/)).toBeInTheDocument()
+    const file = new File(['x'], 'original.jpg', { type: 'image/jpeg' })
+    await userEvent.upload(within(dialog).getByLabelText('Original photo'), file)
+    mockGetDetails.mockResolvedValue({ ...post, image_replacement: checking })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Replace' }))
+
+    expect(await screen.findByText(checking.message)).toBeInTheDocument()
+    expect(mockUpload).toHaveBeenCalledWith(file, 1000)
+    expect(mockReplace).toHaveBeenCalledWith('p1', 'http://img/new.jpg', 'abc')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    // One at a time.
+    await userEvent.click(screen.getByRole('button', { name: 'Post options' }))
+    expect(screen.queryByRole('menuitem', { name: REPLACE })).not.toBeInTheDocument()
+
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    expect(screen.getByText(checking.message)).toBeInTheDocument()
+    // The old photo had fallen back to its original; the new one starts over.
+    fireEvent.error(screen.getByRole('img', { name: post.caption }))
+    mockGetDetails.mockResolvedValue({
+      ...post,
+      image_url: 'http://img/new-small.jpg?signature=1',
+      original_image_url: 'http://img/new.jpg',
+      is_uncompressed: true,
+      image_replacement: null,
+    })
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    expect(screen.queryByText(checking.message)).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Uncompressed photo/ })).toHaveAttribute('href', 'http://img/new.jpg')
+    expect(screen.getByRole('img', { name: post.caption })).toHaveAttribute('src', 'http://img/new-small.jpg?signature=1')
+
+    const calls = mockGetDetails.mock.calls.length
+    await act(() => vi.advanceTimersByTimeAsync(20000))
+    expect(mockGetDetails).toHaveBeenCalledTimes(calls)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('own post: a load sent before the swap does not hide its progress', async () => {
+  localStorage.setItem('username', 'ada')
+  allowance(3)
+  mockGetDetails.mockResolvedValue({ ...post, image_replacement: null })
+  mockUpload.mockReset().mockResolvedValue({ imageUrl: 'http://img/new.jpg', imageSha256: 'abc' })
+  mockReplace.mockReset().mockResolvedValue({ image_replacement: checking })
+  renderDetail()
+  await openPostMenu()
+  await userEvent.click(screen.getByRole('menuitem', { name: REPLACE }))
+  const dialog = screen.getByRole('dialog', { name: REPLACE })
+  await within(dialog).findByText(/3 of 25 used/)
+  await userEvent.upload(
+    within(dialog).getByLabelText('Original photo'),
+    new File(['x'], 'original.jpg', { type: 'image/jpeg' }),
+  )
+
+  let answerSlowly!: (details: typeof post & { image_replacement: null }) => void
+  const calls = mockGetDetails.mock.calls.length
+  mockGetDetails.mockReturnValueOnce(new Promise(resolve => (answerSlowly = resolve)))
+  await userEvent.selectOptions(screen.getByLabelText('Filter comments by group'), 'friend')
+  await waitFor(() => expect(mockGetDetails).toHaveBeenCalledTimes(calls + 1))
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Replace' }))
+  expect(await screen.findByText(checking.message)).toBeInTheDocument()
+
+  await act(async () => answerSlowly({ ...post, caption: 'Reloaded', image_replacement: null }))
+  expect(screen.getByText('Reloaded')).toBeInTheDocument()
+  expect(screen.getByText(checking.message)).toBeInTheDocument()
+})
+
+test('own post: a slow check does not overwrite a newer attempt', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    localStorage.setItem('username', 'ada')
+    allowance(3)
+    const failed = { status: 'different_photo' as const, message: 'Another photo' }
+    mockGetDetails.mockResolvedValue({ ...post, image_replacement: checking })
+    mockUpload.mockReset().mockResolvedValue({ imageUrl: 'http://img/new.jpg', imageSha256: 'abc' })
+    mockReplace.mockReset().mockResolvedValue({ image_replacement: checking })
+    renderDetail()
+    expect(await screen.findByText(checking.message)).toBeInTheDocument()
+
+    // The first check hangs; the second finds that the attempt failed.
+    let answerSlowly!: (details: typeof post & { image_replacement: typeof failed }) => void
+    mockGetDetails.mockReturnValueOnce(new Promise(resolve => (answerSlowly = resolve)))
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    mockGetDetails.mockResolvedValue({ ...post, image_replacement: failed })
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    expect(screen.getByText(failed.message)).toBeInTheDocument()
+
+    mockGetDetails.mockResolvedValue({ ...post, image_replacement: checking })
+    await openPostMenu()
+    await userEvent.click(screen.getByRole('menuitem', { name: REPLACE }))
+    const dialog = screen.getByRole('dialog', { name: REPLACE })
+    await within(dialog).findByText(/3 of 25 used/)
+    await userEvent.upload(
+      within(dialog).getByLabelText('Original photo'),
+      new File(['x'], 'original.jpg', { type: 'image/jpeg' }),
+    )
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Replace' }))
+    expect(await screen.findByText(checking.message)).toBeInTheDocument()
+
+    await act(async () => answerSlowly({ ...post, image_replacement: failed }))
+    expect(screen.getByText(checking.message)).toBeInTheDocument()
+    expect(screen.queryByText(failed.message)).not.toBeInTheDocument()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('a photo that was turned down says why and can be tried again', async () => {
+  localStorage.setItem('username', 'ada')
+  mockGetDetails.mockResolvedValue({
+    ...post,
+    image_replacement: { status: 'different_photo', message: 'That looks like another photo.' },
+  })
+  renderDetail()
+  expect(await screen.findByText('That looks like another photo.')).toBeInTheDocument()
+  await openPostMenu()
+  expect(screen.getByRole('menuitem', { name: REPLACE })).toBeInTheDocument()
+})
+
+test('a refused upload keeps the dialog open with the reason', async () => {
+  localStorage.setItem('username', 'ada')
+  allowance(0)
+  mockGetDetails.mockResolvedValue({ ...post, image_replacement: null })
+  mockUpload.mockReset().mockRejectedValue(new Error('This photo is larger than 25 MB.'))
+  renderDetail()
+  await openPostMenu()
+  await userEvent.click(screen.getByRole('menuitem', { name: REPLACE }))
+  await screen.findByText(/0 of 25 used/)
+  await userEvent.upload(screen.getByLabelText('Original photo'), new File(['x'], 'a.jpg', { type: 'image/jpeg' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Replace' }))
+  expect(await screen.findByText('This photo is larger than 25 MB.')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Replace' })).toBeEnabled()
+})
+
+test('with no slot left the original cannot be chosen', async () => {
+  localStorage.setItem('username', 'ada')
+  allowance(25)
+  mockGetDetails.mockResolvedValue({ ...post, image_replacement: null })
+  renderDetail()
+  await openPostMenu()
+  await userEvent.click(screen.getByRole('menuitem', { name: REPLACE }))
+  expect(await screen.findByText(/All 25 used/)).toBeInTheDocument()
+  expect(screen.getByLabelText('Original photo')).toBeDisabled()
+})
+
+test.each([
+  ['someone else’s post', 'bob', { image_replacement: null }],
+  ['a text post', 'ada', { image_replacement: null, image_url: null }],
+  ['an uncompressed post', 'ada', { image_replacement: null, is_uncompressed: true }],
+  ['a hidden post', 'ada', { image_replacement: null, hidden: true }],
+  ['a backend without the feature', 'ada', {}],
+])('replacing the photo is not offered for %s', async (_name, username, fields) => {
+  localStorage.setItem('username', username)
+  mockGetDetails.mockResolvedValue({ ...post, ...fields })
+  renderDetail()
+  await screen.findAllByText('sunshine')
+  await userEvent.click(screen.getByRole('button', { name: 'Post options' }))
+  expect(screen.getByRole('menuitem', { name: 'Share' })).toBeInTheDocument()
+  expect(screen.queryByRole('menuitem', { name: REPLACE })).not.toBeInTheDocument()
 })

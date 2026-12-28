@@ -1802,3 +1802,19 @@ describe('setMood (#628)', () => {
     expect((await api.getProfile('moody')).mood).toBe('')
   })
 })
+
+test('an original replaces the photo of your own post and uses a slot (#651)', async () => {
+  const api = new StatefulStubbedAPI()
+  await register(api, 'ada')
+  const { post_identifier } = await api.createPost({ caption: 'sunny', image_url: 'http://img/old.jpg' })
+
+  expect(await api.replacePostImage(post_identifier, 'http://img/new.jpg')).toEqual({ image_replacement: null })
+  const details = await api.getPostDetails(post_identifier)
+  expect(details).toMatchObject({ image_url: 'http://img/new.jpg', is_uncompressed: true, image_replacement: null })
+  expect((await api.getUncompressedQuota()).uncompressed_images_used).toBe(1)
+  await expect(api.replacePostImage(post_identifier, 'http://img/x.jpg')).rejects.toThrow(/already uncompressed/)
+
+  await register(api, 'bob')
+  expect(await api.getPostDetails(post_identifier)).not.toHaveProperty('image_replacement')
+  await expect(api.replacePostImage(post_identifier, 'http://img/x.jpg')).rejects.toBeInstanceOf(ApiError)
+})
