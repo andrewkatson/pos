@@ -1180,14 +1180,14 @@ final class PostDetailViewModel: ObservableObject {
         announcedAs name: Notification.Name,
         _ request: @escaping (String) async throws -> Data
     ) {
-        guard let token = sessionToken() else {
+        guard let token = try? sessionToken() else {
             alertMessage = "Session not found."
             return
         }
         // Held strongly, so a save still waiting is sent after the screen closes.
         SavedAudience.inOrder(identifier) { [self] in
             // Signing in again must not carry out a choice still waiting.
-            guard sessionToken() == token else {
+            guard (try? sessionToken()) == token else {
                 alertMessage = "This change wasn't sent because your session ended."
                 return
             }
@@ -1201,10 +1201,6 @@ final class PostDetailViewModel: ObservableObject {
                 self.alertMessage = "Failed to change audience: \(error.userFacingMessage)"
             }
         }
-    }
-
-    private func sessionToken() -> String? {
-        (try? keychainHelper.load(UserSession.self, from: keychainService, account: account))?.sessionToken
     }
 
     // MARK: - Sharing (issue #34)
