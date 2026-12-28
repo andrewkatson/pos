@@ -41,6 +41,10 @@ extension Notification.Name {
     /// `userInfo["saved"]`, so every loaded list's badge follows.
     static let postAudienceChanged = Notification.Name("postAudienceChanged")
 
+    /// The comment counterpart of `postAudienceChanged`, with the comment's
+    /// identifier as the `object`, for every open screen showing its post.
+    static let commentAudienceChanged = Notification.Name("commentAudienceChanged")
+
     /// Posted when the post detail screen shows one of the user's posts with an
     /// uncompressed photo (issue #651), with the post's identifier as the
     /// `object` and the `PostPhoto` under `userInfo["photo"]`, so a list loaded

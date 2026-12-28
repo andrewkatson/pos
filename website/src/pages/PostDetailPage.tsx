@@ -31,9 +31,9 @@ import { profilePathFor } from '../utils/profilePath'
 import {
   audienceMark,
   currentAudience,
-  savedAudience,
+  onAudienceSaved,
+  recordAudience,
   saveInOrder,
-  type SavedAudience,
 } from '../utils/audienceSaves'
 import {
   commentShareUrl,
@@ -277,10 +277,22 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
   // (issue #651), so a load sent before the latest one keeps what it brought.
   const photoVersion = useRef(0)
 
-  // Audiences saved on this page (issue #650), likewise laid over any load sent
-  // before the save finished.
-  // Keyed by post or comment id.
-  const savedAudiences = useRef<Map<string, SavedAudience>>(new Map())
+  // An audience saved here or on another screen (issue #650), even one that has
+  // closed since. Loads sent before the save finished apply it themselves.
+  useEffect(
+    () =>
+      onAudienceSaved((id, audience) => {
+        if (id === postId) setPost(prev => (prev ? { ...prev, audience } : prev))
+        setThreads(prev =>
+          prev.map(thread =>
+            thread.comments.some(c => c.id === id)
+              ? { ...thread, comments: thread.comments.map(c => (c.id === id ? { ...c, audience } : c)) }
+              : thread,
+          ),
+        )
+      }),
+    [postId],
+  )
 
   const loadAll = useCallback(async () => {
     // Record the group this (and any coalesced follow-up) load should apply.
@@ -345,7 +357,7 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
       const isPhotoStale = photoVersion.current !== photoMark
       setPost(prev => ({
         ...details,
-        audience: currentAudience(savedAudiences.current.get(postId), { audience: details.audience, mark }),
+        audience: currentAudience(postId, { audience: details.audience, mark }),
         ...(prev && isPhotoStale ? photoOf(prev) : {}),
       }))
       setPostLikeCount(details.post_likes)
@@ -428,7 +440,7 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
         const withSavedEdit = (fetched: CommentView): CommentView => {
           const view = {
             ...fetched,
-            audience: currentAudience(savedAudiences.current.get(fetched.id), {
+            audience: currentAudience(fetched.id, {
               audience: fetched.audience,
               mark,
             }),
@@ -652,15 +664,13 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
     try {
       if (target.type === 'post') {
         const saved = await saveInOrder(postId, () => apiClient.setPostAudience(postId, audience))
-        savedAudiences.current.set(postId, savedAudience(saved.audience))
-        setPost(prev => (prev ? { ...prev, audience: saved.audience } : prev))
+        recordAudience(postId, saved.audience)
       } else {
         const { comment } = target
         const saved = await saveInOrder(comment.id, () =>
           apiClient.setCommentAudience(postId, comment.threadId, comment.id, audience),
         )
-        savedAudiences.current.set(comment.id, savedAudience(saved.audience))
-        mutateComment(comment.id, c => ({ ...c, audience: saved.audience }))
+        recordAudience(comment.id, saved.audience)
       }
     } catch (err) {
       setErrorMessage((err as Error).message ?? 'Failed to change audience.')

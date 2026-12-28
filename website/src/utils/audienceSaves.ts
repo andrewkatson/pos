@@ -14,16 +14,25 @@ export function audienceMark(): number {
   return sequence
 }
 
-/** An audience the server confirmed, and when relative to reads. */
-export interface SavedAudience {
-  audience: PostAudience
-  sequence: number
+/** Audiences the server confirmed this session, by post or comment id, and when
+ * relative to reads. */
+const saved = new Map<string, { audience: PostAudience; sequence: number }>()
+
+type Listener = (id: string, audience: PostAudience) => void
+const listeners = new Set<Listener>()
+
+/** Call when a save succeeds. Every screen showing the item is told, as the one
+ * that sent the save may have closed since. */
+export function recordAudience(id: string, audience: PostAudience) {
+  sequence += 1
+  saved.set(id, { audience, sequence })
+  listeners.forEach(listener => listener(id, audience))
 }
 
-/** Call when a save succeeds. */
-export function savedAudience(audience: PostAudience): SavedAudience {
-  sequence += 1
-  return { audience, sequence }
+/** Calls `listener` on each successful save, until the returned function runs. */
+export function onAudienceSaved(listener: Listener): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
 }
 
 /** The latest save of each post or comment that has one unfinished, by id. */
@@ -53,10 +62,11 @@ export function saveInOrder<T>(id: string, save: () => Promise<T>): Promise<T> {
 /** The audience to show: the saved one over a read sent before it finished,
  * otherwise the read, which may carry a later change made elsewhere. */
 export function currentAudience<T extends PostAudience | undefined>(
-  saved: SavedAudience | null | undefined,
+  id: string,
   read: { audience: T; mark: number },
 ): T | PostAudience {
-  return saved && saved.sequence > read.mark ? saved.audience : read.audience
+  const save = saved.get(id)
+  return save && save.sequence > read.mark ? save.audience : read.audience
 }
 
 /** Runs a post listing request and notes on each row when it was sent. */

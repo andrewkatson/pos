@@ -208,7 +208,25 @@ class PostDetailViewModel(
     }
 
     init {
+        // Audiences saved here or on another screen (issue #650), even one that
+        // has closed since: a save outlives the screen that sent it.
+        viewModelScope.launch {
+            PostEvents.audienceChanges.collect { (identifier, audience) -> showAudience(identifier, audience) }
+        }
         loadAllData()
+    }
+
+    private fun showAudience(identifier: String, audience: String) {
+        if (identifier == postIdentifier) {
+            _postDetail.value = _postDetail.value?.copy(audience = audience)
+            return
+        }
+        _commentThreads.value = _commentThreads.value.map { thread ->
+            if (thread.comments.none { it.id == identifier }) thread
+            else thread.copy(comments = thread.comments.map {
+                if (it.id == identifier) it.copy(audience = audience) else it
+            })
+        }
     }
 
     /** Switch the comment filter and reload. A no-op when unchanged so tapping
@@ -1104,11 +1122,7 @@ class PostDetailViewModel(
      */
     fun setPostAudience(audience: PostAudience) = saveAudience(
         identifier = postIdentifier,
-        request = { token -> api.setPostAudience(token, postIdentifier, SetAudienceRequest(audience.value)) },
-        apply = { saved ->
-            _postDetail.value = _postDetail.value?.copy(audience = saved)
-            PostEvents.audienceChanged(postIdentifier, saved)
-        }
+        request = { token -> api.setPostAudience(token, postIdentifier, SetAudienceRequest(audience.value)) }
     )
 
     /** The comment counterpart of [setPostAudience]. */
@@ -1116,22 +1130,12 @@ class PostDetailViewModel(
         identifier = comment.id,
         request = { token ->
             api.setCommentAudience(token, postIdentifier, comment.threadId, comment.id, SetAudienceRequest(audience.value))
-        },
-        apply = { saved ->
-            AudienceSaves.record(comment.id, saved)
-            _commentThreads.value = _commentThreads.value.map { thread ->
-                if (thread.id != comment.threadId) thread
-                else thread.copy(comments = thread.comments.map {
-                    if (it.id == comment.id) it.copy(audience = saved) else it
-                })
-            }
         }
     )
 
     private fun saveAudience(
         identifier: String,
-        request: suspend (String) -> Response<SetAudienceResponse>,
-        apply: (String) -> Unit
+        request: suspend (String) -> Response<SetAudienceResponse>
     ) {
         viewModelScope.launch {
             try {
@@ -1144,7 +1148,7 @@ class PostDetailViewModel(
                     val response = request(userSession.sessionToken)
                     val saved = response.body()
                     if (response.isSuccessful && saved != null) {
-                        apply(saved.audience)
+                        PostEvents.audienceChanged(identifier, saved.audience)
                     } else {
                         _alertMessage.value = ApiErrors.messageFor(response, fallback = "Failed to change the audience. Please try again.")
                     }

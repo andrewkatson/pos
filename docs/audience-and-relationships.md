@@ -99,7 +99,9 @@ narrower audience than the item really has. A load sent before the save finished
 can still land after it with the old audience, so clients keep the saved one over
 such a load; one sent afterwards wins, as it may carry a later change made on
 another device. Saves of the same item are sent one at a time, from whichever
-screen, so the last choice made is the one the server and the badge both keep.
+screen, so the last choice made is the one the server and the badge both keep. A
+finished save updates every open screen showing the item, as the one that sent it
+may have closed since.
 
 ## Private accounts (issue #96)
 

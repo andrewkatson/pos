@@ -49,19 +49,19 @@ object PostEvents {
         _commentsDisabledChanges.tryEmit(postIdentifier to commentsDisabled)
     }
 
-    // Who can see a post (issue #650), as raw backend audience values: a change
-    // made anywhere has to reach every list's badge.
+    // Who can see a post or comment (issue #650), as its identifier and the raw
+    // backend audience value: a change made anywhere has to reach every badge.
     private val _audienceChanges = MutableSharedFlow<Pair<String, String>>(
         extraBufferCapacity = 16,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     val audienceChanges: SharedFlow<Pair<String, String>> = _audienceChanges.asSharedFlow()
 
-    /** Record and announce that [postIdentifier] is now shared with [audience]. */
-    fun audienceChanged(postIdentifier: String, audience: String) {
-        // Recorded first, so a list load still in flight can't undo it.
-        AudienceSaves.record(postIdentifier, audience)
-        _audienceChanges.tryEmit(postIdentifier to audience)
+    /** Record and announce that the post or comment [identifier] is now shared with [audience]. */
+    fun audienceChanged(identifier: String, audience: String) {
+        // Recorded first, so a load still in flight can't undo it.
+        AudienceSaves.record(identifier, audience)
+        _audienceChanges.tryEmit(identifier to audience)
     }
 
     // One of the user's posts shown with an uncompressed photo (issue #651): a

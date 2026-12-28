@@ -779,6 +779,21 @@ struct Positive_Only_SocialTests_PostDetailViewModel {
         #expect(reloaded.postDetail?.audience == PostAudience.family.rawValue)
     }
 
+    @Test func testAudiencesSavedOnOneScreen_ReachAnotherAlreadyOpen() async throws {
+        let account = "audienceAcrossScreens_account"
+        let (sut, postID, _) = try await setupOwnContentEnvironment(account: account)
+        let reopened = PostDetailViewModel(postIdentifier: postID, api: stubAPI, keychainHelper: keychainHelper, account: account)
+        await yield()
+        let comment = try #require(sut.commentThreads.first?.comments.first)
+
+        sut.setPostAudience(.family)
+        sut.setCommentAudience(comment, to: .friends)
+        await yield()
+
+        #expect(reopened.postDetail?.audience == PostAudience.family.rawValue)
+        #expect(reopened.commentThreads.first?.comments.first?.audience == PostAudience.friends.rawValue)
+    }
+
     @Test func testSetCommentAudience_AllowedOnceCommentsAreLocked() async throws {
         let (sut, _, commentID) = try await setupOwnContentEnvironment(account: "setCommentAudience_account")
         sut.lockComments()

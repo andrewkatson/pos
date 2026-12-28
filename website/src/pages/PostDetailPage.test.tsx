@@ -1209,6 +1209,38 @@ test('your own comment: audience can change even with comments turned off (#650)
   expect(await screen.findByLabelText('Visible to friends and family')).toBeInTheDocument()
 })
 
+test('audiences saved after their screen closed reach the reopened one (#650)', async () => {
+  localStorage.setItem('username', 'bob')
+  mockGetDetails.mockResolvedValue({ ...post, author_username: 'bob', audience: 'family' })
+  mockGetThreadRefs.mockResolvedValue([{ comment_thread_identifier: 't1' }])
+  mockGetThreadComments.mockResolvedValue([{ ...comment, audience: 'family' }])
+  let finishPost: (saved: { audience: 'public' }) => void = () => {}
+  let finishComment: (saved: { audience: 'friends' }) => void = () => {}
+  mockSetPostAudience.mockReturnValue(new Promise(resolve => (finishPost = resolve)))
+  mockSetCommentAudience.mockReturnValue(new Promise(resolve => (finishComment = resolve)))
+  const closed = renderDetail()
+  await screen.findByText('love this')
+  for (const [menu, audience] of [
+    ['Post options', 'public'],
+    ['Options for comment by bob', 'friends'],
+  ]) {
+    await userEvent.click(screen.getByRole('button', { name: menu }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
+    await userEvent.selectOptions(screen.getByLabelText('Who can see this?'), audience)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  }
+  closed.unmount()
+
+  renderDetail()
+  await screen.findByText('love this')
+  expect(screen.getAllByLabelText('Visible to family only')).toHaveLength(2)
+
+  finishPost({ audience: 'public' })
+  finishComment({ audience: 'friends' })
+  expect(await screen.findByLabelText('Visible to anyone')).toBeInTheDocument()
+  expect(await screen.findByLabelText('Visible to friends and family')).toBeInTheDocument()
+})
+
 test("someone else's comment on your post offers no Change audience (#650)", async () => {
   localStorage.setItem('username', 'ada')
   mockGetThreadRefs.mockResolvedValue([{ comment_thread_identifier: 't1' }])

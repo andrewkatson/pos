@@ -29,7 +29,9 @@ import java.util.Date
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
 import androidx.lifecycle.viewModelScope
 import com.example.positiveonlysocial.util.PostEvents
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -461,6 +463,31 @@ class PostDetailViewModelTest {
         advanceUntilIdle()
         assertEquals("public", own.postDetail.value?.audience)
         assertEquals("friends", own.commentThreads.value.single().comments.single().audience)
+    }
+
+    @Test
+    fun `audiences saved after their screen closed reach the reopened one (#650)`() = runTest {
+        val closed = ownPostViewModel()
+        val respond = kotlinx.coroutines.CompletableDeferred<Unit>()
+        whenever(api.setPostAudience(any(), any(), any())).doSuspendableAnswer {
+            respond.await()
+            Response.success(SetAudienceResponse("family"))
+        }
+        whenever(api.setCommentAudience(any(), any(), any(), any(), any())).doSuspendableAnswer {
+            respond.await()
+            Response.success(SetAudienceResponse("friends"))
+        }
+        closed.setPostAudience(PostAudience.FAMILY)
+        closed.setCommentAudience(closed.commentThreads.value.single().comments.single(), PostAudience.FRIENDS)
+        closed.viewModelScope.cancel()
+
+        val reopened = ownPostViewModel()
+        advanceUntilIdle()
+        respond.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("family", reopened.postDetail.value?.audience)
+        assertEquals("friends", reopened.commentThreads.value.single().comments.single().audience)
     }
 
     @Test

@@ -203,10 +203,26 @@ final class PostDetailViewModel: ObservableObject {
         return reconciled
     }
 
-    // Audiences saved on this screen (issue #650), likewise laid over any load
-    // that was sent before the save finished.
-    private var savedPostAudience: SavedAudience?
-    private var savedCommentAudiences: [String: SavedAudience] = [:]
+    // Audiences saved while this screen is open (issue #650), here or elsewhere,
+    // by post or comment id. Likewise laid over any load that was sent before
+    // the save finished.
+    private var savedAudiences: [String: SavedAudience] = [:]
+
+    /// Shows an audience saved here or by another screen, even one that has
+    /// closed since: a save outlives the screen that sent it.
+    private func showSaved(_ saved: SavedAudience, for identifier: String) {
+        savedAudiences[identifier] = saved
+        if identifier == postIdentifier {
+            postDetail?.audience = saved.audience
+            return
+        }
+        for threadIndex in commentThreads.indices {
+            if let commentIndex = commentThreads[threadIndex].comments.firstIndex(where: { $0.id == identifier }) {
+                commentThreads[threadIndex].comments[commentIndex].audience = saved.audience
+                return
+            }
+        }
+    }
 
     /// The audience to show for something a load that noted `mark` fetched.
     private func currentAudience(_ saved: SavedAudience?, fetched: String?, mark: Int) -> String? {
@@ -234,7 +250,18 @@ final class PostDetailViewModel: ObservableObject {
         self.api = api
         self.keychainHelper = keychainHelper
         self.account = account
-        
+
+        for name in [Notification.Name.postAudienceChanged, .commentAudienceChanged] {
+            NotificationCenter.default.publisher(for: name)
+                .receive(on: RunLoop.main)
+                .sink { [weak self] notification in
+                    guard let identifier = notification.object as? String,
+                          let saved = notification.userInfo?["saved"] as? SavedAudience else { return }
+                    self?.showSaved(saved, for: identifier)
+                }
+                .store(in: &cancellables)
+        }
+
         loadAllData()
     }
     
@@ -297,7 +324,7 @@ final class PostDetailViewModel: ObservableObject {
                     createdDate: postFields.creation_time.flatMap { Self.parseOptionalDate($0) },
                     isReported: postFields.is_reported ?? false,
                     reportReason: postFields.report_reason,
-                    audience: self.currentAudience(self.savedPostAudience, fetched: postFields.audience, mark: audienceMark),
+                    audience: self.currentAudience(self.savedAudiences[self.postIdentifier], fetched: postFields.audience, mark: audienceMark),
                     commentsDisabled: postFields.comments_disabled ?? false,
                     isUncompressed: postFields.is_uncompressed ?? false,
                     isEdited: postFields.edited_time != nil,
@@ -406,7 +433,7 @@ final class PostDetailViewModel: ObservableObject {
                     CommentThreadViewData(comments: thread.comments.map { fetched in
                         var comment = self.applyingSavedEdit(to: fetched)
                         comment.audience = self.currentAudience(
-                            self.savedCommentAudiences[comment.id], fetched: comment.audience, mark: audienceMark)
+                            self.savedAudiences[comment.id], fetched: comment.audience, mark: audienceMark)
                         return comment
                     })
                 }
@@ -1127,35 +1154,23 @@ final class PostDetailViewModel: ObservableObject {
     /// would be the wrong way to be wrong.
     func setPostAudience(_ audience: PostAudience) {
         NSLog("%@", "ACTION: Change audience of post \(postIdentifier)")
-        saveAudience(of: postIdentifier) { [api, postIdentifier] token in
+        saveAudience(of: postIdentifier, announcedAs: .postAudienceChanged) { [api, postIdentifier] token in
             try await api.setPostAudience(sessionManagementToken: token, postIdentifier: postIdentifier, audience: audience.rawValue)
-        } apply: { [weak self] saved in
-            guard let self else { return }
-            self.savedPostAudience = saved
-            self.postDetail?.audience = saved.audience
-            // Lists that already show this post update their badge.
-            NotificationCenter.default.post(name: .postAudienceChanged, object: self.postIdentifier, userInfo: ["saved": saved])
         }
     }
 
     /// The comment counterpart of `setPostAudience`.
     func setCommentAudience(_ comment: CommentViewData, to audience: PostAudience) {
         NSLog("%@", "ACTION: Change audience of comment \(comment.id)")
-        saveAudience(of: comment.id) { [api, postIdentifier] token in
+        saveAudience(of: comment.id, announcedAs: .commentAudienceChanged) { [api, postIdentifier] token in
             try await api.setCommentAudience(sessionManagementToken: token, postIdentifier: postIdentifier, commentThreadIdentifier: comment.threadId, commentIdentifier: comment.id, audience: audience.rawValue)
-        } apply: { [weak self] saved in
-            guard let self else { return }
-            self.savedCommentAudiences[comment.id] = saved
-            guard let threadIndex = self.commentThreads.firstIndex(where: { $0.id == comment.threadId }),
-                  let commentIndex = self.commentThreads[threadIndex].comments.firstIndex(where: { $0.id == comment.id }) else { return }
-            self.commentThreads[threadIndex].comments[commentIndex].audience = saved.audience
         }
     }
 
     private func saveAudience(
         of identifier: String,
-        _ request: @escaping (String) async throws -> Data,
-        apply: @escaping (SavedAudience) -> Void
+        announcedAs name: Notification.Name,
+        _ request: @escaping (String) async throws -> Data
     ) {
         // Held strongly, so a save still waiting is sent after the screen closes.
         SavedAudience.inOrder(identifier) { [self] in
@@ -1165,7 +1180,10 @@ final class PostDetailViewModel: ObservableObject {
                     return
                 }
                 let data = try await request(userSession.sessionToken)
-                apply(SavedAudience(try self.decodeSingle(from: data, type: SetAudienceResponse.self).audience))
+                let saved = SavedAudience(try self.decodeSingle(from: data, type: SetAudienceResponse.self).audience)
+                self.showSaved(saved, for: identifier)
+                // Lists and other screens already showing it update their badge.
+                NotificationCenter.default.post(name: name, object: identifier, userInfo: ["saved": saved])
             } catch {
                 NSLog("%@", "Failed to change audience: \(error)")
                 self.alertMessage = "Failed to change audience: \(error.userFacingMessage)"
