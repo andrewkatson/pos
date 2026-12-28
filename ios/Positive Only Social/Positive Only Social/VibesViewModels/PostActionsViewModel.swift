@@ -374,7 +374,7 @@ final class PostActionsViewModel: ObservableObject {
         guard let token = loadToken(for: "change audience") else { return }
         SavedAudience.inOrder(post.id) { [self] in
             // Signing in again must not carry out a choice still waiting.
-            guard loadToken(for: "change audience") == token else {
+            guard !SavedAudience.hasEnded(session: token) else {
                 alertMessage = "This change wasn't sent because your session ended."
                 return
             }

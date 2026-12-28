@@ -19,17 +19,34 @@ object AudienceSaves {
     // Keyed by post or comment identifier; both are server-generated and unique.
     private val saved = mutableMapOf<String, Saved>()
     private val locks = mutableMapOf<String, Mutex>()
+    // Counts the ends of sessions, so a save can tell its own has ended.
+    private var session = 0
 
     /**
      * Runs [save], the whole of an audience save, once any earlier one for the
      * same post or comment has finished, from whichever screen it came.
      * Overlapping saves could reach the server in one order and answer in
      * another, leaving a badge that shows a narrower audience than the item
-     * really has. Leaving the screen doesn't cancel a save, waiting or sent.
+     * really has. Leaving the screen doesn't cancel a save, waiting or sent, but
+     * one still waiting when the session ends runs [onDropped] instead.
      */
-    suspend fun inOrder(identifier: String, save: suspend () -> Unit) {
-        val lock = synchronized(this) { locks.getOrPut(identifier) { Mutex() } }
-        withContext(NonCancellable) { lock.withLock { save() } }
+    suspend fun inOrder(identifier: String, onDropped: () -> Unit, save: suspend () -> Unit) {
+        val (lock, queuedIn) = synchronized(this) { locks.getOrPut(identifier) { Mutex() } to session }
+        withContext(NonCancellable) {
+            lock.withLock {
+                if (synchronized(this@AudienceSaves) { queuedIn == session }) save() else onDropped()
+            }
+        }
+    }
+
+    /**
+     * Call when the session ends, so signing in again can't carry out a choice
+     * still waiting. Kept in memory: removing the token from secure storage and
+     * revoking it on the server can both fail.
+     */
+    @Synchronized
+    fun dropWaiting() {
+        session += 1
     }
 
     /** Take this just before sending a read. */

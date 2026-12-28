@@ -517,8 +517,10 @@ struct Positive_Only_SocialTests_PostActionsViewModel {
         sut.setAudience(post, to: .family)
         sut.setAudience(post, to: .friends)
         for await _ in held {}
-        let newSession = UserSession(sessionToken: "newSession", username: "audienceLeaver", userId: "1", isIdentityVerified: false)
-        try keychainHelper.save(newSession, for: GVOAppConstants.keychainService, account: account)
+        // The list's own copy of the session stays, as if it couldn't be deleted.
+        let auth = AuthenticationManager(shouldAutoLogin: false, keychainHelper: MockKeychainHelper(), notificationCenter: NotificationCenter())
+        auth.login(with: UserSession(sessionToken: token, username: "audienceLeaver", userId: "1", isIdentityVerified: false))
+        auth.logout()
         release.finish()
         for _ in 0..<50 where sut.alertMessage == nil {
             try await Task.sleep(for: .milliseconds(100))

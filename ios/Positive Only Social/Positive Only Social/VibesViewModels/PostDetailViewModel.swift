@@ -1187,7 +1187,7 @@ final class PostDetailViewModel: ObservableObject {
         // Held strongly, so a save still waiting is sent after the screen closes.
         SavedAudience.inOrder(identifier) { [self] in
             // Signing in again must not carry out a choice still waiting.
-            guard (try? sessionToken()) == token else {
+            guard !SavedAudience.hasEnded(session: token) else {
                 alertMessage = "This change wasn't sent because your session ended."
                 return
             }

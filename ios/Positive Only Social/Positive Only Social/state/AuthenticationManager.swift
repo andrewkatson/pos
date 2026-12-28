@@ -144,6 +144,10 @@ final class AuthenticationManager: ObservableObject {
                 startPrivacyPolicyCheck()
             }
 
+            if let old = session?.sessionToken, old != sessionData.sessionToken {
+                SavedAudience.endSession(old)
+            }
+
             // Publish the new session and state
             self.session = sessionData
             self.isLoggedIn = true
@@ -259,6 +263,7 @@ final class AuthenticationManager: ObservableObject {
     func logout() {
         logoutCallCount += 1
         isLoggingOut = true
+        if let token = session?.sessionToken { SavedAudience.endSession(token) }
 
         // Drop the prompt synchronously rather than in the Task below: logging
         // out is also how the user declines the policy, and the alert must not

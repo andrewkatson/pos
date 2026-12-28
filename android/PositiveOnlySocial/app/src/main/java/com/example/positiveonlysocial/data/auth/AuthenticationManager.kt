@@ -7,6 +7,7 @@ import com.example.positiveonlysocial.data.model.AcceptPoliciesRequest
 import com.example.positiveonlysocial.data.model.CurrentUserResponse
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import com.example.positiveonlysocial.util.AudienceSaves
 import com.example.positiveonlysocial.util.SessionEvents
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -219,6 +220,8 @@ class AuthenticationManager(
                 startPrivacyPolicyCheck()
             }
 
+            if (_session.value?.sessionToken != sessionData.sessionToken) AudienceSaves.dropWaiting()
+
             // Publish the new session and state
             _session.value = sessionData
             _isLoggedIn.value = true
@@ -380,6 +383,8 @@ class AuthenticationManager(
      * This function is 'suspend' as it performs secure disk I/O.
      */
     suspend fun logout() {
+        AudienceSaves.dropWaiting()
+
         // Drop the prompt before waiting on the lock: logging out is also how
         // the user declines the policy, and the dialog should close at once
         // rather than linger until the session is cleared.

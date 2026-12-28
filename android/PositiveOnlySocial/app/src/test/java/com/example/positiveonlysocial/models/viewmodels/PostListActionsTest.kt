@@ -13,6 +13,7 @@ import com.example.positiveonlysocial.data.model.ReportRequest
 import com.example.positiveonlysocial.data.model.SetCommentsDisabledResponse
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import com.example.positiveonlysocial.util.AudienceSaves
 import com.example.positiveonlysocial.util.PostEvents
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -451,8 +452,7 @@ class PostListActionsTest {
         actions.setAudience(ownPost, PostAudience.FAMILY)
         actions.setAudience(ownPost, PostAudience.PUBLIC)
 
-        whenever(keychainHelper.load(eq(UserSession::class.java), any(), any()))
-            .thenReturn(mockUserSession.copy(sessionToken = "token456"))
+        AudienceSaves.dropWaiting()
         respond.complete(Unit)
         advanceUntilIdle()
 

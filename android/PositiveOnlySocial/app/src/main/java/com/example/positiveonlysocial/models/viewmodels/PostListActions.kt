@@ -270,12 +270,10 @@ class PostListActions(
         if (!isOwnPost(post)) return
         scope.launch {
             val token = sessionToken() ?: return@launch
-            AudienceSaves.inOrder(post.postIdentifier) {
-                // Signing in again must not carry out a choice still waiting.
-                if (sessionToken() != token) {
-                    _alertMessage.value = "This change wasn't sent because your session ended."
-                    return@inOrder
-                }
+            AudienceSaves.inOrder(
+                post.postIdentifier,
+                onDropped = { _alertMessage.value = "This change wasn't sent because your session ended." }
+            ) {
                 try {
                     val response = api.setPostAudience(token, post.postIdentifier, SetAudienceRequest(audience.value))
                     val saved = response.body()

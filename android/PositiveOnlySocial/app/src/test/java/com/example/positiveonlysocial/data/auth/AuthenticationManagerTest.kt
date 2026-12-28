@@ -9,9 +9,13 @@ import com.example.positiveonlysocial.data.model.CurrentUserResponse
 import com.example.positiveonlysocial.data.model.RegisterRequest
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import com.example.positiveonlysocial.util.AudienceSaves
 import com.example.positiveonlysocial.util.SessionEvents
 import com.example.positiveonlysocial.util.UsernameChange
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.CancellationException
@@ -150,6 +154,25 @@ class AuthenticationManagerTest {
                 "userSessionToken"
             )
         )
+    }
+
+    @Test
+    fun `logout drops audience saves still waiting, even if the stored session can't be deleted (#650)`() = runTest {
+        val keychain = mock<KeychainHelperProtocol>()
+        whenever(keychain.delete(any(), any())).thenThrow(IllegalStateException("keystore is unreadable"))
+        val manager = AuthenticationManager(keychain)
+        manager.login(session)
+        val respond = CompletableDeferred<Unit>()
+        val ran = mutableListOf<String>()
+        launch { AudienceSaves.inOrder("logoutPost", { ran += "first dropped" }) { respond.await(); ran += "first" } }
+        launch { AudienceSaves.inOrder("logoutPost", { ran += "second dropped" }) { ran += "second" } }
+        runCurrent()
+
+        manager.logout()
+        respond.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("first", "second dropped"), ran)
     }
 
     // --- Privacy policy re-accept (issue #620) ---

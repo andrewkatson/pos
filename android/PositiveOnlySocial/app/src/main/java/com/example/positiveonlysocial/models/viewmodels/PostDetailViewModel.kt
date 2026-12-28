@@ -1149,12 +1149,10 @@ class PostDetailViewModel(
                     _alertMessage.value = "Not logged in."
                     return@launch
                 }
-                AudienceSaves.inOrder(identifier) {
-                    // Signing in again must not carry out a choice still waiting.
-                    if (keychainHelper.load(UserSession::class.java, service, account)?.sessionToken != userSession.sessionToken) {
-                        _alertMessage.value = "This change wasn't sent because your session ended."
-                        return@inOrder
-                    }
+                AudienceSaves.inOrder(
+                    identifier,
+                    onDropped = { _alertMessage.value = "This change wasn't sent because your session ended." }
+                ) {
                     val response = request(userSession.sessionToken)
                     val saved = response.body()
                     if (response.isSuccessful && saved != null) {
