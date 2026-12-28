@@ -241,6 +241,9 @@ final class StatefulStubbedAPI: Networking {
     // accepts, mirroring the fixed codes in the website/Android stubs.
     static let stubTotpCode = "123456"
 
+    /// Lets a test delay an audience save, given the audience being saved.
+    var beforeSetPostAudience: ((String) async -> Void)?
+
     // MARK: - In-Memory "Database"
     private var users: [MockUser] = []
     private var sessions: [MockSession] = []
@@ -1508,6 +1511,7 @@ final class StatefulStubbedAPI: Networking {
 
     /// Owner-only: changes who may see an existing post (issue #650).
     func setPostAudience(sessionManagementToken: String, postIdentifier: String, audience: String) async throws -> Data {
+        await beforeSetPostAudience?(audience)
         await simulateNetwork()
         guard let user = findUser(bySessionToken: sessionManagementToken),
               PostAudience(rawValue: audience) != nil,

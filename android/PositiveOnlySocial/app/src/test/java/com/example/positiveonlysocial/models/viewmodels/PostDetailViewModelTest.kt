@@ -436,6 +436,34 @@ class PostDetailViewModelTest {
     }
 
     @Test
+    fun `audience changes of one post or comment are sent one at a time (#650)`() = runTest {
+        val own = ownPostViewModel()
+        val comment = own.commentThreads.value.single().comments.single()
+        val respond = kotlinx.coroutines.CompletableDeferred<Unit>()
+        whenever(api.setPostAudience(any(), any(), any())).doSuspendableAnswer {
+            respond.await()
+            Response.success(SetAudienceResponse(it.getArgument<SetAudienceRequest>(2).audience))
+        }
+        whenever(api.setCommentAudience(any(), any(), any(), any(), any())).doSuspendableAnswer {
+            respond.await()
+            Response.success(SetAudienceResponse(it.getArgument<SetAudienceRequest>(4).audience))
+        }
+
+        own.setPostAudience(PostAudience.FAMILY)
+        own.setPostAudience(PostAudience.PUBLIC)
+        own.setCommentAudience(comment, PostAudience.FAMILY)
+        own.setCommentAudience(comment, PostAudience.FRIENDS)
+        advanceUntilIdle()
+        verify(api, never()).setPostAudience("token123", postIdentifier, SetAudienceRequest("public"))
+        verify(api, never()).setCommentAudience("token123", postIdentifier, "t1", "c1", SetAudienceRequest("friends"))
+
+        respond.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("public", own.postDetail.value?.audience)
+        assertEquals("friends", own.commentThreads.value.single().comments.single().audience)
+    }
+
+    @Test
     fun `a failed audience change keeps the old badge and alerts (#650)`() = runTest {
         val own = ownPostViewModel()
         whenever(api.setPostAudience(any(), any(), any()))

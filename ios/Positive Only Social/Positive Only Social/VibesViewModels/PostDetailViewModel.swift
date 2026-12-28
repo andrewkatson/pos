@@ -1127,7 +1127,7 @@ final class PostDetailViewModel: ObservableObject {
     /// would be the wrong way to be wrong.
     func setPostAudience(_ audience: PostAudience) {
         NSLog("%@", "ACTION: Change audience of post \(postIdentifier)")
-        saveAudience { [api, postIdentifier] token in
+        saveAudience(of: postIdentifier) { [api, postIdentifier] token in
             try await api.setPostAudience(sessionManagementToken: token, postIdentifier: postIdentifier, audience: audience.rawValue)
         } apply: { [weak self] saved in
             guard let self else { return }
@@ -1141,7 +1141,7 @@ final class PostDetailViewModel: ObservableObject {
     /// The comment counterpart of `setPostAudience`.
     func setCommentAudience(_ comment: CommentViewData, to audience: PostAudience) {
         NSLog("%@", "ACTION: Change audience of comment \(comment.id)")
-        saveAudience { [api, postIdentifier] token in
+        saveAudience(of: comment.id) { [api, postIdentifier] token in
             try await api.setCommentAudience(sessionManagementToken: token, postIdentifier: postIdentifier, commentThreadIdentifier: comment.threadId, commentIdentifier: comment.id, audience: audience.rawValue)
         } apply: { [weak self] saved in
             guard let self else { return }
@@ -1153,11 +1153,12 @@ final class PostDetailViewModel: ObservableObject {
     }
 
     private func saveAudience(
+        of identifier: String,
         _ request: @escaping (String) async throws -> Data,
         apply: @escaping (SavedAudience) -> Void
     ) {
-        Task { [weak self] in
-            guard let self else { return }
+        // Held strongly, so a save still waiting is sent after the screen closes.
+        SavedAudience.inOrder(identifier) { [self] in
             do {
                 guard let userSession = try self.keychainHelper.load(UserSession.self, from: self.keychainService, account: self.account) else {
                     self.alertMessage = "Session not found."

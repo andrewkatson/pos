@@ -731,6 +731,37 @@ test('a failed audience change keeps the old badge and says so (#650)', async ()
   expect(screen.getByLabelText('Visible to anyone')).toBeInTheDocument()
 })
 
+test('a second audience change waits for the first, and focus returns to the menu button (#650)', async () => {
+  mockGetFeed.mockResolvedValue([
+    { post_identifier: 'p1', image_url: 'http://img/1.jpg', author_username: 'me', caption: 'mine' },
+  ])
+  mockGetFollowed.mockResolvedValue([])
+  let finishFirst: (saved: { audience: 'family' }) => void = () => {}
+  mockSetPostAudience
+    .mockReset()
+    .mockReturnValueOnce(new Promise(resolve => (finishFirst = resolve)))
+    .mockResolvedValueOnce({ audience: 'friends' })
+  renderTab()
+
+  const options = await screen.findByRole('button', { name: 'Options for post by me' })
+  for (const audience of ['family', 'friends']) {
+    await userEvent.click(options)
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
+    expect(screen.getByRole('dialog', { name: 'Change Audience' })).toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByLabelText('Who can see this?'), audience)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(options).toHaveFocus())
+  }
+  expect(mockSetPostAudience).toHaveBeenCalledTimes(1)
+
+  finishFirst({ audience: 'family' })
+  expect(await screen.findByLabelText('Visible to friends and family')).toBeInTheDocument()
+  expect(mockSetPostAudience.mock.calls).toEqual([
+    ['p1', 'family'],
+    ['p1', 'friends'],
+  ])
+})
+
 test("someone else's post offers no Change audience (#650)", async () => {
   mockGetFeed.mockResolvedValue([
     { post_identifier: 'p1', image_url: 'http://img/1.jpg', author_username: 'ada', caption: 'hers' },

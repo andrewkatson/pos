@@ -3,7 +3,7 @@ import { apiClient } from '../api/client'
 import type { FeedPost, PostAudience } from '../api/types'
 import { MAX_CAPTION_LENGTH } from '../auth/requirements'
 import { savedEditIsNewer } from '../utils/editedTime'
-import { currentAudience, savedAudience, type SavedAudience } from '../utils/audienceSaves'
+import { currentAudience, savedAudience, saveInOrder, type SavedAudience } from '../utils/audienceSaves'
 import { postShareUrl, shareLink } from '../utils/shareLink'
 import AnchoredMenu, { AnchoredMenuItem } from './AnchoredMenu'
 import ChangeAudienceDialog from './ChangeAudienceDialog'
@@ -309,7 +309,9 @@ export function usePostActions({
   async function submitAudience(post: FeedPost, audience: PostAudience) {
     setDialog(null)
     try {
-      const saved = await apiClient.setPostAudience(post.post_identifier, audience)
+      const saved = await saveInOrder(post.post_identifier, () =>
+        apiClient.setPostAudience(post.post_identifier, audience),
+      )
       setOverride(post.post_identifier, { audience: savedAudience(saved.audience) })
     } catch (err) {
       onError(messageFrom(err, 'Failed to change audience.'))

@@ -11,6 +11,7 @@ import com.example.positiveonlysocial.data.model.SetAudienceRequest
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.model.withPhotoOf
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import com.example.positiveonlysocial.util.AudienceSaves
 import com.example.positiveonlysocial.util.CaptionEdit
 import com.example.positiveonlysocial.util.PostEvents
 import com.example.positiveonlysocial.util.SessionEvents
@@ -269,17 +270,19 @@ class PostListActions(
         if (!isOwnPost(post)) return
         scope.launch {
             val token = sessionToken() ?: return@launch
-            try {
-                val response = api.setPostAudience(token, post.postIdentifier, SetAudienceRequest(audience.value))
-                val saved = response.body()
-                if (response.isSuccessful && saved != null) {
-                    PostEvents.audienceChanged(post.postIdentifier, saved.audience)
-                } else {
-                    _alertMessage.value = ApiErrors.messageFor(response, fallback = "Failed to change the audience. Please try again.")
+            AudienceSaves.inOrder(post.postIdentifier) {
+                try {
+                    val response = api.setPostAudience(token, post.postIdentifier, SetAudienceRequest(audience.value))
+                    val saved = response.body()
+                    if (response.isSuccessful && saved != null) {
+                        PostEvents.audienceChanged(post.postIdentifier, saved.audience)
+                    } else {
+                        _alertMessage.value = ApiErrors.messageFor(response, fallback = "Failed to change the audience. Please try again.")
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to change audience", e)
+                    _alertMessage.value = ApiErrors.messageFor(e, fallback = "Something went wrong. Please try again.")
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to change audience", e)
-                _alertMessage.value = ApiErrors.messageFor(e, fallback = "Something went wrong. Please try again.")
             }
         }
     }

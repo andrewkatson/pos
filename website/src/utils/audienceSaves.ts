@@ -26,6 +26,30 @@ export function savedAudience(audience: PostAudience): SavedAudience {
   return { audience, sequence }
 }
 
+/** The latest save of each post or comment that has one unfinished, by id. */
+const unfinished = new Map<string, Promise<void>>()
+
+/**
+ * Sends an audience save once any earlier one for the same post or comment has
+ * finished, from whichever screen it came. Overlapping saves could reach the
+ * server in one order and answer in another, leaving a badge that shows a
+ * narrower audience than the item really has.
+ */
+export function saveInOrder<T>(id: string, save: () => Promise<T>): Promise<T> {
+  const previous = unfinished.get(id)
+  const result = previous ? previous.then(save) : save()
+  // A failed save must not hold up the next one.
+  const finished = result.then(
+    () => {},
+    () => {},
+  )
+  unfinished.set(id, finished)
+  void finished.then(() => {
+    if (unfinished.get(id) === finished) unfinished.delete(id)
+  })
+  return result
+}
+
 /** The audience to show: the saved one over a read sent before it finished,
  * otherwise the read, which may carry a later change made elsewhere. */
 export function currentAudience<T extends PostAudience | undefined>(

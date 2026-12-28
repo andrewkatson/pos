@@ -28,7 +28,13 @@ import { captionFontClass } from '../components/textFormatting'
 import { formatRelativeTime } from '../utils/relativeTime'
 import { savedEditIsNewer } from '../utils/editedTime'
 import { profilePathFor } from '../utils/profilePath'
-import { audienceMark, currentAudience, savedAudience, type SavedAudience } from '../utils/audienceSaves'
+import {
+  audienceMark,
+  currentAudience,
+  savedAudience,
+  saveInOrder,
+  type SavedAudience,
+} from '../utils/audienceSaves'
 import {
   commentShareUrl,
   postShareUrl,
@@ -645,16 +651,13 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
     setAudienceTarget(null)
     try {
       if (target.type === 'post') {
-        const saved = await apiClient.setPostAudience(postId, audience)
+        const saved = await saveInOrder(postId, () => apiClient.setPostAudience(postId, audience))
         savedAudiences.current.set(postId, savedAudience(saved.audience))
         setPost(prev => (prev ? { ...prev, audience: saved.audience } : prev))
       } else {
         const { comment } = target
-        const saved = await apiClient.setCommentAudience(
-          postId,
-          comment.threadId,
-          comment.id,
-          audience,
+        const saved = await saveInOrder(comment.id, () =>
+          apiClient.setCommentAudience(postId, comment.threadId, comment.id, audience),
         )
         savedAudiences.current.set(comment.id, savedAudience(saved.audience))
         mutateComment(comment.id, c => ({ ...c, audience: saved.audience }))

@@ -460,6 +460,22 @@ struct SavedAudience: Equatable {
     /// Whether this save finished after a read noted `mark`. If not, the read
     /// is newer and may carry a later change made elsewhere.
     func isNewer(thanReadAt mark: Int) -> Bool { sequence > mark }
+
+    /// The latest save of each post or comment changed this session, by id.
+    private static var saves: [String: Task<Void, Never>] = [:]
+
+    /// Runs `save`, the whole of an audience save, once any earlier one for the
+    /// same post or comment has finished, from whichever screen it came.
+    /// Overlapping saves could reach the server in one order and answer in
+    /// another, leaving a badge that shows a narrower audience than the item
+    /// really has.
+    static func inOrder(_ identifier: String, _ save: @escaping @MainActor () async -> Void) {
+        let previous = saves[identifier]
+        saves[identifier] = Task {
+            await previous?.value
+            await save()
+        }
+    }
 }
 
 extension Array where Element == Post {

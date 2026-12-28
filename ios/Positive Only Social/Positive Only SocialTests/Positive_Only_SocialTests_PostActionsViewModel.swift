@@ -468,6 +468,34 @@ struct Positive_Only_SocialTests_PostActionsViewModel {
         #expect(sut.audience(for: readBefore) == PostAudience.family.rawValue, "An older read still can't undo the save")
     }
 
+    @Test func testSetAudience_SecondChangeWaitsForTheFirst() async throws {
+        let account = "audienceInOrder_account"
+        let token = try await setupLoggedInUser(username: "audienceOrderer", account: account)
+        _ = try await stubAPI.makePost(sessionManagementToken: token, imageURL: "img/1", caption: "Mine")
+        func fetch() async throws -> Post {
+            let data = try await stubAPI.getPostsForUser(sessionManagementToken: token, username: "audienceOrderer", batch: 0)
+            return try unwrap(try JSONDecoder().decode([Post].self, from: data).first, "the user's own post")
+        }
+        let post = try await fetch()
+        let center = NotificationCenter()
+        let sut = PostActionsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: account, notificationCenter: center)
+        let otherList = PostActionsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: account, notificationCenter: center)
+        // Sent together, the slow first save would land last.
+        stubAPI.beforeSetPostAudience = { audience in
+            if audience == "family" { try? await Task.sleep(for: .milliseconds(300)) }
+        }
+
+        sut.setAudience(post, to: .family)
+        otherList.setAudience(post, to: .friends)
+        for _ in 0..<50 where sut.audience(for: post) != PostAudience.friends.rawValue {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await Task.sleep(for: .milliseconds(500))
+
+        #expect(sut.audience(for: post) == PostAudience.friends.rawValue)
+        #expect(try await fetch().audience == PostAudience.friends.rawValue)
+    }
+
     @Test func testSetAudience_SomeoneElsesPost_DoesNothing() async throws {
         let account = "audienceOthersFromList_account"
         let authorToken = try await registerUserAndGetToken(username: "audienceAuthor")

@@ -1103,6 +1103,7 @@ class PostDetailViewModel(
      * really has would be the wrong way to be wrong.
      */
     fun setPostAudience(audience: PostAudience) = saveAudience(
+        identifier = postIdentifier,
         request = { token -> api.setPostAudience(token, postIdentifier, SetAudienceRequest(audience.value)) },
         apply = { saved ->
             _postDetail.value = _postDetail.value?.copy(audience = saved)
@@ -1112,6 +1113,7 @@ class PostDetailViewModel(
 
     /** The comment counterpart of [setPostAudience]. */
     fun setCommentAudience(comment: CommentViewData, audience: PostAudience) = saveAudience(
+        identifier = comment.id,
         request = { token ->
             api.setCommentAudience(token, postIdentifier, comment.threadId, comment.id, SetAudienceRequest(audience.value))
         },
@@ -1127,6 +1129,7 @@ class PostDetailViewModel(
     )
 
     private fun saveAudience(
+        identifier: String,
         request: suspend (String) -> Response<SetAudienceResponse>,
         apply: (String) -> Unit
     ) {
@@ -1137,12 +1140,14 @@ class PostDetailViewModel(
                     _alertMessage.value = "Not logged in."
                     return@launch
                 }
-                val response = request(userSession.sessionToken)
-                val saved = response.body()
-                if (response.isSuccessful && saved != null) {
-                    apply(saved.audience)
-                } else {
-                    _alertMessage.value = ApiErrors.messageFor(response, fallback = "Failed to change the audience. Please try again.")
+                AudienceSaves.inOrder(identifier) {
+                    val response = request(userSession.sessionToken)
+                    val saved = response.body()
+                    if (response.isSuccessful && saved != null) {
+                        apply(saved.audience)
+                    } else {
+                        _alertMessage.value = ApiErrors.messageFor(response, fallback = "Failed to change the audience. Please try again.")
+                    }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to change audience", e)

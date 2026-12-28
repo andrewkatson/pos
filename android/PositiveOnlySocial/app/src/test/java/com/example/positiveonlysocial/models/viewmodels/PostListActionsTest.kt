@@ -419,6 +419,28 @@ class PostListActionsTest {
     }
 
     @Test
+    fun `a second audience change waits for the first (#650)`() = runTest {
+        loadFeed()
+        val respond = CompletableDeferred<Unit>()
+        whenever(api.setPostAudience("token123", "2", SetAudienceRequest("family"))).doSuspendableAnswer {
+            respond.await()
+            Response.success(SetAudienceResponse("family"))
+        }
+        whenever(api.setPostAudience("token123", "2", SetAudienceRequest("public")))
+            .thenReturn(Response.success(SetAudienceResponse("public")))
+
+        actions.setAudience(ownPost, PostAudience.FAMILY)
+        actions.setAudience(ownPost, PostAudience.PUBLIC)
+        advanceUntilIdle()
+        verify(api, never()).setPostAudience("token123", "2", SetAudienceRequest("public"))
+
+        respond.complete(Unit)
+        advanceUntilIdle()
+        verify(api).setPostAudience("token123", "2", SetAudienceRequest("public"))
+        assertEquals("public", postWithId("2").audience)
+    }
+
+    @Test
     fun `setAudience ignores someone else's post (#650)`() = runTest {
         loadFeed()
 
