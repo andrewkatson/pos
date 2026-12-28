@@ -1144,6 +1144,7 @@ class PostDetailViewModel(
     ) {
         viewModelScope.launch {
             try {
+                val queuedIn = AudienceSaves.currentSession()
                 val userSession = keychainHelper.load(UserSession::class.java, service, account)
                 if (userSession == null) {
                     _alertMessage.value = "Not logged in."
@@ -1151,6 +1152,7 @@ class PostDetailViewModel(
                 }
                 AudienceSaves.inOrder(
                     identifier,
+                    queuedIn,
                     onDropped = { _alertMessage.value = "This change wasn't sent because your session ended." }
                 ) {
                     val response = request(userSession.sessionToken)

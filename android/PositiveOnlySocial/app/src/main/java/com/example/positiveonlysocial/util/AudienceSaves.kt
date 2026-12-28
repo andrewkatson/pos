@@ -28,16 +28,24 @@ object AudienceSaves {
      * Overlapping saves could reach the server in one order and answer in
      * another, leaving a badge that shows a narrower audience than the item
      * really has. Leaving the screen doesn't cancel a save, waiting or sent, but
-     * one still waiting when the session ends runs [onDropped] instead.
+     * one whose session, noted as [queuedIn], has ended by its turn runs
+     * [onDropped] instead.
      */
-    suspend fun inOrder(identifier: String, onDropped: () -> Unit, save: suspend () -> Unit) {
-        val (lock, queuedIn) = synchronized(this) { locks.getOrPut(identifier) { Mutex() } to session }
+    suspend fun inOrder(identifier: String, queuedIn: Int, onDropped: () -> Unit, save: suspend () -> Unit) {
+        val lock = synchronized(this) { locks.getOrPut(identifier) { Mutex() } }
         withContext(NonCancellable) {
             lock.withLock {
                 if (synchronized(this@AudienceSaves) { queuedIn == session }) save() else onDropped()
             }
         }
     }
+
+    /**
+     * Take this before reading the token a save will use: a sign-out in between
+     * then drops the save, rather than letting it through with the old token.
+     */
+    @Synchronized
+    fun currentSession(): Int = session
 
     /**
      * Call when the session ends, so signing in again can't carry out a choice

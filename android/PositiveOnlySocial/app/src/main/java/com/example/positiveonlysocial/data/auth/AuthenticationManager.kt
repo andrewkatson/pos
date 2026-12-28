@@ -408,6 +408,8 @@ class AuthenticationManager(
             // Clear the published properties
             _session.value = null
             _isLoggedIn.value = false
+            // Again, for a save that read the stored token before it was deleted.
+            AudienceSaves.dropWaiting()
         }
     }
 

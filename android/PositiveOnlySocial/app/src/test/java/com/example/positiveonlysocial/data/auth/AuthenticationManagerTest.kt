@@ -183,8 +183,9 @@ class AuthenticationManagerTest {
     private suspend fun TestScope.assertDropsWaitingSaves(endSession: suspend () -> Unit) {
         val respond = CompletableDeferred<Unit>()
         val ran = mutableListOf<String>()
-        launch { AudienceSaves.inOrder("signOutPost", { ran += "first dropped" }) { respond.await(); ran += "first" } }
-        launch { AudienceSaves.inOrder("signOutPost", { ran += "second dropped" }) { ran += "second" } }
+        val queuedIn = AudienceSaves.currentSession()
+        launch { AudienceSaves.inOrder("signOutPost", queuedIn, { ran += "first dropped" }) { respond.await(); ran += "first" } }
+        launch { AudienceSaves.inOrder("signOutPost", queuedIn, { ran += "second dropped" }) { ran += "second" } }
         runCurrent()
 
         endSession()

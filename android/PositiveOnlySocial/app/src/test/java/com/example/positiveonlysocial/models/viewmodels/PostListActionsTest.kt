@@ -462,6 +462,20 @@ class PostListActionsTest {
     }
 
     @Test
+    fun `an audience change is not sent if the user signs out as its token is read (#650)`() = runTest {
+        loadFeed()
+        whenever(keychainHelper.load(eq(UserSession::class.java), any(), any())).thenAnswer {
+            AudienceSaves.dropWaiting()
+            mockUserSession
+        }
+
+        actions.setAudience(ownPost, PostAudience.FAMILY)
+        advanceUntilIdle()
+
+        verify(api, never()).setPostAudience(any(), any(), any())
+    }
+
+    @Test
     fun `setAudience ignores someone else's post (#650)`() = runTest {
         loadFeed()
 

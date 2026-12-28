@@ -28,6 +28,7 @@ import com.example.positiveonlysocial.data.model.UserSession
 import java.util.Date
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
 import androidx.lifecycle.viewModelScope
+import com.example.positiveonlysocial.util.AudienceSaves
 import com.example.positiveonlysocial.util.PostEvents
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -46,6 +47,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import kotlinx.coroutines.test.advanceUntilIdle
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
@@ -520,6 +522,22 @@ class PostDetailViewModelTest {
         advanceUntilIdle()
 
         assertEquals("public", own.commentThreads.value.single().comments.single().audience)
+    }
+
+    @Test
+    fun `an audience change is not sent if the user signs out as its token is read (#650)`() = runTest {
+        val own = ownPostViewModel()
+        val session = keychainHelper.load(UserSession::class.java, "", "")
+        whenever(keychainHelper.load(eq(UserSession::class.java), any(), any())).thenAnswer {
+            AudienceSaves.dropWaiting()
+            session
+        }
+
+        own.setPostAudience(PostAudience.FAMILY)
+        advanceUntilIdle()
+
+        verify(api, never()).setPostAudience(any(), any(), any())
+        assertEquals("This change wasn't sent because your session ended.", own.alertMessage.value)
     }
 
     @Test

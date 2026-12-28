@@ -269,9 +269,11 @@ class PostListActions(
     fun setAudience(post: Post, audience: PostAudience) {
         if (!isOwnPost(post)) return
         scope.launch {
+            val queuedIn = AudienceSaves.currentSession()
             val token = sessionToken() ?: return@launch
             AudienceSaves.inOrder(
                 post.postIdentifier,
+                queuedIn,
                 onDropped = { _alertMessage.value = "This change wasn't sent because your session ended." }
             ) {
                 try {
