@@ -506,13 +506,20 @@ struct Positive_Only_SocialTests_PostActionsViewModel {
         }
         let post = try await fetch()
         let sut = PostActionsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: account)
-        stubAPI.beforeSetPostAudience = { _ in try? await Task.sleep(for: .milliseconds(500)) }
+        // Holds the first save until the session has changed.
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let (held, isHeld) = AsyncStream<Void>.makeStream()
+        stubAPI.beforeSetPostAudience = { _ in
+            isHeld.finish()
+            for await _ in gate {}
+        }
 
         sut.setAudience(post, to: .family)
         sut.setAudience(post, to: .friends)
-        try await Task.sleep(for: .milliseconds(100))
+        for await _ in held {}
         let newSession = UserSession(sessionToken: "newSession", username: "audienceLeaver", userId: "1", isIdentityVerified: false)
         try keychainHelper.save(newSession, for: GVOAppConstants.keychainService, account: account)
+        release.finish()
         for _ in 0..<50 where sut.alertMessage == nil {
             try await Task.sleep(for: .milliseconds(100))
         }

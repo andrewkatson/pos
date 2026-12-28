@@ -1225,6 +1225,27 @@ test('a comment read after a save finished keeps its newer audience (#650)', asy
   expect(screen.getByLabelText('Visible to anyone')).toBeInTheDocument()
 })
 
+test('a comment that shifts onto the next page is shown once, with the saved audience (#650)', async () => {
+  localStorage.setItem('username', 'bob')
+  mockGetThreadRefs.mockResolvedValue([{ comment_thread_identifier: 't1' }])
+  const others = Array.from({ length: 29 }, (_, i) => ({
+    ...comment,
+    comment_identifier: `other${i}`,
+    author_username: 'cy',
+    body: `other ${i}`,
+  }))
+  mockGetThreadComments.mockImplementation(async (_thread, batch) => {
+    if (batch > 0) return [{ ...comment, audience: 'family' }]
+    // Saved once this page has been read, before the next is asked for.
+    recordAudience('c1', 'family')
+    return [{ ...comment, audience: 'public' }, ...others]
+  })
+  renderDetail()
+
+  expect(await screen.findAllByText('love this')).toHaveLength(1)
+  expect(screen.getByLabelText('Visible to family only')).toBeInTheDocument()
+})
+
 test('audiences saved after their screen closed reach the reopened one (#650)', async () => {
   localStorage.setItem('username', 'bob')
   mockGetDetails.mockResolvedValue({ ...post, author_username: 'bob', audience: 'family' })

@@ -320,7 +320,8 @@ export interface ApiClientOptions {
  * (see saveInOrder), so a stalled one can't be left to hang. */
 const AUDIENCE_TIMEOUT_MS = 30_000
 
-/** Shown when a request timed out: the server may have applied it regardless. */
+/** Shown when a save's answer never fully arrived: the server may have applied
+ * it regardless. */
 export const UNCONFIRMED_MESSAGE =
   "We couldn't confirm that change. It may still go through, so please refresh to check."
 
@@ -415,7 +416,7 @@ export class ApiClient implements PositiveOnlySocialAPI {
     const signal =
       options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs)
 
-    let response: Response
+    let response: Response | undefined
     let text: string
     try {
       response = await this.fetchFn(`${this.baseUrl}${path}`, {
@@ -426,7 +427,9 @@ export class ApiClient implements PositiveOnlySocialAPI {
       })
       text = await response.text()
     } catch {
-      if (signal?.aborted) throw new ApiError(0, UNCONFIRMED_MESSAGE)
+      // Timed out, or lost the connection partway through the answer: the
+      // server may have made the change.
+      if (signal && (signal.aborted || response)) throw new ApiError(0, UNCONFIRMED_MESSAGE)
       // fetch rejects (typically a TypeError) when the request never reached the
       // server — offline, DNS failure, connection refused. Surface plain copy
       // instead of a raw "Failed to fetch".

@@ -236,6 +236,17 @@ describe('audience saves (#650)', () => {
     await Promise.all(saves)
     timeout.mockRestore()
   })
+
+  test('say so when the connection drops partway through the answer, not when offline', async () => {
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, text: () => Promise.reject(new TypeError('terminated')) })
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const client = new ApiClient({ token: 'sometoken', fetchFn })
+
+    await expect(client.setPostAudience('p1', 'family')).rejects.toThrow(UNCONFIRMED_MESSAGE)
+    await expect(client.setPostAudience('p1', 'family')).rejects.not.toThrow(UNCONFIRMED_MESSAGE)
+  })
 })
 
 describe('sanitizeErrorMessage', () => {

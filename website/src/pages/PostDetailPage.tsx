@@ -400,8 +400,13 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
                       ref.comment_thread_identifier,
                       commentBatch,
                     )
-                comments.push(...page)
-                page.forEach(c => commentMarks.set(c.comment_identifier, pageMark))
+                // The thread is paged by a live ranking, so a comment can shift
+                // onto the next page between requests; keep the first copy.
+                for (const c of page) {
+                  if (commentMarks.has(c.comment_identifier)) continue
+                  commentMarks.set(c.comment_identifier, pageMark)
+                  comments.push(c)
+                }
                 if (page.length < COMMENT_BATCH_SIZE) break
               }
               return { threadId: ref.comment_thread_identifier, comments }
