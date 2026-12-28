@@ -377,6 +377,8 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
       const groupFilter = !isSignedIn || group === 'all' ? undefined : group
       try {
         const built: ThreadView[] = []
+        // When each comment was read: a save may finish between two requests.
+        const commentMarks = new Map<string, number>()
         let threadBatch = 0
         for (;;) {
           const refs = isSignedIn
@@ -387,6 +389,7 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
             refs.map(async ref => {
               const comments: Comment[] = []
               for (let commentBatch = 0; ; commentBatch += 1) {
+                const pageMark = audienceMark()
                 const page = isSignedIn
                   ? await apiClient.getCommentsForThread(
                       ref.comment_thread_identifier,
@@ -398,6 +401,7 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
                       commentBatch,
                     )
                 comments.push(...page)
+                page.forEach(c => commentMarks.set(c.comment_identifier, pageMark))
                 if (page.length < COMMENT_BATCH_SIZE) break
               }
               return { threadId: ref.comment_thread_identifier, comments }
@@ -442,7 +446,7 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
             ...fetched,
             audience: currentAudience(fetched.id, {
               audience: fetched.audience,
-              mark,
+              mark: commentMarks.get(fetched.id) ?? mark,
             }),
           }
           const saved = savedCommentEdits.current.get(view.id)

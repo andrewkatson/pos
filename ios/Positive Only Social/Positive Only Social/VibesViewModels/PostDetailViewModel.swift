@@ -253,7 +253,8 @@ final class PostDetailViewModel: ObservableObject {
 
         for name in [Notification.Name.postAudienceChanged, .commentAudienceChanged] {
             NotificationCenter.default.publisher(for: name)
-                .receive(on: RunLoop.main)
+                // Handled as it is posted, always on the main actor: later, it
+                // could undo a newer audience loaded meanwhile.
                 .sink { [weak self] notification in
                     guard let identifier = notification.object as? String,
                           let saved = notification.userInfo?["saved"] as? SavedAudience else { return }
@@ -361,8 +362,11 @@ final class PostDetailViewModel: ObservableObject {
                             // thread is loaded and a comment at a page boundary
                             // still knows it has replies (issue #537).
                             var commentFields: [CommentFields] = []
+                            // A save may finish between two pages' requests.
+                            var marks: [String: Int] = [:]
                             for commentBatch in 0... {
                                 let page: [CommentFields]
+                                let pageMark = await SavedAudience.mark
                                 do {
                                     let commentsData = try await self.api.getCommentsForThread(sessionManagementToken: token, commentThreadIdentifier: threadId, batch: commentBatch, category: categoryFilter)
 
@@ -387,6 +391,9 @@ final class PostDetailViewModel: ObservableObject {
                                 // shift onto the next page between requests; keep the
                                 // first copy. The full-page check uses the raw page.
                                 commentFields = Self.appendingNewComments(page, to: commentFields, id: \.comment_identifier)
+                                for field in page where marks[field.comment_identifier] == nil {
+                                    marks[field.comment_identifier] = pageMark
+                                }
                                 if page.count < Self.commentBatchSize { break }
                             }
 
@@ -409,7 +416,8 @@ final class PostDetailViewModel: ObservableObject {
                                     isReported: field.is_reported ?? false,
                                     reportReason: field.report_reason,
                                     isEdited: field.edited_time != nil,
-                                    editedTime: field.edited_time
+                                    editedTime: field.edited_time,
+                                    audienceMark: marks[field.comment_identifier] ?? 0
                                 )
                             }
                         }
@@ -433,7 +441,7 @@ final class PostDetailViewModel: ObservableObject {
                     CommentThreadViewData(comments: thread.comments.map { fetched in
                         var comment = self.applyingSavedEdit(to: fetched)
                         comment.audience = self.currentAudience(
-                            self.savedAudiences[comment.id], fetched: comment.audience, mark: audienceMark)
+                            self.savedAudiences[comment.id], fetched: comment.audience, mark: comment.audienceMark)
                         return comment
                     })
                 }
@@ -1172,23 +1180,31 @@ final class PostDetailViewModel: ObservableObject {
         announcedAs name: Notification.Name,
         _ request: @escaping (String) async throws -> Data
     ) {
+        guard let token = sessionToken() else {
+            alertMessage = "Session not found."
+            return
+        }
         // Held strongly, so a save still waiting is sent after the screen closes.
         SavedAudience.inOrder(identifier) { [self] in
+            // Signing in again must not carry out a choice still waiting.
+            guard sessionToken() == token else {
+                alertMessage = "This change wasn't sent because your session ended."
+                return
+            }
             do {
-                guard let userSession = try self.keychainHelper.load(UserSession.self, from: self.keychainService, account: self.account) else {
-                    self.alertMessage = "Session not found."
-                    return
-                }
-                let data = try await request(userSession.sessionToken)
+                let data = try await request(token)
                 let saved = SavedAudience(try self.decodeSingle(from: data, type: SetAudienceResponse.self).audience)
-                self.showSaved(saved, for: identifier)
-                // Lists and other screens already showing it update their badge.
+                // This screen, and any other already showing it, updates its badge.
                 NotificationCenter.default.post(name: name, object: identifier, userInfo: ["saved": saved])
             } catch {
                 NSLog("%@", "Failed to change audience: \(error)")
                 self.alertMessage = "Failed to change audience: \(error.userFacingMessage)"
             }
         }
+    }
+
+    private func sessionToken() -> String? {
+        (try? keychainHelper.load(UserSession.self, from: keychainService, account: account))?.sessionToken
     }
 
     // MARK: - Sharing (issue #34)

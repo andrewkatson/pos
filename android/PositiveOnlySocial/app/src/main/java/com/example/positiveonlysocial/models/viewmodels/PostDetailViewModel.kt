@@ -407,6 +407,9 @@ class PostDetailViewModel(
             val threadDtos = threadListResponse.body() ?: emptyList()
             val threadIdentifiers = threadDtos.map { it.threadIdentifier }
 
+            // When each comment was read: an audience save may finish between requests.
+            val commentMarks = mutableMapOf<String, Long>()
+
             // 3. Fetch all comments for *each* thread in parallel
             val loadedThreads = coroutineScope {
                 threadIdentifiers.map { threadId ->
@@ -422,6 +425,7 @@ class PostDetailViewModel(
                             // connection) keeps the pages already loaded;
                             // pull-to-refresh retries the rest. A failure on the
                             // first page still fails the load as before.
+                            val pageMark = AudienceSaves.mark()
                             val response = try {
                                 api.getCommentsForThread(token, threadId, commentBatch, category)
                             } catch (e: CancellationException) {
@@ -440,6 +444,7 @@ class PostDetailViewModel(
                             // shift onto the next page between requests; keep the
                             // first copy. The full-page check uses the raw page.
                             page.filterTo(comments) { seenIds.add(it.commentIdentifier) }
+                            page.forEach { commentMarks.getOrPut(it.commentIdentifier) { pageMark } }
                             if (page.size < COMMENT_BATCH_SIZE) break
                             commentBatch++
                         }
@@ -489,7 +494,7 @@ class PostDetailViewModel(
                 .map { thread ->
                     // Saved audiences (issue #650) go on last for the same reason.
                     thread.copy(comments = thread.comments.map {
-                        applySavedEdit(it).copy(audience = AudienceSaves.current(it.id, it.audience, audienceMark))
+                        applySavedEdit(it).copy(audience = AudienceSaves.current(it.id, it.audience, commentMarks[it.id] ?: audienceMark))
                     })
                 }
                 .sortedBy { it.comments.firstOrNull()?.createdDate }
@@ -1145,6 +1150,11 @@ class PostDetailViewModel(
                     return@launch
                 }
                 AudienceSaves.inOrder(identifier) {
+                    // Signing in again must not carry out a choice still waiting.
+                    if (keychainHelper.load(UserSession::class.java, service, account)?.sessionToken != userSession.sessionToken) {
+                        _alertMessage.value = "This change wasn't sent because your session ended."
+                        return@inOrder
+                    }
                     val response = request(userSession.sessionToken)
                     val saved = response.body()
                     if (response.isSuccessful && saved != null) {

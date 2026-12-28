@@ -98,10 +98,19 @@ Clients change the badge only once the save succeeds, so it never claims a
 narrower audience than the item really has. A load sent before the save finished
 can still land after it with the old audience, so clients keep the saved one over
 such a load; one sent afterwards wins, as it may carry a later change made on
-another device. Saves of the same item are sent one at a time, from whichever
-screen, so the last choice made is the one the server and the badge both keep. A
+another device.
+
+Within one running client (an app, or one browser tab), saves of the same item
+are sent one at a time, from whichever screen, and in the order they were made. A
 finished save updates every open screen showing the item, as the one that sent it
-may have closed since.
+may have closed since. A save still waiting when the session ends is dropped.
+Limits:
+
+- Devices and browser tabs don't share the queue: across them, the save the
+  server handles last wins, and the others show it on their next load.
+- A failed save leaves the badge at the last confirmed audience, with an error.
+- A save that times out may still have been applied, or be applied late, even
+  after the next one. The badge is right again after a reload.
 
 ## Private accounts (issue #96)
 

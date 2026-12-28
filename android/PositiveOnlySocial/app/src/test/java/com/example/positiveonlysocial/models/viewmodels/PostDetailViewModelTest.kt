@@ -420,12 +420,20 @@ class PostDetailViewModelTest {
             Response.success(Post(postIdentifier, "url", "caption", "testuser", 1, audience = "public"))
         }
 
-        // Two overlapping loads, both sent before the saves.
+        val respondComments = kotlinx.coroutines.CompletableDeferred<Unit>()
+        whenever(api.getCommentsForThread("token123", "t1", 0, null)).doSuspendableAnswer {
+            respondComments.await()
+            Response.success(listOf(CommentDto("c1", "my comment", "testuser", "2024-01-01T00:00:00Z", "2024-01-01T00:00:00Z", 0)))
+        }
+
+        // Two overlapping loads, each request sent before the save it races.
         own.loadAllData()
         own.loadAllData()
         own.setPostAudience(PostAudience.FAMILY)
-        own.setCommentAudience(comment, PostAudience.FRIENDS)
         respond.complete(Unit)
+        advanceUntilIdle()
+        own.setCommentAudience(comment, PostAudience.FRIENDS)
+        respondComments.complete(Unit)
         advanceUntilIdle()
 
         assertEquals("family", own.postDetail.value?.audience)
@@ -475,10 +483,13 @@ class PostDetailViewModelTest {
         }
         whenever(api.setCommentAudience(any(), any(), any(), any(), any())).doSuspendableAnswer {
             respond.await()
-            Response.success(SetAudienceResponse("friends"))
+            Response.success(SetAudienceResponse(it.getArgument<SetAudienceRequest>(4).audience))
         }
         closed.setPostAudience(PostAudience.FAMILY)
-        closed.setCommentAudience(closed.commentThreads.value.single().comments.single(), PostAudience.FRIENDS)
+        // The second one is still waiting for the first when the screen closes.
+        val comment = closed.commentThreads.value.single().comments.single()
+        closed.setCommentAudience(comment, PostAudience.FAMILY)
+        closed.setCommentAudience(comment, PostAudience.FRIENDS)
         closed.viewModelScope.cancel()
 
         val reopened = ownPostViewModel()
@@ -488,6 +499,27 @@ class PostDetailViewModelTest {
 
         assertEquals("family", reopened.postDetail.value?.audience)
         assertEquals("friends", reopened.commentThreads.value.single().comments.single().audience)
+    }
+
+    @Test
+    fun `a comment read after a save finished keeps its newer audience (#650)`() = runTest {
+        val own = ownPostViewModel()
+        val respond = kotlinx.coroutines.CompletableDeferred<Unit>()
+        whenever(api.getPostDetails("token123", postIdentifier)).doSuspendableAnswer {
+            respond.await()
+            Response.success(Post(postIdentifier, "url", "caption", "testuser", 1))
+        }
+        // Made public again on another device before this load asks for it.
+        whenever(api.getCommentsForThread("token123", "t1", 0, null)).thenReturn(
+            Response.success(listOf(CommentDto("c1", "my comment", "testuser", "2024-01-01T00:00:00Z", "2024-01-01T00:00:00Z", 0).copy(audience = "public")))
+        )
+
+        own.loadAllData()
+        PostEvents.audienceChanged("c1", "family")
+        respond.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("public", own.commentThreads.value.single().comments.single().audience)
     }
 
     @Test

@@ -38,6 +38,15 @@ export function onAudienceSaved(listener: Listener): () => void {
 /** The latest save of each post or comment that has one unfinished, by id. */
 const unfinished = new Map<string, Promise<void>>()
 
+/** Counts the changes of session, so a save can tell its own has ended. */
+let session = 0
+
+/** Call when the session changes. Saves still waiting are not sent: signing in
+ * again, even to the same account, must not carry out an old choice. */
+export function dropWaitingSaves() {
+  session += 1
+}
+
 /**
  * Sends an audience save once any earlier one for the same post or comment has
  * finished, from whichever screen it came. Overlapping saves could reach the
@@ -46,7 +55,13 @@ const unfinished = new Map<string, Promise<void>>()
  */
 export function saveInOrder<T>(id: string, save: () => Promise<T>): Promise<T> {
   const previous = unfinished.get(id)
-  const result = previous ? previous.then(save) : save()
+  const queuedIn = session
+  const result = previous
+    ? previous.then(() => {
+        if (queuedIn !== session) throw new Error("This change wasn't sent because your session ended.")
+        return save()
+      })
+    : save()
   // A failed save must not hold up the next one.
   const finished = result.then(
     () => {},

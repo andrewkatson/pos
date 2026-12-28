@@ -441,6 +441,27 @@ class PostListActionsTest {
     }
 
     @Test
+    fun `an audience change still waiting when the session changes is never sent (#650)`() = runTest {
+        loadFeed()
+        val respond = CompletableDeferred<Unit>()
+        whenever(api.setPostAudience(any(), any(), any())).doSuspendableAnswer {
+            respond.await()
+            Response.success(SetAudienceResponse(it.getArgument<SetAudienceRequest>(2).audience))
+        }
+        actions.setAudience(ownPost, PostAudience.FAMILY)
+        actions.setAudience(ownPost, PostAudience.PUBLIC)
+
+        whenever(keychainHelper.load(eq(UserSession::class.java), any(), any()))
+            .thenReturn(mockUserSession.copy(sessionToken = "token456"))
+        respond.complete(Unit)
+        advanceUntilIdle()
+
+        verify(api).setPostAudience("token123", "2", SetAudienceRequest("family"))
+        verify(api, never()).setPostAudience(any(), any(), eq(SetAudienceRequest("public")))
+        assertEquals("family", postWithId("2").audience)
+    }
+
+    @Test
     fun `setAudience ignores someone else's post (#650)`() = runTest {
         loadFeed()
 

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router'
 import { vi, beforeEach, afterEach, test, expect } from 'vitest'
+import { recordAudience } from '../utils/audienceSaves'
 import PostDetailPage from './PostDetailPage'
 import type { Comment, PostDetails } from '../api/types'
 import { USERNAME_CHANGED_EVENT } from '../api/sessionEvents'
@@ -1207,6 +1208,21 @@ test('your own comment: audience can change even with comments turned off (#650)
 
   expect(mockSetCommentAudience).toHaveBeenCalledWith('p1', 't1', 'c1', 'friends')
   expect(await screen.findByLabelText('Visible to friends and family')).toBeInTheDocument()
+})
+
+test('a comment read after a save finished keeps its newer audience (#650)', async () => {
+  localStorage.setItem('username', 'bob')
+  let finishPost: (value: typeof post) => void = () => {}
+  mockGetDetails.mockReturnValue(new Promise(resolve => (finishPost = resolve)))
+  mockGetThreadRefs.mockResolvedValue([{ comment_thread_identifier: 't1' }])
+  // Made public again on another device before this page asks for it.
+  mockGetThreadComments.mockResolvedValue([{ ...comment, audience: 'public' }])
+  renderDetail()
+  recordAudience('c1', 'family')
+  finishPost(post)
+
+  await screen.findByText('love this')
+  expect(screen.getByLabelText('Visible to anyone')).toBeInTheDocument()
 })
 
 test('audiences saved after their screen closed reach the reopened one (#650)', async () => {

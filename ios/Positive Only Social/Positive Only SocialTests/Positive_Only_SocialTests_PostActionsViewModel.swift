@@ -496,6 +496,31 @@ struct Positive_Only_SocialTests_PostActionsViewModel {
         #expect(try await fetch().audience == PostAudience.friends.rawValue)
     }
 
+    @Test func testSetAudience_StillWaitingWhenTheSessionChanges_IsNeverSent() async throws {
+        let account = "audienceSessionEnds_account"
+        let token = try await setupLoggedInUser(username: "audienceLeaver", account: account)
+        _ = try await stubAPI.makePost(sessionManagementToken: token, imageURL: "img/1", caption: "Mine")
+        func fetch() async throws -> Post {
+            let data = try await stubAPI.getPostsForUser(sessionManagementToken: token, username: "audienceLeaver", batch: 0)
+            return try unwrap(try JSONDecoder().decode([Post].self, from: data).first, "the user's own post")
+        }
+        let post = try await fetch()
+        let sut = PostActionsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: account)
+        stubAPI.beforeSetPostAudience = { _ in try? await Task.sleep(for: .milliseconds(500)) }
+
+        sut.setAudience(post, to: .family)
+        sut.setAudience(post, to: .friends)
+        try await Task.sleep(for: .milliseconds(100))
+        let newSession = UserSession(sessionToken: "newSession", username: "audienceLeaver", userId: "1", isIdentityVerified: false)
+        try keychainHelper.save(newSession, for: GVOAppConstants.keychainService, account: account)
+        for _ in 0..<50 where sut.alertMessage == nil {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+
+        #expect(sut.alertMessage != nil)
+        #expect(try await fetch().audience == PostAudience.family.rawValue)
+    }
+
     @Test func testSetAudience_SomeoneElsesPost_DoesNothing() async throws {
         let account = "audienceOthersFromList_account"
         let authorToken = try await registerUserAndGetToken(username: "audienceAuthor")

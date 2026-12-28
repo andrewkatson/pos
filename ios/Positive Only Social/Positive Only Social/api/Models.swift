@@ -1288,6 +1288,8 @@ struct CommentViewData: Identifiable, Equatable {
     /// When it was last edited, as the server sent it (issue #462) — what a
     /// reload is compared against before it may replace an edit saved here.
     var editedTime: String? = nil
+    /// When it was read, relative to audience saves (see `SavedAudience.mark`).
+    var audienceMark: Int = 0
 }
 
 // A struct representing a full thread, which is just a list of comments
