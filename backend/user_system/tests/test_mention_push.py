@@ -34,6 +34,13 @@ class ExtractMentionNamesTests(SimpleTestCase):
     def test_punctuation_alone_before_the_at_is_still_a_mention(self):
         self.assertEqual(extract_mention_names('-@sam. Thanks...@zoe!'), ['sam', 'zoe'])
 
+    def test_handles_on_other_sites_are_not_mentions(self):
+        self.assertEqual(extract_mention_names('@sam@example.com @zoe'), ['zoe'])
+
+    def test_long_punctuation_runs_around_names(self):
+        run = '%' * 10000
+        self.assertEqual(extract_mention_names(f'{run} a{run} a@{run} {run}@sam'), ['sam'])
+
     def test_empty(self):
         self.assertEqual(extract_mention_names(None), [])
         self.assertEqual(extract_mention_names(''), [])
