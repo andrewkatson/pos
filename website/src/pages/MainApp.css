@@ -1985,3 +1985,39 @@ a.audience-badge {
   background: rgba(255, 255, 255, 0.06);
   overflow-wrap: anywhere;
 }
+
+/* ---- Opening tutorial (issue #589) ---- */
+
+/* Each step is a card sitting just above the tab bar, over a light scrim, so the
+   tab it describes stays visible behind it. */
+.tutorial {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 1rem 1rem 5.5rem;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.tutorial__card {
+  gap: 1rem;
+  padding: 1.25rem;
+}
+
+.tutorial__text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.tutorial__progress {
+  margin: 0;
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.tutorial__skip {
+  margin-right: auto;
+}

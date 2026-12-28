@@ -293,9 +293,12 @@ struct RegisterView: View {
                     interestCategories: selectedInterestSlugs,
                     interestFreeform: freeformInterests
                 )
-                // `flatMap` keeps the result a plain `Int?` (the decode is
-                // optional and so is the field) rather than a nested optional.
-                let membershipNumber = (try? JSONDecoder().decode(RegisterResponse.self, from: data)).flatMap { $0.membershipNumber }
+                let registered = try? JSONDecoder().decode(RegisterResponse.self, from: data)
+                let membershipNumber = registered?.membershipNumber
+                // Offer the opening tutorial once they first reach Home (#589).
+                if let userId = registered?.userId {
+                    TutorialStore().markPending(userId: userId)
+                }
 
                 // The account can't do anything until the emailed verification
                 // link is used (issue #237), so don't keep the registration

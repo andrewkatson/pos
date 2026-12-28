@@ -30,6 +30,11 @@ final class AuthenticationManager: ObservableObject {
     /// whether the user still has to accept the privacy policy (issue #620).
     @Published private(set) var isCheckingPrivacyPolicyAcceptance: Bool = false
 
+    /// True from `logout()` until the session is actually cleared. The privacy
+    /// flags above drop first, so anything waiting on them alone (the opening
+    /// tutorial, #589) would flash up over the app the user is leaving.
+    @Published private(set) var isLoggingOut: Bool = false
+
     /// Bumped by every login and logout, so a check still in flight for an
     /// earlier session can't settle the next one.
     private var privacyPolicyCheckGeneration = 0
@@ -253,6 +258,7 @@ final class AuthenticationManager: ObservableObject {
 
     func logout() {
         logoutCallCount += 1
+        isLoggingOut = true
 
         // Drop the prompt synchronously rather than in the Task below: logging
         // out is also how the user declines the policy, and the alert must not
@@ -268,6 +274,7 @@ final class AuthenticationManager: ObservableObject {
             // Clear the published properties
             self.session = nil
             self.isLoggedIn = false
+            self.isLoggingOut = false
         }
     }
 }

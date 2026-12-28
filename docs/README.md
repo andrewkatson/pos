@@ -39,7 +39,7 @@ changes.
 
 ## Accounts and sign-in
 
-- [Accounts](accounts.md) — account settings, usernames, changing the username
+- [Accounts](accounts.md) — account settings, the opening tutorial, usernames, changing the username
   or email, membership numbers, account deletion, the terms of service, the
   privacy-policy re-accept prompt, and the public support page.
 - [Authentication](authentication.md) — Google sign-in, email verification,

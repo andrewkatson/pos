@@ -1074,6 +1074,21 @@ final class Positive_Only_SocialUITests: XCTestCase {
         // Having just agreed, they aren't asked to re-accept on landing (#620).
         XCTAssertFalse(app.alerts["Privacy Policy Updated"].waitForExistence(timeout: TestConstants.shortTimeout),
                        "Re-accept prompt shown right after agreeing in the consent dialog")
+
+        // A brand-new member is offered the tour (issue #589). It walks the
+        // tabs and finishes back on Profile.
+        let start = app.buttons["TutorialStartButton"]
+        XCTAssertTrue(start.waitForExistence(timeout: TestConstants.timeout), "Tutorial was not offered to a new member")
+        start.tap()
+        let title = app.staticTexts["TutorialTitle"]
+        let next = app.buttons["TutorialNextButton"]
+        for expected in ["Your profile", "Your feed", "Share something positive", "Make it yours"] {
+            XCTAssertTrue(poll(timeout: TestConstants.shortTimeout, until: { title.exists && title.label == expected }),
+                          "Tutorial step '\(expected)' did not appear")
+            next.tap()
+        }
+        XCTAssertTrue(waitForNonExistence(title), "Tutorial should close after its last step")
+        XCTAssertTrue(app.buttons["Profile"].isSelected, "Tutorial should finish on the Profile tab")
     }
 
     /// Waits for an element to disappear, as XCUIElement.waitForNonExistence

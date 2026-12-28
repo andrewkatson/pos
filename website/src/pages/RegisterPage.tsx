@@ -18,6 +18,7 @@ import { isTwoFactorRequired } from '../api/types'
 import { POLICY_VERSION, PRIVACY_POLICY_TEXT } from '../privacyPolicy'
 import { markPrivacyPolicyAccepted } from '../auth/privacyPolicyConsent'
 import { registerForPush } from '../push/webPush'
+import { markTutorialPending } from '../utils/tutorial'
 import './LoginPage.css'
 
 function RegisterPage() {
@@ -133,6 +134,8 @@ function RegisterPage() {
       // restore a stale session from a previous login. Do this before showing
       // the modal so there's no window where an old session could be restored.
       clearSession()
+      // Offer the opening tutorial once they first reach /home (issue #589).
+      markTutorialPending(result.user_id)
       // Greet the new member with their join number before sending them off to
       // verify their email (#198). Navigation happens when they dismiss it.
       setMemberNumber(result.membership_number ?? null)
@@ -183,6 +186,9 @@ function RegisterPage() {
       // Unlike the password path this session is usable immediately: Google has
       // already verified the address, so there is no email to go and click.
       persistSession(response, false)
+      // The address may belong to an existing member, who isn't offered the
+      // opening tutorial (issue #589).
+      if (response.created_account) markTutorialPending(response.user_id)
       // They accepted the policy a moment ago to get here, so the re-accept
       // gate (issue #620) mustn't ask again the moment they land on /home.
       markPrivacyPolicyAccepted()

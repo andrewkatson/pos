@@ -865,9 +865,11 @@ struct ProfileDetailsResponse: Codable, Identifiable, Hashable {
 /// field is optional so a missing/absent value never fails the decode and
 /// strands a successfully registered user.
 struct RegisterResponse: Codable {
+    let userId: String?
     let membershipNumber: Int?
 
     enum CodingKeys: String, CodingKey {
+        case userId = "user_id"
         case membershipNumber = "membership_number"
     }
 }

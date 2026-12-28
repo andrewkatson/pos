@@ -25,6 +25,7 @@ import {
 import { POLICY_VERSION, PRIVACY_POLICY_TEXT } from '../privacyPolicy'
 import { markPrivacyPolicyAccepted } from '../auth/privacyPolicyConsent'
 import { registerForPush } from '../push/webPush'
+import { markTutorialPending } from '../utils/tutorial'
 import './LoginPage.css'
 
 function LoginPage() {
@@ -112,6 +113,9 @@ function LoginPage() {
     // When "Remember Me" is off the session goes to sessionStorage and is
     // cleared when the browser/tab closes; when on it persists in localStorage.
     persistSession(response, rememberMe)
+    // A first Google sign-in from this page creates the account, so it is a
+    // registration too: offer the opening tutorial (issue #589).
+    if (response.created_account) markTutorialPending(response.user_id)
     // persistSession asks the re-accept question afresh (issue #620); someone
     // who answered it in the consent modal a moment ago isn't asked twice.
     if (acceptedPolicies) markPrivacyPolicyAccepted()

@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.espresso.Espresso
 import com.example.positiveonlysocial.di.DependencyProvider
 import com.example.positiveonlysocial.fcm.PushNavigator
+import com.example.positiveonlysocial.ui.main.TUTORIAL_STEPS
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -172,6 +173,15 @@ class PositiveOnlySocialIntegrationTests {
         composeTestRule.onNodeWithText("Go to Login").assertExists()
     }
 
+    /** Turns down the opening tutorial a brand-new member is offered (issue #589). */
+    private fun declineTutorial() {
+        composeTestRule.waitUntil(timeoutMillis = 10_000) {
+            composeTestRule.onAllNodesWithText("Take a quick tour?").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("Not Now").performClick()
+        composeTestRule.onNodeWithText("Take a quick tour?").assertDoesNotExist()
+    }
+
     private fun registerUser(username: String, password: String) {
         composeTestRule.onNodeWithText("Register").performClick()
         assertOnRegisterView()
@@ -205,6 +215,7 @@ class PositiveOnlySocialIntegrationTests {
         composeTestRule.onNodeWithText("Login").performClick()
 
         acceptPrivacyPolicyUpdate()
+        declineTutorial()
         assertOnHomeView()
     }
 
@@ -291,6 +302,23 @@ class PositiveOnlySocialIntegrationTests {
         }
 
     // MARK: Tests
+
+    /** Declining the offer isn't final: the tour can be taken from Settings (#589). */
+    @Test
+    fun testTutorialFromSettingsWalksEveryTab() {
+        registerUser(testUsername, strongPassword)
+        composeTestRule.onNodeWithText("Settings").performClick()
+        composeTestRule.onNodeWithText("Take the Tour").performScrollTo().performClick()
+
+        TUTORIAL_STEPS.forEachIndexed { index, step ->
+            composeTestRule.onNodeWithText(step.title, substring = true).assertExists()
+            composeTestRule.onNodeWithText(if (index == TUTORIAL_STEPS.lastIndex) "Done" else "Next").performClick()
+        }
+
+        composeTestRule.onNodeWithText("Done").assertDoesNotExist()
+        // It finishes back on the Profile tab.
+        composeTestRule.onNodeWithText("Followers").assertExists()
+    }
 
     @Test
     fun testDeleteAccount() {

@@ -26,6 +26,13 @@ struct HomeView: View {
     // FollowListMode — and a homogeneous typed path would break those pushes.
     @State private var profilePath = NavigationPath()
     @ObservedObject private var pushRouter = PushRouter.shared
+    @EnvironmentObject private var authManager: AuthenticationManager
+    // The optional opening tutorial (issue #589): offered to a brand-new member
+    // here, and started again from Settings.
+    @StateObject private var tutorial = TutorialModel()
+    // Bumped when the tour starts, to rebuild the Feed tab without anything
+    // pushed onto its own navigation stack.
+    @State private var feedGeneration = 0
 
     init(api: Networking, keychainHelper: KeychainHelperProtocol) {
         // We use _viewModel because we are initializing a @StateObject property
@@ -47,6 +54,7 @@ struct HomeView: View {
             
             // Tab 2: Global feed view
             FeedView(api: api, keychainHelper: keychainHelper)
+                .id(feedGeneration)
                 .tabItem {
                     Label("Feed", systemImage: "list.bullet")
                 }.tag(1)
@@ -67,6 +75,45 @@ struct HomeView: View {
         // Lets anything below select a tab — tapping your own username anywhere
         // in the app lands on the Profile tab (issue #347).
         .environment(\.selectTab, { currentTab = $0 })
+        .environment(\.startTutorial, { tutorial.start() })
+        .overlay {
+            // Waits for the privacy-policy check (issue #620) to settle, so the
+            // two never compete for the screen.
+            if let position = tutorial.position,
+               !authManager.isCheckingPrivacyPolicyAcceptance,
+               !authManager.needsPrivacyPolicyAcceptance,
+               !authManager.isLoggingOut {
+                TutorialOverlay(
+                    position: position,
+                    onStart: { tutorial.start() },
+                    onBack: { tutorial.back() },
+                    onNext: { tutorial.next() },
+                    onSkip: { tutorial.close() },
+                    onFinish: {
+                        // Back to where the app opens. Skipping instead leaves
+                        // the user on whichever tab they had reached.
+                        tutorial.close()
+                        currentTab = GVOAppConstants.profileTabIndex
+                    }
+                )
+            }
+        }
+        .onAppear { tutorial.offerIfPending(userId: authManager.session?.userId) }
+        // Each step describes a tab, so show it.
+        .onChange(of: tutorial.position) { previous, position in
+            if case .step(let index) = position {
+                if previous == nil || previous == .offer {
+                    // Starting the tour. The tabs may be showing a pushed post
+                    // or profile (on a replay, or from a shared link opened
+                    // before signing in) or search results, instead of the
+                    // screens the steps describe.
+                    profilePath = NavigationPath()
+                    viewModel.searchText = ""
+                    feedGeneration += 1
+                }
+                currentTab = TutorialStep.all[index].tab
+            }
+        }
         // Now that a session exists (this view only shows when logged in), ask
         // for notification permission and register this device (issues
         // #342/#343). Best-effort; the OS prompts at most once.

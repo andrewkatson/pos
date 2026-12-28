@@ -96,6 +96,9 @@ import Foundation
     /// your own username anywhere in the app selects this tab instead of
     /// pushing a second copy of your profile.
     static let profileTabIndex = 0
+    static let feedTabIndex = 1
+    static let newPostTabIndex = 2
+    static let settingsTabIndex = 3
     static let pathSegmenProfile = "profile"
     static let pathSegmenSearch = "search"
     static let pathSegmentAppeals = "appeals"

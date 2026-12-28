@@ -204,6 +204,15 @@ class RememberMeLoginTest {
         composeTestRule.onNodeWithText("Delete Account").assertExists()
     }
 
+    /** Turns down the opening tutorial a brand-new member is offered (issue #589). */
+    private fun declineTutorial() {
+        composeTestRule.waitUntil(timeoutMillis = 10_000) {
+            composeTestRule.onAllNodesWithText("Take a quick tour?").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("Not Now").performClick()
+        composeTestRule.onNodeWithText("Take a quick tour?").assertDoesNotExist()
+    }
+
     private fun registerUser(username: String, password: String) {
         composeTestRule.onNodeWithText("Register").performClick()
         assertOnRegisterView()
@@ -237,6 +246,7 @@ class RememberMeLoginTest {
         composeTestRule.onNodeWithText("Login").performClick()
 
         acceptPrivacyPolicyUpdate()
+        declineTutorial()
         assertOnHomeView()
     }
 
