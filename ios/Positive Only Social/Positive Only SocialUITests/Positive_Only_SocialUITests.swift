@@ -254,7 +254,8 @@ final class Positive_Only_SocialUITests: XCTestCase {
     
     /// Dismisses the system Save Password prompt if it is on screen, reporting
     /// whether it did. Returns immediately when there is nothing to dismiss, so
-    /// it is safe inside loops that are already retrying something else.
+    /// it is safe inside loops that are already retrying something else. When it
+    /// returns true the prompt is off the screen, so the next tap reaches the app.
     ///
     /// iOS raises this prompt asynchronously some time after a password is
     /// submitted — often after whatever window a one-shot dismissal gave it,
@@ -271,17 +272,28 @@ final class Positive_Only_SocialUITests: XCTestCase {
         // polling loops, so it must not cost a wait.
         guard notNowButton.exists else { return false }
 
-        // Present, but an alert animating in is in the tree before it can be
-        // touched. Returning false here would be the worst outcome: the caller
-        // would tap into an alert that is about to be fully up, and SpringBoard
-        // swallows that tap silently. Tapping it early is no better - a tap on
-        // a control that is not hittable is a hard failure. So having found a
-        // prompt, wait for it to settle; this wait is only ever reached when
-        // there is genuinely something to dismiss.
-        guard poll(timeout: TestConstants.shortTimeout, until: { notNowButton.isHittable }) else {
-            return false
+        // Tap until the button has gone, not just once: a button that is
+        // hittable is not necessarily listening yet. iOS ignores touches on the
+        // prompt for about its first half second on screen, while XCUITest
+        // already reports the button as hittable. A tap that early is lost
+        // without an error, and the caller's next tap then goes to the prompt
+        // instead of the app.
+        let dismissed = poll(timeout: TestConstants.timeout) {
+            guard notNowButton.exists else { return true }
+            // Tapping a control that is not hittable is a hard failure.
+            guard notNowButton.isHittable else { return false }
+            notNowButton.tap()
+            // The button leaves the tree as soon as a tap works, so if it is
+            // still there after a second, the tap was lost.
+            return poll(timeout: 1, until: { !notNowButton.exists })
         }
-        notNowButton.tap()
+        guard dismissed else { return false }
+
+        // Out of the tree is not off the screen: the prompt takes up to another
+        // second to close and swallows every tap until it has. There is nothing
+        // to poll for, because the elements under it read as hittable before it
+        // is done. So wait it out, with some room for a slow CI simulator.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         return true
     }
 
