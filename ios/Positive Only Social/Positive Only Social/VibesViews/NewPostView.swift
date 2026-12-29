@@ -34,6 +34,7 @@ struct NewPostView: View {
     // pass of the Form's row sizing far more expensive (issue #549).
     @State private var selectedImage: UIImage?
     @State private var caption = ""
+    @FocusState private var isCaptionFocused: Bool
     @State private var selectedAudience: PostAudience = .public
     // Turn off commenting from the moment the post is created (issue #492).
     @State private var commentsDisabled = false
@@ -118,7 +119,10 @@ struct NewPostView: View {
                                 .padding(.leading, 5)
                                 .allowsHitTesting(false)
                         }
-                        TextEditor(text: $caption).frame(height: 100).accessibilityIdentifier("CaptionTextEditor")
+                        TextEditor(text: $caption)
+                            .frame(height: 100)
+                            .focused($isCaptionFocused)
+                            .accessibilityIdentifier("CaptionTextEditor")
                     }
                     CharacterCounter(text: caption, max: GVOAppConstants.maxCaptionLength)
 
@@ -291,6 +295,11 @@ struct NewPostView: View {
         if isUITesting() {
             // Testing mode: Use a regular button
             Button {
+                // Put the keyboard away, which the real picker doesn't do.
+                // Scrolling the form while the keyboard slides off sometimes
+                // freezes CI's simulator for good: this app, SpringBoard and
+                // the screen all stop together (issue #570).
+                isCaptionFocused = false
                 // Load a test image
                 if let testImage = UIImage(systemName: "photo.fill"),
                    let imageData = testImage.jpegData(compressionQuality: 0.8) {

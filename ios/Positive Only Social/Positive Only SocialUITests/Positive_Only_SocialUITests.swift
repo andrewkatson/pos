@@ -757,22 +757,23 @@ final class Positive_Only_SocialUITests: XCTestCase {
         XCTAssertTrue(picker.waitForExistence(timeout: TestConstants.shortTimeout))
         picker.tap()
 
-        // With the post-type switch and the chosen photo above it — and the
-        // keyboard still up from typing the caption — the Share button now sits
-        // below the keyboard. The keyboard shrinks the Form's bounds and Form
-        // is a lazy list, so the row isn't even in the accessibility tree
-        // (#520). app.swipeUp() can't help: on an iPhone 16 the screen centre
-        // is the caption TextEditor, whose own scroll view swallows the pan, so
-        // the form never moved (scroll bar stayed at 0% in the xcresult). Drag
-        // on the chosen photo instead: a plain image row hands the pan to the
-        // Form, one real scroll dismisses the keyboard
-        // (scrollDismissesKeyboard(.immediately)), the bounds grow back and the
-        // Share row appears. scrollIntoView then only has to nudge it, if at all.
+        // In UI tests the picker button also puts the caption's keyboard away
+        // (see NewPostView.photoControls). Don't scroll until it has gone:
+        // scrolling while it slides off sometimes freezes CI's whole simulator,
+        // which fails every test after this one too (#570).
         let selectedPhoto = app.images["SelectedPhotoImage"]
         XCTAssertTrue(selectedPhoto.waitForExistence(timeout: TestConstants.shortTimeout),
                       "Picked photo should be shown above the picker")
+        XCTAssertTrue(poll(timeout: TestConstants.timeout, until: { app.keyboards.count == 0 }),
+                      "Choosing a photo should put the keyboard away in UI tests")
+
+        // The post-type switch and the photo push the Share button off the
+        // bottom of the screen, and Form is a lazy list, so the row may not
+        // even be in the accessibility tree yet (#520). Drag on the photo: a
+        // plain image row hands the pan to the Form, while the caption
+        // TextEditor would swallow it. scrollIntoView then only has to nudge
+        // the button, if at all.
         selectedPhoto.swipeUp()
-        poll(until: { app.keyboards.count == 0 })
         let sharePostButton = app.buttons["SharePostButton"]
         scrollIntoView(app: app, element: sharePostButton)
         sharePostButton.tap()
