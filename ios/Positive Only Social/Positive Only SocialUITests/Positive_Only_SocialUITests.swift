@@ -168,21 +168,35 @@ final class Positive_Only_SocialUITests: XCTestCase {
         }
     }
 
+    /// Whether the cursor is in `element`, so that typed text would go to it.
+    ///
+    /// Not `hasFocus`: on iOS that is the focus used to navigate with a hardware
+    /// keyboard, and it stays false for a text field even while it is being
+    /// typed into. No public API reports keyboard focus, hence the lookup by
+    /// key; it is the property XCTest's own `typeText` checks before typing.
+    private func hasKeyboardFocus(_ element: XCUIElement) -> Bool {
+        (element.value(forKey: "hasKeyboardFocus") as? Bool) ?? false
+    }
+
     private func typeText(element: XCUIElement, text: String) {
-        // A field normally takes focus on the first tap now that the AutoFill
-        // panel is suppressed; the retry budget stays as a safety net for a
-        // loaded CI simulator dropping a tap, but each attempt polls rather
-        // than sleeping a fixed second (issue #377).
+        // A field normally takes focus on the first tap; the retry budget stays
+        // as a safety net for a loaded CI simulator dropping a tap, but each
+        // attempt polls rather than sleeping a fixed second (issue #377).
         let maxAttempts = 10
         var attempt = 0
 
-        element.tap()
+        // Most callers have just tapped the field, so it usually has focus.
+        if !hasKeyboardFocus(element) {
+            element.tap()
+        }
 
         dismissStrongPasswordIfPresent(for: element)
 
-        // Require focus *and* a keyboard, which is the condition this suite has
-        // always passed under. Focus alone is not enough: the keyboard can lag
-        // behind it, and typing before it arrives drops characters.
+        // Require focus *and* a keyboard. A keyboard alone is not enough: it is
+        // usually still up from the previous field, so it does not show that
+        // focus has moved to this one. Focus alone is not enough either: the
+        // keyboard can lag behind it, or the "Use Strong Password" panel can
+        // take its place, and typing without a keyboard drops characters.
         //
         // The budget is deliberately generous. Because `poll` returns the
         // instant the condition holds, waiting longer is free whenever the
@@ -194,18 +208,17 @@ final class Positive_Only_SocialUITests: XCTestCase {
         // twelve seconds to five and that is precisely what broke - tests
         // failed here on "did not gain keyboard focus" with no keyboard ever
         // appearing.
-        while !poll(timeout: 2.0, until: { element.hasFocus && app.keyboards.count > 0 })
-                && attempt < maxAttempts {
+        let isReady = { self.hasKeyboardFocus(element) && self.app.keyboards.count > 0 }
+        while !poll(timeout: 2.0, until: isReady) && attempt < maxAttempts {
             element.tap()
             dismissStrongPasswordIfPresent(for: element)
             attempt += 1
         }
 
-        // Kept deliberately lenient, matching the original: after the loop has
-        // tried hard for real focus, an up keyboard is accepted as evidence
-        // that some field is editable, so a simulator quirk in reporting
-        // `hasFocus` doesn't fail an otherwise working test.
-        XCTAssertTrue(element.hasFocus || app.keyboards.count > 0, "Element did not gain keyboard focus.")
+        // The same condition again, not a looser one: a field that never became
+        // ready should fail here rather than later, on the text it is missing.
+        XCTAssertTrue(isReady(), "Element did not gain keyboard focus "
+            + "(focused: \(hasKeyboardFocus(element)), keyboards up: \(app.keyboards.count)).")
 
         // Clear any pre-existing content so that a retry never appends to
         // stale text.  Triple-tap selects all text in a field on iOS; the
