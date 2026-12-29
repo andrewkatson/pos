@@ -235,7 +235,7 @@ jobs:
             # a complete result bundle instead of being killed by the runner.
             STEP_DEADLINE=$(( $(date +%s) + 75 * 60 - 180 ))
             cd "ios/Positive Only Social"
-            rm -rf TestResults.xcresult xcodebuild.log TestResults-ax-wedged.xcresult xcodebuild-ax-wedged.log
+            rm -rf TestResults.xcresult xcodebuild.log TestResults-ax-wedged.xcresult xcodebuild-ax-wedged.log simulator-freeze
             case "${{ matrix.test-group }}" in
               Unit_Tests)
                 TESTS=(
@@ -341,6 +341,28 @@ jobs:
             # it is still logging. Empty (no limit) except for the recovery run
             # at the end, which is the only one started late enough to need it.
             RUN_DEADLINE=
+            # When the simulator freezes (issue #570), the app, SpringBoard and
+            # the screen all stop at once, and nothing in the logs says what
+            # they are stuck on. So record the call stacks of the app and of
+            # everything that draws for it: SpringBoard and backboardd inside
+            # the simulator, SimRenderServer and SimMetalHost on the Mac.
+            # sudo, because the runner's user may not be allowed to inspect them
+            # all, and a time limit, in case one of them holds `sample` up too.
+            sample_frozen_simulator() {
+              local dir pid waited=0
+              dir="simulator-freeze/$(date +%H%M%S)"
+              mkdir -p "$dir"
+              for pid in $(pgrep -f '/Positive Only Social\.app/Positive Only Social') \
+                         $(pgrep -x 'SpringBoard|backboardd|SimRenderServer|SimMetalHost'); do
+                sudo -n sample "$pid" 2 -file "$dir/$pid.txt" </dev/null >/dev/null 2>&1 &
+              done
+              while [ -n "$(jobs -rp)" ] && [ "$waited" -lt 60 ]; do
+                sleep 1 </dev/null >/dev/null 2>&1
+                waited=$(( waited + 1 ))
+              done
+              sudo -n pkill -KILL -x sample || true
+              echo "::warning::The simulator froze (issue #570). Call stacks of $(ls "$dir" | wc -l | tr -d ' ') processes are in the simulator-freeze artifact."
+            }
             run_tests_once() {
               # Clear per-attempt outputs: xcodebuild refuses to overwrite an
               # existing result bundle, and a retry should not inherit scratch
@@ -363,8 +385,15 @@ jobs:
               # ("** BUILD INTERRUPTED **"); SIGKILL is the backstop.
               local watchdog
               (
+                sampled=
                 while sleep 30 </dev/null >/dev/null 2>&1; do
                   [ -f xcodebuild.log ] || continue
+                  # XCTest logs this 60 s into a freeze and kills the app about
+                  # 90 s later, so there is time to sample it in between.
+                  if [ -z "$sampled" ] && grep -qF 'App event loop idle notification not received' xcodebuild.log; then
+                    sampled=1
+                    sample_frozen_simulator
+                  fi
                   limit=$STALL_SECS
                   if grep -qF 'Fatal error:' xcodebuild.log; then
                     limit=$DEAD_RUNNER_STALL_SECS
@@ -619,6 +648,16 @@ jobs:
             echo "=== Last 500 lines of raw log ==="
             tail -500 xcodebuild.log
           fi
+
+      # Not only on failure: a run that recovers from a freeze ends green.
+      - name: Upload simulator freeze samples
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-freeze-${{ matrix.test-group }}
+          path: ios/Positive Only Social/simulator-freeze
+          if-no-files-found: ignore
 
       - name: Upload test artifacts
         if: failure()
