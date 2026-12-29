@@ -277,12 +277,14 @@ struct NewPostView: View {
         }
 
         // A prominent, full-width button reads as the primary call to action
-        // rather than looking like plain tappable text. The label is centered
-        // so it doesn't read as left-aligned text (issue #305).
+        // rather than looking like plain tappable text. Explicit titleAndIcon
+        // keeps Form's list-row LabelStyle from reserving a blank leading icon
+        // column that hides the symbol and pushes the text off center (#305, #664).
         let pickerLabel = Label(
             selectedImageData == nil ? "Select a Photo" : "Change Photo",
             systemImage: "photo.on.rectangle.angled"
         )
+        .labelStyle(.titleAndIcon)
         .font(.headline)
         .frame(maxWidth: .infinity, alignment: .center)
 
