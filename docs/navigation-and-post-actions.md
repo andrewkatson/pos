@@ -20,7 +20,7 @@ up to three batches (e.g. 30 → 40 → 50 → 60 posts).
 
 **Finishing a feed or profile** (issue #528). Once a list has run out — a
 page comes back empty — a **"You finished!"** banner closes it, on every
-client, after the last post of each Feed segment (For You, Following, Top)
+client, after the last post of each Feed segment (For You, Keep Up With, Top)
 and of any profile grid, your own or someone else's. Its line says what was
 finished: "You've seen every post in your feed. Check back soon for more good
 vibes!", "You've seen every post from the people you follow.", "That's the
@@ -101,9 +101,14 @@ profile grid, and the Feed — without opening the post first:
   [Deleting comments on your post](#deleting-comments-on-your-post-issue-603)).
 - **Edit caption**, offered only on your own posts (see
   [Editing captions and comments](#editing-captions-and-comments-issue-462)).
+- **Replace with uncompressed photo**, on the post-detail screen only, for your own
+  live post with a compressed photo (see
+  [Replacing a compressed photo with the original](images.md#replacing-a-compressed-photo-with-the-original)).
+- **Change audience**, offered only on your own posts and comments (see
+  [Changing the audience later](audience-and-relationships.md#changing-the-audience-later-issue-650)).
 - **Share**, offered on every post (see [Sharing](sharing.md)).
 
-Save, Report, Retract report, Edit, Delete and Share live behind a **three-dots (⋯)
+Save, Report, Retract report, Edit, Change audience, Delete and Share live behind a **three-dots (⋯)
 options menu** on the post's action row, and the post-detail screen offers the
 same menu for the post and for each comment. The menu opens **anchored to the
 three dots that were tapped** — a popover next to the button, not a dialog in
@@ -230,7 +235,7 @@ prefilled with the current text:
 
 - a **comment** edit keeps the bold / italic / size toolbar, opening with the
   comment's existing formatting, and hides the audience picker — an edit never
-  changes who the comment was shared with;
+  changes who the comment was shared with (**Change audience** does that);
 - a **caption** edit hides both, since a caption is styled as a whole (its font
   and background are not editable here), and is held to the caption length
   limit rather than the comment one.

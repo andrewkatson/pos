@@ -108,6 +108,7 @@ final class TopPostsViewModel: ObservableObject {
 
             var page = page
             while true {
+                let audienceMark = SavedAudience.mark
                 let responseData = try await api.getTopPosts(
                     sessionManagementToken: userSession.sessionToken,
                     batch: page,
@@ -116,7 +117,7 @@ final class TopPostsViewModel: ObservableObject {
                 // A newer load owns the list and the loading flag now.
                 guard generation == loadGeneration else { return }
 
-                let newPosts = try JSONDecoder().decode([Post].self, from: responseData)
+                let newPosts = try JSONDecoder().decode([Post].self, from: responseData).readAt(audienceMark)
 
                 if replacingExisting {
                     topPosts = newPosts

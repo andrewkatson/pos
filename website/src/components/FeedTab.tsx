@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router'
 import { apiClient } from '../api/client'
 import { useCurrentUsername } from '../api/useCurrentUsername'
 import type { FeedPost, FollowCategory, TopPostPeriod } from '../api/types'
+import { markAudienceReads } from '../utils/audienceSaves'
 import { profilePathFor } from '../utils/profilePath'
 import PostThumbnail from './PostThumbnail'
 import PostActionBar from './PostActionBar'
@@ -31,7 +32,8 @@ const GROUP_OPTIONS: { value: FeedGroup; label: string }[] = [
 
 const FEED_OPTIONS: { value: FeedType; label: string }[] = [
   { value: 'forYou', label: 'For You' },
-  { value: 'following', label: 'Following' },
+  // Not "Following": that is one of the groups inside this feed (#652).
+  { value: 'following', label: 'Keep Up With' },
   { value: 'top', label: 'Top' },
 ]
 
@@ -62,7 +64,7 @@ function feedEndMessage(feed: FeedType, period: TopPostPeriod): string {
 }
 
 /**
- * The "Feed" tab with a For You / Following / Top segmented control. Each feed
+ * The "Feed" tab with a For You / Keep Up With / Top segmented control. Each feed
  * loads independently and supports pagination. Top is the scoreboard of the
  * most-liked public posts across the app over a chosen period (issue #558),
  * with a Profiles board beside it ranking accounts by followers (issue #588). Mirrors iOS FeedView (ForYou +
@@ -150,7 +152,7 @@ function FeedTab() {
       try {
         let nextPage = pageToLoad
         for (;;) {
-          const newPosts = await fetcher(nextPage)
+          const newPosts = await markAudienceReads(() => fetcher(nextPage))
           if (!isCurrent()) return
           if (replace) {
             listedIds.current = new Set(newPosts.map(post => post.post_identifier))
@@ -252,7 +254,7 @@ function FeedTab() {
           <span className="visually-hidden">Filter by group</span>
           <select
             className="select-input"
-            aria-label="Filter following feed by group"
+            aria-label="Filter Keep Up With feed by group"
             value={group}
             onChange={e => {
               const next = e.target.value as FeedGroup

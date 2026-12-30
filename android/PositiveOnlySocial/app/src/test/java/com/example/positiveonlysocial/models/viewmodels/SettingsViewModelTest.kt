@@ -201,11 +201,11 @@ class SettingsViewModelTest {
 
     @Test
     fun `clearError dismisses the error alert - both message and flag`() = runTest {
-        // Drive an error into the state via a failing preference update.
-        whenever(api.setNotificationPreference(eq("token123"), any())).thenReturn(
+        // Drive an error into the state via a failing 2FA confirm.
+        whenever(api.confirmTotp(eq("token123"), any())).thenReturn(
             Response.error(500, "".toResponseBody())
         )
-        viewModel.updateNotificationPreference("post_rejected", false)
+        viewModel.confirmTotp("pw12345", "000000")
         assertTrue(viewModel.showingErrorAlert.value)
 
         viewModel.clearError()

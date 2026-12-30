@@ -47,6 +47,7 @@ import type {
   CreatePostRequest,
   CreatePostResponse,
   CreateUploadUrlResponse,
+  UncompressedQuota,
   CurrentUser,
   DisableTotpRequest,
   DisableTotpResponse,
@@ -82,6 +83,8 @@ import type {
   RequestResetRequest,
   ResendVerificationEmailRequest,
   ResetPasswordRequest,
+  ReplacePostImageResponse,
+  SetAudienceResponse,
   SetCommentsDisabledResponse,
   SetProfilePhotoRequest,
   SetProfilePhotoResponse,
@@ -265,6 +268,8 @@ interface PostMock {
   /** Whether the author has turned off commenting on this post (issue #492),
    * either at creation or afterward via lockComments/unlockComments. */
   commentsDisabled: boolean
+  /** Whether the photo was kept uncompressed (issue #651). */
+  isUncompressed: boolean
   /** Public reason code recorded by the (stubbed) async classifier (#282). */
   reasonCode: string | null
   likes: Set<string>
@@ -1109,8 +1114,23 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     return { upload_url: `${imageUrl}?X-Amz-Signature=stub`, image_url: imageUrl }
   }
 
+  async getUncompressedQuota(): Promise<UncompressedQuota> {
+    const user = this.requireUser()
+    return {
+      uncompressed_images_used: this.posts.filter(p => p.authorId === user.id && p.isUncompressed).length,
+      uncompressed_image_limit: 25,
+      max_uncompressed_image_bytes: 25 * 1024 * 1024,
+    }
+  }
+
   async createPost(body: CreatePostRequest): Promise<CreatePostResponse> {
     const user = this.requireUser()
+    if (body.uncompressed) {
+      const quota = await this.getUncompressedQuota()
+      if (quota.uncompressed_images_used >= quota.uncompressed_image_limit) {
+        throw new ApiError(400, 'You are already using all 25 of your uncompressed photos. Delete one to free it up, or share this photo compressed.')
+      }
+    }
     // Stub pre-filter, mirroring the backend's cheap inline check (#282): a
     // blatant hit is rejected immediately and the post is never created.
     if (body.caption.includes('negative')) {
@@ -1129,6 +1149,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       hiddenReason: 'pending_classification',
       audience: body.audience ?? 'public',
       commentsDisabled: body.comments_disabled ?? false,
+      isUncompressed: body.uncompressed ?? false,
       reasonCode: null,
       likes: new Set(),
       reports: new Map(),
@@ -1284,6 +1305,37 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     }
   }
 
+  async replacePostImage(postIdentifier: string, imageUrl: string): Promise<ReplacePostImageResponse> {
+    const user = this.requireUser()
+    const post = this.findPost(postIdentifier)
+    if (post.authorId !== user.id) {
+      throw new ApiError(400, 'No post with that identifier by that user')
+    }
+    if (!post.imageUrl) throw new ApiError(400, 'This post has no photo')
+    if (post.isUncompressed) throw new ApiError(400, "This post's photo is already uncompressed")
+    const quota = await this.getUncompressedQuota()
+    if (quota.uncompressed_images_used >= quota.uncompressed_image_limit) {
+      throw new ApiError(400, 'You are already using all 25 of your uncompressed photos. Delete one to free it up.')
+    }
+    // Checked instantly, like the backend without a queue.
+    post.imageUrl = imageUrl
+    post.isUncompressed = true
+    return { image_replacement: null }
+  }
+
+  async setPostAudience(
+    postIdentifier: string,
+    audience: PostAudience,
+  ): Promise<SetAudienceResponse> {
+    const user = this.requireUser()
+    const post = this.findPost(postIdentifier)
+    if (post.authorId !== user.id) {
+      throw new ApiError(400, 'No post with that identifier by that user')
+    }
+    post.audience = audience
+    return { audience }
+  }
+
   async lockComments(postIdentifier: string): Promise<SetCommentsDisabledResponse> {
     const user = this.requireUser()
     const post = this.findPost(postIdentifier)
@@ -1400,6 +1452,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       // Mirrors the backend: the full-resolution original, used as a client-side
       // fallback when the compressed image isn't available yet (issues #252/#254).
       original_image_url: post.imageUrl,
+      is_uncompressed: post.isUncompressed,
       author_username: author ? author.username : '',
       caption: post.caption,
       edited_time: post.editedTime ? new Date(post.editedTime).toISOString() : null,
@@ -1637,6 +1690,8 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       post_identifier: post.postIdentifier,
       image_url: post.imageUrl,
       original_image_url: post.imageUrl,
+      is_uncompressed: post.isUncompressed,
+      ...(post.authorId === user.id && { image_replacement: null }),
       caption: post.caption,
       caption_font: post.captionFont,
       background_color: post.backgroundColor,
@@ -1720,6 +1775,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       post_identifier: post.postIdentifier,
       image_url: post.imageUrl,
       original_image_url: post.imageUrl,
+      is_uncompressed: post.isUncompressed,
       caption: post.caption,
       caption_font: post.captionFont,
       background_color: post.backgroundColor,
@@ -1798,6 +1854,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
         post_identifier: post.postIdentifier,
         image_url: post.imageUrl,
         original_image_url: post.imageUrl,
+      is_uncompressed: post.isUncompressed,
         author_username: author ? author.username : '',
         caption: post.caption,
         audience: post.audience,
@@ -2108,6 +2165,24 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     }
     thread.comments = thread.comments.filter((c) => c.commentIdentifier !== commentIdentifier)
     return { message: 'Comment deleted' }
+  }
+
+  async setCommentAudience(
+    postIdentifier: string,
+    commentThreadIdentifier: string,
+    commentIdentifier: string,
+    audience: PostAudience,
+  ): Promise<SetAudienceResponse> {
+    const user = this.requireUser()
+    const comment = this.commentThreads
+      .find((t) => t.threadIdentifier === commentThreadIdentifier && t.postId === postIdentifier)
+      ?.comments.find((c) => c.commentIdentifier === commentIdentifier)
+    // Someone else's comment answers like a missing one (issue #650).
+    if (!comment || comment.authorId !== user.id) {
+      throw new ApiError(400, 'Comment not found')
+    }
+    comment.audience = audience
+    return { audience }
   }
 
   async editComment(
@@ -2751,6 +2826,8 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       ...sources('new_post', false),
       { type: 'new_comment', label: 'Comments and replies', parent: 'all' },
       ...sources('new_comment', true),
+      { type: 'new_mention', label: 'Mentions', parent: 'all' },
+      ...sources('new_mention', true),
       { type: 'new_like', label: 'Likes', parent: 'all' },
       ...sources('new_like', true),
       { type: 'new_follower', label: 'New followers', parent: 'all' },

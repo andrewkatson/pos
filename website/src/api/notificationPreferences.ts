@@ -1,4 +1,29 @@
+import { apiClient } from './client'
 import type { NotificationPreference } from './types'
+
+// Saves not yet settled. Kept outside the page because a save outlives it: the
+// user can leave Notifications and reopen it while one is still in flight.
+const pendingSaves = new Set<Promise<unknown>>()
+
+/** Turns one push type on or off. */
+export async function saveNotificationPreference(type: string, enabled: boolean): Promise<void> {
+  const save = apiClient.setNotificationPreference(type, enabled)
+  pendingSaves.add(save)
+  try {
+    await save
+  } finally {
+    pendingSaves.delete(save)
+  }
+}
+
+/**
+ * Loads the toggles once every outstanding save has settled, so a reopened page
+ * can't show (or race) a value that is about to change.
+ */
+export async function loadNotificationPreferences(): Promise<NotificationPreference[]> {
+  await Promise.allSettled(pendingSaves)
+  return apiClient.getNotificationPreferences()
+}
 
 /** A Settings → Notifications row, with how deep it sits in the type tree. */
 export interface NotificationRow {

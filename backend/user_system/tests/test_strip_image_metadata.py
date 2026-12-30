@@ -68,6 +68,28 @@ class StripJpegMetadataTests(TestCase):
         self.assertNotIn(b"taken at my house", stripped)
         self.assertEqual(pixels(stripped), pixels(original))
 
+    def test_kept_markers_lose_everything_but_what_rendering_needs(self):
+        def app(marker, payload):
+            return bytes([0xFF, marker]) + (len(payload) + 2).to_bytes(2, 'big') + payload
+
+        clean = make_jpeg()
+        jfif, rest = clean[2:20], clean[20:]
+        icc = app(0xE2, b'ICC_PROFILE\x00\x01\x01profile')
+        dirty = (
+            clean[:2]
+            + app(0xE0, jfif[4:16] + b'\x01\x01spy')  # JFIF with a 1x1 thumbnail
+            + app(0xE0, b'JFXX\x00\x10spy') + app(0xE0, b'JFIF\x00spy')
+            + app(0xE2, b'FPXR\x00spy') + app(0xE2, b'MPF\x00spy') + icc
+            + app(0xEE, b'Adobe\x00\x64\x00\x00\x00\x00\x01spy') + app(0xEE, b'Adobespy')
+            + rest)
+
+        stripped = strip_jpeg_metadata(dirty)
+
+        self.assertEqual(stripped, clean[:2] + jfif + icc
+                         + app(0xEE, b'Adobe\x00\x64\x00\x00\x00\x00\x01') + rest)
+        self.assertEqual(pixels(stripped), pixels(clean))
+        self.assertEqual(strip_jpeg_metadata(stripped), stripped)
+
     def test_truncates_trailer_after_eoi(self):
         original = make_jpeg(trailer=b"MotionPhoto_Data with embedded video")
 

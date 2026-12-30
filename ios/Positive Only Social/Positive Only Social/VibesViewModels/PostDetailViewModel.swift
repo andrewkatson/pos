@@ -88,6 +88,22 @@ final class PostDetailViewModel: ObservableObject {
     @Published var showEditCaptionSheet = false
     @Published var commentToEdit: CommentViewData?
 
+    /// Drive the sheet for changing who can see the user's own post or one of
+    /// their own comments (issue #650).
+    @Published var showChangeAudienceSheet = false
+    @Published var showReplacePhotoSheet = false
+    /// The latest attempt to swap the post's photo for the original (issue
+    /// #651): being checked, or why it didn't go through. Nil otherwise.
+    @Published private(set) var photoReplacement: ImageReplacement?
+    private var photoCheck: Task<Void, Never>?
+    /// Counts the changes to the post's photo or its replacement seen here, so
+    /// a load sent before the latest one keeps what it brought.
+    private var photoVersion = 0
+    /// Replaced in tests, along with the upload to S3.
+    var photoCheckInterval: Duration = .seconds(5)
+    var uploadOriginal: (Data, URL) async throws -> Void = { try await S3Uploader().uploadOriginal($0, to: $1) }
+    @Published var commentToChangeAudience: CommentViewData?
+
     /// Edit is offered on the user's own post once it's live — a pending,
     /// rejected or hidden post isn't theirs to rewrite (issue #462).
     var canEditPost: Bool {
@@ -187,6 +203,33 @@ final class PostDetailViewModel: ObservableObject {
         return reconciled
     }
 
+    // Audiences saved while this screen is open (issue #650), here or elsewhere,
+    // by post or comment id. Likewise laid over any load that was sent before
+    // the save finished.
+    private var savedAudiences: [String: SavedAudience] = [:]
+
+    /// Shows an audience saved here or by another screen, even one that has
+    /// closed since: a save outlives the screen that sent it.
+    private func showSaved(_ saved: SavedAudience, for identifier: String) {
+        savedAudiences[identifier] = saved
+        if identifier == postIdentifier {
+            postDetail?.audience = saved.audience
+            return
+        }
+        for threadIndex in commentThreads.indices {
+            if let commentIndex = commentThreads[threadIndex].comments.firstIndex(where: { $0.id == identifier }) {
+                commentThreads[threadIndex].comments[commentIndex].audience = saved.audience
+                return
+            }
+        }
+    }
+
+    /// The audience to show for something a load that noted `mark` fetched.
+    private func currentAudience(_ saved: SavedAudience?, fetched: String?, mark: Int) -> String? {
+        guard let saved, saved.isNewer(thanReadAt: mark) else { return fetched }
+        return saved.audience
+    }
+
     // MARK: - Private Properties
     private let postIdentifier: String
     private let api: Networking
@@ -207,7 +250,19 @@ final class PostDetailViewModel: ObservableObject {
         self.api = api
         self.keychainHelper = keychainHelper
         self.account = account
-        
+
+        for name in [Notification.Name.postAudienceChanged, .commentAudienceChanged] {
+            NotificationCenter.default.publisher(for: name)
+                // Handled as it is posted, always on the main actor: later, it
+                // could undo a newer audience loaded meanwhile.
+                .sink { [weak self] notification in
+                    guard let identifier = notification.object as? String,
+                          let saved = notification.userInfo?["saved"] as? SavedAudience else { return }
+                    self?.showSaved(saved, for: identifier)
+                }
+                .store(in: &cancellables)
+        }
+
         loadAllData()
     }
     
@@ -234,6 +289,8 @@ final class PostDetailViewModel: ObservableObject {
     }
 
     private func performLoad() async {
+            let audienceMark = SavedAudience.mark
+            let photoMark = photoVersion
             do {
                 // These authenticated GETs need the session token so the backend can
                 // report whether the current user has liked the post / each comment.
@@ -250,6 +307,7 @@ final class PostDetailViewModel: ObservableObject {
                 let postData = try await api.getPostDetails(sessionManagementToken: token, postIdentifier: postIdentifier)
                 let postFields = try self.decodeSingle(from: postData, type: PostDetailsFields.self)
 
+                let shown = self.postDetail
                 self.postDetail = self.applyingSavedEdit(to: PostDisplayData(
                     id: postFields.post_identifier,
                     imageURL: postFields.image_url,
@@ -267,12 +325,22 @@ final class PostDetailViewModel: ObservableObject {
                     createdDate: postFields.creation_time.flatMap { Self.parseOptionalDate($0) },
                     isReported: postFields.is_reported ?? false,
                     reportReason: postFields.report_reason,
-                    audience: postFields.audience,
+                    audience: self.currentAudience(self.savedAudiences[self.postIdentifier], fetched: postFields.audience, mark: audienceMark),
                     commentsDisabled: postFields.comments_disabled ?? false,
+                    isUncompressed: postFields.is_uncompressed ?? false,
                     isEdited: postFields.edited_time != nil,
                     isHidden: postFields.hidden ?? false,
                     editedTime: postFields.edited_time
                 ), fetchedEditedTime: postFields.edited_time)
+                if let shown, self.photoVersion != photoMark {
+                    self.postDetail?.imageURL = shown.imageURL
+                    self.postDetail?.originalImageURL = shown.originalImageURL
+                    self.postDetail?.isUncompressed = shown.isUncompressed
+                } else {
+                    self.photoReplacement = postFields.image_replacement
+                    self.watchPhotoReplacement()
+                    self.announceUncompressedPhoto()
+                }
                 // Server truth for the reported flag, so it survives reloads.
                 self.isPostReported = postFields.is_reported ?? false
 
@@ -294,8 +362,11 @@ final class PostDetailViewModel: ObservableObject {
                             // thread is loaded and a comment at a page boundary
                             // still knows it has replies (issue #537).
                             var commentFields: [CommentFields] = []
+                            // A save may finish between two pages' requests.
+                            var marks: [String: Int] = [:]
                             for commentBatch in 0... {
                                 let page: [CommentFields]
+                                let pageMark = await SavedAudience.mark
                                 do {
                                     let commentsData = try await self.api.getCommentsForThread(sessionManagementToken: token, commentThreadIdentifier: threadId, batch: commentBatch, category: categoryFilter)
 
@@ -320,6 +391,9 @@ final class PostDetailViewModel: ObservableObject {
                                 // shift onto the next page between requests; keep the
                                 // first copy. The full-page check uses the raw page.
                                 commentFields = Self.appendingNewComments(page, to: commentFields, id: \.comment_identifier)
+                                for field in page where marks[field.comment_identifier] == nil {
+                                    marks[field.comment_identifier] = pageMark
+                                }
                                 if page.count < Self.commentBatchSize { break }
                             }
 
@@ -342,7 +416,8 @@ final class PostDetailViewModel: ObservableObject {
                                     isReported: field.is_reported ?? false,
                                     reportReason: field.report_reason,
                                     isEdited: field.edited_time != nil,
-                                    editedTime: field.edited_time
+                                    editedTime: field.edited_time,
+                                    audienceMark: marks[field.comment_identifier] ?? 0
                                 )
                             }
                         }
@@ -363,7 +438,12 @@ final class PostDetailViewModel: ObservableObject {
                 // buffered while the others loaded, and an edit saved meanwhile
                 // (issue #462) must not be undone by that buffered copy.
                 let reconciledThreads = loadedThreads.map { thread in
-                    CommentThreadViewData(comments: thread.comments.map { self.applyingSavedEdit(to: $0) })
+                    CommentThreadViewData(comments: thread.comments.map { fetched in
+                        var comment = self.applyingSavedEdit(to: fetched)
+                        comment.audience = self.currentAudience(
+                            self.savedAudiences[comment.id], fetched: comment.audience, mark: comment.audienceMark)
+                        return comment
+                    })
                 }
                 // Sort threads by their first comment's date
                 self.commentThreads = reconciledThreads.sorted {
@@ -412,6 +492,7 @@ final class PostDetailViewModel: ObservableObject {
                 reportReason: post.reportReason,
                 audience: post.audience,
                 commentsDisabled: post.commentsDisabled,
+                isUncompressed: post.isUncompressed,
                 isEdited: post.isEdited,
                 isHidden: post.isHidden,
                 editedTime: post.editedTime
@@ -460,6 +541,7 @@ final class PostDetailViewModel: ObservableObject {
                 reportReason: post.reportReason,
                 audience: post.audience,
                 commentsDisabled: post.commentsDisabled,
+                isUncompressed: post.isUncompressed,
                 isEdited: post.isEdited,
                 isHidden: post.isHidden,
                 editedTime: post.editedTime
@@ -986,6 +1068,141 @@ final class PostDetailViewModel: ObservableObject {
         }
     }
 
+    // MARK: - Swapping the photo for the original (issue #651)
+
+    /// Offered on your own live post whose photo is still compressed, one
+    /// attempt at a time.
+    var canReplacePhoto: Bool {
+        guard let post = postDetail, post.imageURL != nil else { return false }
+        return isOwnPost && !post.isUncompressed && !post.isHidden && photoReplacement?.isPending != true
+    }
+
+    func uncompressedQuota() async throws -> UncompressedQuota {
+        try JSONDecoder().decode(
+            UncompressedQuota.self, from: try await api.getUncompressedQuota(sessionManagementToken: try sessionToken()))
+    }
+
+    /// Uploads the original and asks for the swap. The post keeps its photo
+    /// until the backend has checked this one.
+    func replacePhoto(with data: Data, maxBytes: Int) async throws {
+        NSLog("%@", "ACTION: Replace photo of post \(postIdentifier)")
+        let token = try sessionToken()
+        // Checked before asking for an upload URL, so a photo that is too large
+        // never uses one up.
+        let original = try await OriginalPhoto.prepare(data, maxBytes: maxBytes)
+        let upload = try JSONDecoder().decode(
+            UploadUrlResponse.self, from: try await api.createUploadUrl(sessionManagementToken: token))
+        guard let uploadURL = URL(string: upload.uploadUrl) else { throw ImageUploadError.invalidUploadURL }
+        try await uploadOriginal(original.jpeg, uploadURL)
+        let response = try await api.replacePostImage(
+            sessionManagementToken: token, postIdentifier: postIdentifier,
+            imageURL: upload.imageUrl, imageSHA256: original.sha256)
+        photoReplacement = try decodeSingle(from: response, type: ReplacePostImageResponse.self).imageReplacement
+        photoVersion += 1
+        if photoReplacement != nil {
+            watchPhotoReplacement()
+        } else if !(await showCheckedPhoto()) {
+            await refresh()
+        }
+    }
+
+    private func sessionToken() throws -> String {
+        guard let session = try keychainHelper.load(UserSession.self, from: keychainService, account: account) else {
+            throw APIError.badServerResponse(statusCode: 401)
+        }
+        return session.sessionToken
+    }
+
+    /// While a replacement is being checked, asks now and then whether it is
+    /// done. Gives up after two minutes; opening the post again shows the
+    /// outcome too. Keeps this object alive meanwhile: the author may be back in
+    /// a list, which has to show the new photo too, before the check is done.
+    private func watchPhotoReplacement() {
+        photoCheck?.cancel()
+        guard photoReplacement?.isPending == true else { return }
+        photoCheck = Task {
+            for _ in 0..<24 {
+                try? await Task.sleep(for: photoCheckInterval)
+                guard !Task.isCancelled else { return }
+                if await showCheckedPhoto() { return }
+            }
+        }
+    }
+
+    /// Shows the outcome of the latest replacement. False if it is still being
+    /// checked, or can't be fetched. Not a `refresh()`, which is skipped while
+    /// the page is loading.
+    private func showCheckedPhoto() async -> Bool {
+        guard let token = try? sessionToken(),
+              let data = try? await api.getPostDetails(sessionManagementToken: token, postIdentifier: postIdentifier),
+              let fields = try? decodeSingle(from: data, type: PostDetailsFields.self),
+              // Cancelled means a newer load or attempt has taken over.
+              !Task.isCancelled, fields.image_replacement?.isPending != true else { return false }
+        photoVersion += 1
+        postDetail?.imageURL = fields.image_url
+        postDetail?.originalImageURL = fields.original_image_url
+        postDetail?.isUncompressed = fields.is_uncompressed ?? false
+        photoReplacement = fields.image_replacement
+        announceUncompressedPhoto()
+        return true
+    }
+
+    /// Lets lists loaded before a swap show the new photo. Also after a load, as
+    /// the check may have finished while this screen was closed.
+    private func announceUncompressedPhoto() {
+        guard isOwnPost, let post = postDetail, post.isUncompressed else { return }
+        let photo = PostPhoto(imageUrl: post.imageURL, originalImageUrl: post.originalImageURL, isUncompressed: true)
+        NotificationCenter.default.post(name: .postPhotoUncompressed, object: postIdentifier, userInfo: ["photo": photo])
+    }
+
+    // MARK: - Changing the audience (issue #650)
+
+    /// Changes who can see the user's own post. The badge changes only once the
+    /// save succeeds: showing a narrower audience than the post really has
+    /// would be the wrong way to be wrong.
+    func setPostAudience(_ audience: PostAudience) {
+        NSLog("%@", "ACTION: Change audience of post \(postIdentifier)")
+        saveAudience(of: postIdentifier, announcedAs: .postAudienceChanged) { [api, postIdentifier] token in
+            try await api.setPostAudience(sessionManagementToken: token, postIdentifier: postIdentifier, audience: audience.rawValue)
+        }
+    }
+
+    /// The comment counterpart of `setPostAudience`.
+    func setCommentAudience(_ comment: CommentViewData, to audience: PostAudience) {
+        NSLog("%@", "ACTION: Change audience of comment \(comment.id)")
+        saveAudience(of: comment.id, announcedAs: .commentAudienceChanged) { [api, postIdentifier] token in
+            try await api.setCommentAudience(sessionManagementToken: token, postIdentifier: postIdentifier, commentThreadIdentifier: comment.threadId, commentIdentifier: comment.id, audience: audience.rawValue)
+        }
+    }
+
+    private func saveAudience(
+        of identifier: String,
+        announcedAs name: Notification.Name,
+        _ request: @escaping (String) async throws -> Data
+    ) {
+        guard let token = try? sessionToken() else {
+            alertMessage = "Session not found."
+            return
+        }
+        // Held strongly, so a save still waiting is sent after the screen closes.
+        SavedAudience.inOrder(identifier) { [self] in
+            // Signing in again must not carry out a choice still waiting.
+            guard !SavedAudience.hasEnded(session: token) else {
+                alertMessage = "This change wasn't sent because your session ended."
+                return
+            }
+            do {
+                let data = try await request(token)
+                let saved = SavedAudience(try self.decodeSingle(from: data, type: SetAudienceResponse.self).audience)
+                // This screen, and any other already showing it, updates its badge.
+                NotificationCenter.default.post(name: name, object: identifier, userInfo: ["saved": saved])
+            } catch {
+                NSLog("%@", "Failed to change audience: \(error)")
+                self.alertMessage = "Failed to change audience: \(error.userFacingMessage)"
+            }
+        }
+    }
+
     // MARK: - Sharing (issue #34)
 
     /// Builds the website link for this post and shows the native share sheet.
@@ -1045,6 +1262,11 @@ final class PostDetailViewModel: ObservableObject {
         /// #492). Optional so responses that predate the field still decode
         /// as comments allowed.
         let comments_disabled: Bool?
+        /// Whether the photo was kept uncompressed (issue #651); absent on
+        /// older responses.
+        let is_uncompressed: Bool?
+        /// Author-only: the latest attempt to swap the photo for the original.
+        let image_replacement: ImageReplacement?
         /// When the caption was last edited (issue #462); nil if never, and
         /// absent on older responses.
         let edited_time: String?

@@ -168,21 +168,35 @@ final class Positive_Only_SocialUITests: XCTestCase {
         }
     }
 
+    /// Whether the cursor is in `element`, so that typed text would go to it.
+    ///
+    /// Not `hasFocus`: on iOS that is the focus used to navigate with a hardware
+    /// keyboard, and it stays false for a text field even while it is being
+    /// typed into. No public API reports keyboard focus, hence the lookup by
+    /// key; it is the property XCTest's own `typeText` checks before typing.
+    private func hasKeyboardFocus(_ element: XCUIElement) -> Bool {
+        (element.value(forKey: "hasKeyboardFocus") as? Bool) ?? false
+    }
+
     private func typeText(element: XCUIElement, text: String) {
-        // A field normally takes focus on the first tap now that the AutoFill
-        // panel is suppressed; the retry budget stays as a safety net for a
-        // loaded CI simulator dropping a tap, but each attempt polls rather
-        // than sleeping a fixed second (issue #377).
+        // A field normally takes focus on the first tap; the retry budget stays
+        // as a safety net for a loaded CI simulator dropping a tap, but each
+        // attempt polls rather than sleeping a fixed second (issue #377).
         let maxAttempts = 10
         var attempt = 0
 
-        element.tap()
+        // Most callers have just tapped the field, so it usually has focus.
+        if !hasKeyboardFocus(element) {
+            element.tap()
+        }
 
         dismissStrongPasswordIfPresent(for: element)
 
-        // Require focus *and* a keyboard, which is the condition this suite has
-        // always passed under. Focus alone is not enough: the keyboard can lag
-        // behind it, and typing before it arrives drops characters.
+        // Require focus *and* a keyboard. A keyboard alone is not enough: it is
+        // usually still up from the previous field, so it does not show that
+        // focus has moved to this one. Focus alone is not enough either: the
+        // keyboard can lag behind it, or the "Use Strong Password" panel can
+        // take its place, and typing without a keyboard drops characters.
         //
         // The budget is deliberately generous. Because `poll` returns the
         // instant the condition holds, waiting longer is free whenever the
@@ -194,18 +208,17 @@ final class Positive_Only_SocialUITests: XCTestCase {
         // twelve seconds to five and that is precisely what broke - tests
         // failed here on "did not gain keyboard focus" with no keyboard ever
         // appearing.
-        while !poll(timeout: 2.0, until: { element.hasFocus && app.keyboards.count > 0 })
-                && attempt < maxAttempts {
+        let isReady = { self.hasKeyboardFocus(element) && self.app.keyboards.count > 0 }
+        while !poll(timeout: 2.0, until: isReady) && attempt < maxAttempts {
             element.tap()
             dismissStrongPasswordIfPresent(for: element)
             attempt += 1
         }
 
-        // Kept deliberately lenient, matching the original: after the loop has
-        // tried hard for real focus, an up keyboard is accepted as evidence
-        // that some field is editable, so a simulator quirk in reporting
-        // `hasFocus` doesn't fail an otherwise working test.
-        XCTAssertTrue(element.hasFocus || app.keyboards.count > 0, "Element did not gain keyboard focus.")
+        // The same condition again, not a looser one: a field that never became
+        // ready should fail here rather than later, on the text it is missing.
+        XCTAssertTrue(isReady(), "Element did not gain keyboard focus "
+            + "(focused: \(hasKeyboardFocus(element)), keyboards up: \(app.keyboards.count)).")
 
         // Clear any pre-existing content so that a retry never appends to
         // stale text.  Triple-tap selects all text in a field on iOS; the
@@ -241,7 +254,8 @@ final class Positive_Only_SocialUITests: XCTestCase {
     
     /// Dismisses the system Save Password prompt if it is on screen, reporting
     /// whether it did. Returns immediately when there is nothing to dismiss, so
-    /// it is safe inside loops that are already retrying something else.
+    /// it is safe inside loops that are already retrying something else. When it
+    /// returns true the prompt is off the screen, so the next tap reaches the app.
     ///
     /// iOS raises this prompt asynchronously some time after a password is
     /// submitted — often after whatever window a one-shot dismissal gave it,
@@ -258,17 +272,28 @@ final class Positive_Only_SocialUITests: XCTestCase {
         // polling loops, so it must not cost a wait.
         guard notNowButton.exists else { return false }
 
-        // Present, but an alert animating in is in the tree before it can be
-        // touched. Returning false here would be the worst outcome: the caller
-        // would tap into an alert that is about to be fully up, and SpringBoard
-        // swallows that tap silently. Tapping it early is no better - a tap on
-        // a control that is not hittable is a hard failure. So having found a
-        // prompt, wait for it to settle; this wait is only ever reached when
-        // there is genuinely something to dismiss.
-        guard poll(timeout: TestConstants.shortTimeout, until: { notNowButton.isHittable }) else {
-            return false
+        // Tap until the button has gone, not just once: a button that is
+        // hittable is not necessarily listening yet. iOS ignores touches on the
+        // prompt for about its first half second on screen, while XCUITest
+        // already reports the button as hittable. A tap that early is lost
+        // without an error, and the caller's next tap then goes to the prompt
+        // instead of the app.
+        let dismissed = poll(timeout: TestConstants.timeout) {
+            guard notNowButton.exists else { return true }
+            // Tapping a control that is not hittable is a hard failure.
+            guard notNowButton.isHittable else { return false }
+            notNowButton.tap()
+            // The button leaves the tree as soon as a tap works, so if it is
+            // still there after a second, the tap was lost.
+            return poll(timeout: 1, until: { !notNowButton.exists })
         }
-        notNowButton.tap()
+        guard dismissed else { return false }
+
+        // Out of the tree is not off the screen: the prompt takes up to another
+        // second to close and swallows every tap until it has. There is nothing
+        // to poll for, because the elements under it read as hittable before it
+        // is done. So wait it out, with some room for a slow CI simulator.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         return true
     }
 
@@ -757,22 +782,23 @@ final class Positive_Only_SocialUITests: XCTestCase {
         XCTAssertTrue(picker.waitForExistence(timeout: TestConstants.shortTimeout))
         picker.tap()
 
-        // With the post-type switch and the chosen photo above it — and the
-        // keyboard still up from typing the caption — the Share button now sits
-        // below the keyboard. The keyboard shrinks the Form's bounds and Form
-        // is a lazy list, so the row isn't even in the accessibility tree
-        // (#520). app.swipeUp() can't help: on an iPhone 16 the screen centre
-        // is the caption TextEditor, whose own scroll view swallows the pan, so
-        // the form never moved (scroll bar stayed at 0% in the xcresult). Drag
-        // on the chosen photo instead: a plain image row hands the pan to the
-        // Form, one real scroll dismisses the keyboard
-        // (scrollDismissesKeyboard(.immediately)), the bounds grow back and the
-        // Share row appears. scrollIntoView then only has to nudge it, if at all.
+        // In UI tests the picker button also puts the caption's keyboard away
+        // (see NewPostView.photoControls). Don't scroll until it has gone:
+        // scrolling while it slides off sometimes freezes CI's whole simulator,
+        // which fails every test after this one too (#570).
         let selectedPhoto = app.images["SelectedPhotoImage"]
         XCTAssertTrue(selectedPhoto.waitForExistence(timeout: TestConstants.shortTimeout),
                       "Picked photo should be shown above the picker")
+        XCTAssertTrue(poll(timeout: TestConstants.timeout, until: { app.keyboards.count == 0 }),
+                      "Choosing a photo should put the keyboard away in UI tests")
+
+        // The post-type switch and the photo push the Share button off the
+        // bottom of the screen, and Form is a lazy list, so the row may not
+        // even be in the accessibility tree yet (#520). Drag on the photo: a
+        // plain image row hands the pan to the Form, while the caption
+        // TextEditor would swallow it. scrollIntoView then only has to nudge
+        // the button, if at all.
         selectedPhoto.swipeUp()
-        poll(until: { app.keyboards.count == 0 })
         let sharePostButton = app.buttons["SharePostButton"]
         scrollIntoView(app: app, element: sharePostButton)
         sharePostButton.tap()
@@ -1074,6 +1100,21 @@ final class Positive_Only_SocialUITests: XCTestCase {
         // Having just agreed, they aren't asked to re-accept on landing (#620).
         XCTAssertFalse(app.alerts["Privacy Policy Updated"].waitForExistence(timeout: TestConstants.shortTimeout),
                        "Re-accept prompt shown right after agreeing in the consent dialog")
+
+        // A brand-new member is offered the tour (issue #589). It walks the
+        // tabs and finishes back on Profile.
+        let start = app.buttons["TutorialStartButton"]
+        XCTAssertTrue(start.waitForExistence(timeout: TestConstants.timeout), "Tutorial was not offered to a new member")
+        start.tap()
+        let title = app.staticTexts["TutorialTitle"]
+        let next = app.buttons["TutorialNextButton"]
+        for expected in ["Your profile", "Your feed", "Share something positive", "Make it yours"] {
+            XCTAssertTrue(poll(timeout: TestConstants.shortTimeout, until: { title.exists && title.label == expected }),
+                          "Tutorial step '\(expected)' did not appear")
+            next.tap()
+        }
+        XCTAssertTrue(waitForNonExistence(title), "Tutorial should close after its last step")
+        XCTAssertTrue(app.buttons["Profile"].isSelected, "Tutorial should finish on the Profile tab")
     }
 
     /// Waits for an element to disappear, as XCUIElement.waitForNonExistence
@@ -1336,7 +1377,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
         XCTAssertTrue(feedPicker.waitForExistence(timeout: TestConstants.shortTimeout))
 
         // 2. Find the button INSIDE the picker
-        let followingSegment = feedPicker.buttons["Following"]
+        let followingSegment = feedPicker.buttons["Keep Up With"]
         XCTAssertTrue(followingSegment.waitForExistence(timeout: TestConstants.shortTimeout))
         followingSegment.tap()
         
@@ -1411,7 +1452,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
         XCTAssertTrue(feedPicker2.waitForExistence(timeout: TestConstants.shortTimeout))
 
         // 2. Find the button INSIDE the picker
-        let followingSegment2 = feedPicker2.buttons["Following"]
+        let followingSegment2 = feedPicker2.buttons["Keep Up With"]
         XCTAssertTrue(followingSegment2.waitForExistence(timeout: TestConstants.shortTimeout))
         followingSegment2.tap()
         
@@ -1606,7 +1647,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
         expectation(for: NSPredicate(format: "label == '1'"), evaluatedWith: followersLabel, handler: nil)
         waitForExpectations(timeout: TestConstants.timeout, handler: nil)
 
-        // Go back to the feed and switch to the Following tab.
+        // Go back to the feed and switch to the Keep Up With tab.
         let backButton = app.navigationBars.firstMatch.buttons.element(boundBy: 0)
         XCTAssertTrue(backButton.waitForExistence(timeout: TestConstants.shortTimeout))
         backButton.tap()
@@ -1619,7 +1660,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
 
         let feedPicker = app.segmentedControls["FeedTypePicker"]
         XCTAssertTrue(feedPicker.waitForExistence(timeout: TestConstants.shortTimeout))
-        let followingSegment = feedPicker.buttons["Following"]
+        let followingSegment = feedPicker.buttons["Keep Up With"]
         XCTAssertTrue(followingSegment.waitForExistence(timeout: TestConstants.shortTimeout))
         followingSegment.tap()
 

@@ -87,8 +87,9 @@ final class FeedViewModel: ObservableObject {
                 return
             }
 
+            let audienceMark = SavedAudience.mark
             let responseData = try await api.getPostsInFeed(sessionManagementToken: userSession.sessionToken, batch: page)
-            let newPosts = try JSONDecoder().decode([Post].self, from: responseData)
+            let newPosts = try JSONDecoder().decode([Post].self, from: responseData).readAt(audienceMark)
 
             if replacingExisting {
                 feedPosts = newPosts

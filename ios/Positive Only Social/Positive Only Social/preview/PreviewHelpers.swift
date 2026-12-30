@@ -224,7 +224,11 @@ struct MockedAPI: Networking {
         return try JSONEncoder().encode(response)
     }
 
-    func makePost(sessionManagementToken: String, imageURL: String?, caption: String, audience: String? = nil, captionFont: String = "default", backgroundColor: String = "default", commentsDisabled: Bool = false) async throws -> Data {
+    func getUncompressedQuota(sessionManagementToken: String) async throws -> Data {
+        return try JSONEncoder().encode(UncompressedQuota(used: 3, limit: 25, maxBytes: 25 * 1024 * 1024))
+    }
+
+    func makePost(sessionManagementToken: String, imageURL: String?, caption: String, audience: String? = nil, captionFont: String = "default", backgroundColor: String = "default", commentsDisabled: Bool = false, uncompressed: Bool = false, imageSHA256: String? = nil) async throws -> Data {
         return try encodeGenericSuccess()
     }
 
@@ -248,6 +252,18 @@ struct MockedAPI: Networking {
 
     func editPost(sessionManagementToken: String, postIdentifier: String, caption: String) async throws -> Data {
         return try encode(EditPostResponse(caption: caption, editedTime: nil, tags: []))
+    }
+
+    func replacePostImage(sessionManagementToken: String, postIdentifier: String, imageURL: String, imageSHA256: String?) async throws -> Data {
+        return try encode(ReplacePostImageResponse(imageReplacement: nil))
+    }
+
+    func setPostAudience(sessionManagementToken: String, postIdentifier: String, audience: String) async throws -> Data {
+        return try encode(SetAudienceResponse(audience: audience))
+    }
+
+    func setCommentAudience(sessionManagementToken: String, postIdentifier: String, commentThreadIdentifier: String, commentIdentifier: String, audience: String) async throws -> Data {
+        return try encode(SetAudienceResponse(audience: audience))
     }
 
     func lockComments(sessionManagementToken: String, postIdentifier: String) async throws -> Data {

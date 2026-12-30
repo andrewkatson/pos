@@ -28,12 +28,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.example.positiveonlysocial.data.model.Post
 import com.example.positiveonlysocial.models.viewmodels.LikesTarget
 import com.example.positiveonlysocial.models.viewmodels.PostListActions
 import com.example.positiveonlysocial.ui.components.AudienceBadge
+import com.example.positiveonlysocial.ui.components.UncompressedBadge
 import com.example.positiveonlysocial.util.ShareLinks
 
 /**
@@ -109,9 +111,13 @@ fun PostActionBar(
             Text(
                 text = "$likeCount likes",
                 style = likeCountStyle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 // The text already says what it counts; the click label is what
                 // tells TalkBack that tapping it opens anything.
+                // In a tile the count gives way before the ⋯ button would.
                 modifier = Modifier
+                    .then(if (compact) Modifier.weight(1f, fill = false) else Modifier)
                     .clickable(onClickLabel = "See who liked this") { onOpenLikes() }
                     .testTag("postLikesCount")
             )
@@ -120,6 +126,11 @@ fun PostActionBar(
                 text = if (isOwnPost) "$likeCount likes" else "$likeCount",
                 style = likeCountStyle
             )
+        }
+
+        if (post.isUncompressed == true) {
+            Spacer(modifier = Modifier.width(if (compact) 2.dp else 8.dp))
+            UncompressedBadge(compact = compact)
         }
 
         // Who can see this post, on your own posts only (issue #518). The
@@ -209,6 +220,8 @@ fun PostActionMenu(actions: PostListActions, post: Post, expanded: Boolean, isOw
         // Delete rather than replacing it.
         commentsDisabled = post.commentsDisabled == true,
         onToggleCommentsLock = { actions.toggleCommentsLock(post) },
+        // Change who can see your own post (issue #650).
+        onChangeAudience = { actions.setPostToChangeAudience(post) },
         // Edit the caption (issue #462), on your own live posts.
         editLabel = "Edit Caption",
         onEdit = if (actions.canEdit(post)) ({ actions.setPostToEdit(post) }) else null
@@ -233,6 +246,7 @@ fun PostActionDialogs(actions: PostListActions, navController: NavController) {
     val postToRetract by actions.postToRetract.collectAsState()
     val postToDelete by actions.postToDelete.collectAsState()
     val postToEdit by actions.postToEdit.collectAsState()
+    val postToChangeAudience by actions.postToChangeAudience.collectAsState()
     val alertMessage by actions.alertMessage.collectAsState()
 
     // The comment composer, prefilled, for editing your own caption (issue
@@ -242,6 +256,15 @@ fun PostActionDialogs(actions: PostListActions, navController: NavController) {
             caption = post.caption,
             onDismiss = { actions.setPostToEdit(null) },
             onSave = { caption -> actions.editCaption(post, caption) }
+        )
+    }
+
+    // Who can see your own post (issue #650).
+    postToChangeAudience?.let { post ->
+        ChangeAudienceDialog(
+            audience = post.audience,
+            onDismiss = { actions.setPostToChangeAudience(null) },
+            onSave = { audience -> actions.setAudience(post, audience) }
         )
     }
 

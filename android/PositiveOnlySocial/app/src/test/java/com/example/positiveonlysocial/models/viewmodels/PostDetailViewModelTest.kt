@@ -12,12 +12,29 @@ import com.example.positiveonlysocial.data.model.CommentThreadDto
 import com.example.positiveonlysocial.data.model.CommentViewData
 import com.example.positiveonlysocial.data.model.CommentThreadViewData
 import com.example.positiveonlysocial.data.model.GenericResponse
+import com.example.positiveonlysocial.data.model.CreateUploadUrlResponse
+import com.example.positiveonlysocial.data.model.ImageReplacement
 import com.example.positiveonlysocial.data.model.Post
+import com.example.positiveonlysocial.data.model.ReplacePostImageRequest
+import com.example.positiveonlysocial.data.model.ReplacePostImageResponse
+import com.example.positiveonlysocial.data.model.UncompressedQuota
+import com.example.positiveonlysocial.data.uploader.ImageUploader
+import com.example.positiveonlysocial.data.uploader.JpegMetadata
+import com.example.positiveonlysocial.data.model.PostAudience
+import com.example.positiveonlysocial.data.model.SetAudienceRequest
+import com.example.positiveonlysocial.data.model.SetAudienceResponse
 import com.example.positiveonlysocial.data.model.SetCommentsDisabledResponse
 import com.example.positiveonlysocial.data.model.UserSession
 import java.util.Date
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import androidx.lifecycle.viewModelScope
+import com.example.positiveonlysocial.util.AudienceSaves
+import com.example.positiveonlysocial.util.PostEvents
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -30,6 +47,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import kotlinx.coroutines.test.advanceUntilIdle
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
@@ -372,6 +390,329 @@ class PostDetailViewModelTest {
             )
         }
         return PostDetailViewModel(postIdentifier, api, keychainHelper)
+    }
+
+    @Test
+    fun `setPostAudience and setCommentAudience update the badges, even with comments off (#650)`() = runTest {
+        val own = ownPostViewModel(commentsDisabled = true)
+        whenever(api.setPostAudience("token123", postIdentifier, SetAudienceRequest("family")))
+            .thenReturn(Response.success(SetAudienceResponse("family")))
+        whenever(api.setCommentAudience("token123", postIdentifier, "t1", "c1", SetAudienceRequest("friends")))
+            .thenReturn(Response.success(SetAudienceResponse("friends")))
+
+        own.setPostAudience(PostAudience.FAMILY)
+        own.setCommentAudience(own.commentThreads.value.single().comments.single(), PostAudience.FRIENDS)
+
+        assertEquals("family", own.postDetail.value?.audience)
+        assertEquals("friends", own.commentThreads.value.single().comments.single().audience)
+        assertNull(own.alertMessage.value)
+    }
+
+    @Test
+    fun `saved audiences outlast a load sent before them, but not one sent after (#650)`() = runTest {
+        val own = ownPostViewModel()
+        val comment = own.commentThreads.value.single().comments.single()
+        whenever(api.setPostAudience("token123", postIdentifier, SetAudienceRequest("family")))
+            .thenReturn(Response.success(SetAudienceResponse("family")))
+        whenever(api.setCommentAudience("token123", postIdentifier, "t1", "c1", SetAudienceRequest("friends")))
+            .thenReturn(Response.success(SetAudienceResponse("friends")))
+        val respond = kotlinx.coroutines.CompletableDeferred<Unit>()
+        whenever(api.getPostDetails("token123", postIdentifier)).doSuspendableAnswer {
+            respond.await()
+            Response.success(Post(postIdentifier, "url", "caption", "testuser", 1, audience = "public"))
+        }
+
+        val respondComments = kotlinx.coroutines.CompletableDeferred<Unit>()
+        whenever(api.getCommentsForThread("token123", "t1", 0, null)).doSuspendableAnswer {
+            respondComments.await()
+            Response.success(listOf(CommentDto("c1", "my comment", "testuser", "2024-01-01T00:00:00Z", "2024-01-01T00:00:00Z", 0)))
+        }
+
+        // Two overlapping loads, each request sent before the save it races.
+        own.loadAllData()
+        own.loadAllData()
+        own.setPostAudience(PostAudience.FAMILY)
+        respond.complete(Unit)
+        advanceUntilIdle()
+        own.setCommentAudience(comment, PostAudience.FRIENDS)
+        respondComments.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("family", own.postDetail.value?.audience)
+        assertEquals("friends", own.commentThreads.value.single().comments.single().audience)
+
+        // Made public again on another device; this load is newer than the save.
+        own.refresh()
+        advanceUntilIdle()
+        assertEquals("public", own.postDetail.value?.audience)
+    }
+
+    @Test
+    fun `audience changes of one post or comment are sent one at a time (#650)`() = runTest {
+        val own = ownPostViewModel()
+        val comment = own.commentThreads.value.single().comments.single()
+        val respond = kotlinx.coroutines.CompletableDeferred<Unit>()
+        whenever(api.setPostAudience(any(), any(), any())).doSuspendableAnswer {
+            respond.await()
+            Response.success(SetAudienceResponse(it.getArgument<SetAudienceRequest>(2).audience))
+        }
+        whenever(api.setCommentAudience(any(), any(), any(), any(), any())).doSuspendableAnswer {
+            respond.await()
+            Response.success(SetAudienceResponse(it.getArgument<SetAudienceRequest>(4).audience))
+        }
+
+        own.setPostAudience(PostAudience.FAMILY)
+        own.setPostAudience(PostAudience.PUBLIC)
+        own.setCommentAudience(comment, PostAudience.FAMILY)
+        own.setCommentAudience(comment, PostAudience.FRIENDS)
+        advanceUntilIdle()
+        verify(api, never()).setPostAudience("token123", postIdentifier, SetAudienceRequest("public"))
+        verify(api, never()).setCommentAudience("token123", postIdentifier, "t1", "c1", SetAudienceRequest("friends"))
+
+        respond.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("public", own.postDetail.value?.audience)
+        assertEquals("friends", own.commentThreads.value.single().comments.single().audience)
+    }
+
+    @Test
+    fun `audiences saved after their screen closed reach the reopened one (#650)`() = runTest {
+        val closed = ownPostViewModel()
+        val respond = kotlinx.coroutines.CompletableDeferred<Unit>()
+        whenever(api.setPostAudience(any(), any(), any())).doSuspendableAnswer {
+            respond.await()
+            Response.success(SetAudienceResponse("family"))
+        }
+        whenever(api.setCommentAudience(any(), any(), any(), any(), any())).doSuspendableAnswer {
+            respond.await()
+            Response.success(SetAudienceResponse(it.getArgument<SetAudienceRequest>(4).audience))
+        }
+        closed.setPostAudience(PostAudience.FAMILY)
+        // The second one is still waiting for the first when the screen closes.
+        val comment = closed.commentThreads.value.single().comments.single()
+        closed.setCommentAudience(comment, PostAudience.FAMILY)
+        closed.setCommentAudience(comment, PostAudience.FRIENDS)
+        closed.viewModelScope.cancel()
+
+        val reopened = ownPostViewModel()
+        advanceUntilIdle()
+        respond.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("family", reopened.postDetail.value?.audience)
+        assertEquals("friends", reopened.commentThreads.value.single().comments.single().audience)
+    }
+
+    @Test
+    fun `a comment read after a save finished keeps its newer audience (#650)`() = runTest {
+        val own = ownPostViewModel()
+        val respond = kotlinx.coroutines.CompletableDeferred<Unit>()
+        whenever(api.getPostDetails("token123", postIdentifier)).doSuspendableAnswer {
+            respond.await()
+            Response.success(Post(postIdentifier, "url", "caption", "testuser", 1))
+        }
+        // Made public again on another device before this load asks for it.
+        whenever(api.getCommentsForThread("token123", "t1", 0, null)).thenReturn(
+            Response.success(listOf(CommentDto("c1", "my comment", "testuser", "2024-01-01T00:00:00Z", "2024-01-01T00:00:00Z", 0).copy(audience = "public")))
+        )
+
+        own.loadAllData()
+        PostEvents.audienceChanged("c1", "family")
+        respond.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("public", own.commentThreads.value.single().comments.single().audience)
+    }
+
+    @Test
+    fun `an audience change is not sent if the user signs out as its token is read (#650)`() = runTest {
+        val own = ownPostViewModel()
+        val session = keychainHelper.load(UserSession::class.java, "", "")
+        whenever(keychainHelper.load(eq(UserSession::class.java), any(), any())).thenAnswer {
+            AudienceSaves.dropWaiting()
+            session
+        }
+
+        own.setPostAudience(PostAudience.FAMILY)
+        advanceUntilIdle()
+
+        verify(api, never()).setPostAudience(any(), any(), any())
+        assertEquals("This change wasn't sent because your session ended.", own.alertMessage.value)
+    }
+
+    @Test
+    fun `a failed audience change keeps the old badge and alerts (#650)`() = runTest {
+        val own = ownPostViewModel()
+        whenever(api.setPostAudience(any(), any(), any()))
+            .thenReturn(Response.error(400, "{\"error\":\"Nope\"}".toResponseBody()))
+        val before = own.postDetail.value?.audience
+
+        own.setPostAudience(PostAudience.FAMILY)
+
+        assertEquals(before, own.postDetail.value?.audience)
+        assertEquals("Nope", own.alertMessage.value)
+    }
+
+    // --- Swapping the photo for the original (issue #651) ---
+
+    private val original = byteArrayOf(1, 2, 3)
+    private val uploader: ImageUploader = mock()
+    private val checking = ImageReplacement("pending", "Being checked")
+
+    private fun ownPhoto(
+        isUncompressed: Boolean = false, replacement: ImageReplacement? = null,
+        imageUrl: String? = "url", author: String = "testuser", hidden: Boolean? = null
+    ) = Post(
+        postIdentifier, imageUrl, "caption", author, 1,
+        isUncompressed = isUncompressed, imageReplacement = replacement, hidden = hidden
+    )
+
+    private suspend fun serverHas(post: Post) =
+        whenever(api.getPostDetails("token123", postIdentifier)).thenReturn(Response.success(post))
+
+    /** The replace dialog, open on the user's own post, with a slot free. */
+    private suspend fun openReplaceDialog(maxBytes: Long = 100): PostDetailViewModel {
+        serverHas(ownPhoto())
+        whenever(api.getUncompressedQuota("token123")).thenReturn(Response.success(UncompressedQuota(3, 25, maxBytes)))
+        whenever(api.createUploadUrl("token123")).thenReturn(Response.success(CreateUploadUrlResponse("put", "new")))
+        whenever(uploader.originalJpeg(any(), any())).thenReturn(original)
+        val own = PostDetailViewModel(postIdentifier, api, keychainHelper, imageUploader = uploader)
+        assertTrue(own.canReplacePhoto())
+        own.openReplacePhotoDialog()
+        assertEquals(22, own.uncompressedQuota.value?.remaining)
+        return own
+    }
+
+    private fun PostDetailViewModel.awaitReplacement() {
+        // Hashing runs on a real background thread.
+        val deadline = System.currentTimeMillis() + 5_000
+        while (isReplacingPhoto.value && System.currentTimeMillis() < deadline) {
+            Thread.sleep(5)
+            mainDispatcherRule.testDispatcher.scheduler.runCurrent()
+        }
+        assertFalse(isReplacingPhoto.value)
+    }
+
+    @Test
+    fun `replacePhoto uploads the original and reloads once it has been checked (#651)`() = runTest {
+        val own = openReplaceDialog()
+        val request = ReplacePostImageRequest("new", JpegMetadata.sha256(original))
+        whenever(api.replacePostImage("token123", postIdentifier, request))
+            .thenReturn(Response.success(ReplacePostImageResponse(checking)))
+
+        own.replacePhoto { byteArrayOf(9) }
+        own.awaitReplacement()
+
+        verify(uploader).uploadOriginal(original, "put")
+        assertFalse(own.showReplacePhotoDialog.value)
+        assertEquals(checking, own.postDetail.value?.imageReplacement)
+        assertFalse(own.canReplacePhoto())
+
+        serverHas(ownPhoto(replacement = checking))
+        val scheduler = mainDispatcherRule.testDispatcher.scheduler
+        scheduler.advanceTimeBy(PHOTO_CHECK_INTERVAL_MS + 1)
+        assertEquals(checking, own.postDetail.value?.imageReplacement)
+        serverHas(ownPhoto(isUncompressed = true))
+        scheduler.advanceTimeBy(PHOTO_CHECK_INTERVAL_MS + 1)
+        assertEquals(true, own.postDetail.value?.isUncompressed)
+        assertNull(own.postDetail.value?.imageReplacement)
+        assertFalse(own.canReplacePhoto())
+    }
+
+    @Test
+    fun `lists hear of a swap that finishes after the page is closed (#651)`() = runTest {
+        val own = openReplaceDialog()
+        whenever(api.replacePostImage(any(), any(), any()))
+            .thenReturn(Response.success(ReplacePostImageResponse(checking)))
+        own.replacePhoto { byteArrayOf(9) }
+        own.awaitReplacement()
+        val announced = mutableListOf<Post>()
+        val listening = launch(mainDispatcherRule.testDispatcher) { PostEvents.uncompressedPhotos.collect { announced += it } }
+
+        own.viewModelScope.cancel()
+        serverHas(ownPhoto(isUncompressed = true))
+        mainDispatcherRule.testDispatcher.scheduler.advanceTimeBy(PHOTO_CHECK_INTERVAL_MS + 1)
+
+        assertEquals(listOf(ownPhoto(isUncompressed = true)), announced)
+        listening.cancel()
+    }
+
+    @Test
+    fun `a load sent before the swap neither hides its progress nor undoes it (#651)`() = runTest {
+        val own = openReplaceDialog()
+        whenever(api.replacePostImage(any(), any(), any()))
+            .thenReturn(Response.success(ReplacePostImageResponse(checking)))
+        val respond = List(2) { kotlinx.coroutines.CompletableDeferred<Unit>() }
+        // Stubbed once: stubbing over an answer that waits would itself wait.
+        var answer: suspend () -> Post = { ownPhoto() }
+        whenever(api.getPostDetails("token123", postIdentifier)).doSuspendableAnswer { Response.success(answer()) }
+        val scheduler = mainDispatcherRule.testDispatcher.scheduler
+
+        answer = { respond[0].await(); ownPhoto() }
+        own.refresh()
+        own.replacePhoto { byteArrayOf(9) }
+        own.awaitReplacement()
+        respond[0].complete(Unit)
+        scheduler.runCurrent()
+        assertFalse(own.isRefreshing.value)
+        assertEquals(checking, own.postDetail.value?.imageReplacement)
+
+        // The check finishes while another load is still under way.
+        answer = { respond[1].await(); ownPhoto(replacement = checking) }
+        own.refresh()
+        answer = { ownPhoto(isUncompressed = true) }
+        scheduler.advanceTimeBy(PHOTO_CHECK_INTERVAL_MS + 1)
+        assertTrue(own.isRefreshing.value)
+        assertEquals(true, own.postDetail.value?.isUncompressed)
+        respond[1].complete(Unit)
+        scheduler.runCurrent()
+        assertFalse(own.isRefreshing.value)
+        assertEquals(true, own.postDetail.value?.isUncompressed)
+        assertNull(own.postDetail.value?.imageReplacement)
+    }
+
+    @Test
+    fun `replacePhoto refuses a photo over the limit before uploading (#651)`() = runTest {
+        val own = openReplaceDialog(maxBytes = 2)
+
+        own.replacePhoto { byteArrayOf(9) }
+        own.awaitReplacement()
+
+        assertTrue(own.replacePhotoError.value!!.contains("larger than"))
+        assertTrue(own.showReplacePhotoDialog.value)
+        verify(api, never()).createUploadUrl(any())
+    }
+
+    @Test
+    fun `replacePhoto shows why the backend refused and stays open (#651)`() = runTest {
+        val own = openReplaceDialog()
+        whenever(api.replacePostImage(any(), any(), any()))
+            .thenReturn(Response.error(400, "{\"error\":\"All used\"}".toResponseBody()))
+
+        own.replacePhoto { byteArrayOf(9) }
+        own.awaitReplacement()
+        assertEquals("All used", own.replacePhotoError.value)
+        assertTrue(own.showReplacePhotoDialog.value)
+
+        // A photo that can't be read is a different message.
+        own.replacePhoto { null }
+        own.awaitReplacement()
+        assertEquals("That photo could not be opened.", own.replacePhotoError.value)
+    }
+
+    @Test
+    fun `replacing is offered only for your own live compressed photo (#651)`() = runTest {
+        suspend fun offered(post: Post): Boolean {
+            serverHas(post)
+            return PostDetailViewModel(postIdentifier, api, keychainHelper).canReplacePhoto()
+        }
+        assertTrue(offered(ownPhoto()))
+        assertTrue(offered(ownPhoto(replacement = ImageReplacement("different_photo", "Another photo"))))
+        assertFalse(offered(ownPhoto(replacement = checking)))
+        assertFalse(offered(ownPhoto(isUncompressed = true)))
+        assertFalse(offered(ownPhoto(imageUrl = null)))
+        assertFalse(offered(ownPhoto(author = "someone")))
+        assertFalse(offered(ownPhoto(hidden = true)))
     }
 
     @Test

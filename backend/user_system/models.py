@@ -26,6 +26,8 @@ from .constants import (
     PROFILE_IMAGE_STATUS_NONE,
     DEFAULT_STYLE_KEY,
     DEVICE_PLATFORM_CHOICES, MAX_DEVICE_TOKEN_LENGTH,
+    DEFAULT_UNCOMPRESSED_IMAGE_LIMIT,
+    IMAGE_REPLACEMENT_DIFFERENT, IMAGE_REPLACEMENT_FAILED, IMAGE_REPLACEMENT_PENDING, IMAGE_REPLACEMENT_REJECTED,
 )
 
 logger = logging.getLogger(__name__)
@@ -246,6 +248,10 @@ class PositiveOnlySocialUser(AbstractUser):
     # exactly like the bio (rejected, never stored, when it is not positive).
     # Empty string means "no mood".
     mood = models.TextField(default="", blank=True)
+
+    # How many uncompressed post images this account may hold at once (issue
+    # #651). Per account so it can be raised for one member without a deploy.
+    uncompressed_image_limit = models.PositiveIntegerField(default=DEFAULT_UNCOMPRESSED_IMAGE_LIMIT)
 
     # Private account (issue #96). A private account's posts are visible only to
     # its approved followers (and itself), and following it takes a request the
@@ -525,6 +531,14 @@ class Post(models.Model):
     # decoded the image; stays null for text-only posts, or when encoding fails
     # (the clients then fall back to their existing plain placeholder).
     image_blurhash = models.TextField(null=True, blank=True, default=None)
+    # Whether the source image is the author's original rather than a re-encoded
+    # copy (issue #651). Holds one of the author's uncompressed_image_limit slots.
+    is_uncompressed = models.BooleanField(default=False)
+    # SHA-256 (hex) of the author's original photo with its metadata stripped,
+    # so the original can be recognized if it is uploaded later. Verified by us
+    # only when is_uncompressed; otherwise it is whatever the client claimed.
+    # Null for text posts, posts older than this, and older clients.
+    image_sha256 = models.CharField(max_length=64, null=True, blank=True, default=None)
     caption = models.TextField(null=True)
     # Whole-caption font choice and whole-tile background color (issue #318),
     # stored as curated allow-list keys (see ALLOWED_CAPTION_FONTS /
@@ -611,6 +625,37 @@ class Post(models.Model):
         function of hidden_reason: pending posts have nothing to appeal and a
         final rejection is terminal."""
         return self.hidden and self.hidden_reason not in NON_APPEALABLE_HIDDEN_REASONS
+
+
+class PostImageReplacement(models.Model):
+    """An original waiting to take the place of a live post's compressed photo
+    (issue #651), or the reason the last one didn't.
+
+    Kept apart from the post so nothing about the post changes until the new
+    photo has been checked. While pending it holds one of the author's
+    uncompressed_image_limit slots. A failed one keeps no image.
+    """
+    STATUS_CHOICES = [
+        (IMAGE_REPLACEMENT_PENDING, 'Being checked'),
+        (IMAGE_REPLACEMENT_DIFFERENT, 'A different photo'),
+        (IMAGE_REPLACEMENT_REJECTED, 'Rejected by the classifier'),
+        (IMAGE_REPLACEMENT_FAILED, 'Could not be checked'),
+    ]
+
+    post = models.OneToOneField(Post, related_name='image_replacement', on_delete=models.CASCADE)
+    image_url = models.TextField(null=True)
+    image_sha256 = models.CharField(max_length=64)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=IMAGE_REPLACEMENT_PENDING)
+    reason_code = models.TextField(null=True, blank=True, default=None)
+    attempts = models.IntegerField(default=0)
+    # Held by the worker checking it, so a duplicate job leaves it alone. Not
+    # the attempt count: that can't tell a running attempt from a finished one.
+    claimed_until = models.DateTimeField(null=True, blank=True, default=None)
+    # Bumped by every attempt, so the sweep can tell stuck from busy.
+    updated_time = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        app_label = 'user_system'
 
 
 class ReportQuerySet(models.QuerySet):

@@ -34,6 +34,7 @@ struct SettingsView: View {
 
     // The AuthenticationManager is still needed to trigger the final UI change.
     @EnvironmentObject private var authManager: AuthenticationManager
+    @Environment(\.startTutorial) private var startTutorial
 
     // The ViewModel manages the state and logic for this view.
     @StateObject private var viewModel: SettingsViewModel
@@ -175,6 +176,13 @@ struct SettingsView: View {
                     } label: {
                         Text("Terms of Service")
                     }.accessibilityIdentifier("TermsOfServiceButton")
+
+                    // The opening tutorial again (issue #589).
+                    Button {
+                        startTutorial()
+                    } label: {
+                        Text("Take the Tour")
+                    }.accessibilityIdentifier("TakeTourButton")
                 }
 
                 // MARK: - Appeals Section
@@ -214,6 +222,15 @@ struct SettingsView: View {
                     }.accessibilityIdentifier("BlockedUsersButton")
                 }
 
+                // MARK: - Notifications Section (issue #593)
+                Section {
+                    NavigationLink {
+                        NotificationSettingsView(api: api, keychainHelper: keychainHelper)
+                    } label: {
+                        Text("Notifications")
+                    }.accessibilityIdentifier("NotificationSettingsButton")
+                }
+
                 // MARK: - Feed / Interests Section (issues #446/#35)
                 Section(header: Text("Feed")) {
                     Button {
@@ -223,25 +240,6 @@ struct SettingsView: View {
                         Text("Interests")
                             .foregroundColor(.blue)
                     }.accessibilityIdentifier("InterestsButton")
-                }
-
-                // MARK: - Notifications Section (issues #342/#343)
-                // Rows nest under their parent and hide while it is off (#444).
-                if !viewModel.notificationPreferences.isEmpty {
-                    Section(header: Text("Notifications")) {
-                        ForEach(NotificationPreference.visibleRows(viewModel.notificationPreferences), id: \.pref.type) { row in
-                            let pref = row.pref
-                            Toggle(pref.label, isOn: Binding(
-                                get: { pref.enabled },
-                                set: { viewModel.updateNotificationPreference(pref, enabled: $0) }
-                            ))
-                            // Disabled while its save is in flight, so a rapid
-                            // re-toggle can't race (#342/#343).
-                            .disabled(viewModel.savingPreferences.contains(pref.type))
-                            .padding(.leading, CGFloat(row.depth) * 16)
-                            .accessibilityIdentifier("NotificationToggle_\(pref.type)")
-                        }
-                    }
                 }
 
                 // MARK: - Security Section (issues #348 / #197)
@@ -294,7 +292,6 @@ struct SettingsView: View {
             // Information section (load-on-mount, matching the rest of the app).
             .onAppear {
                 viewModel.loadCurrentUser()
-                viewModel.loadNotificationPreferences()
             }
             // MARK: - Confirmation Alerts
             .alert("Are you sure you want to log out?", isPresented: $viewModel.showingLogoutConfirm) {

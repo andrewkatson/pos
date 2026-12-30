@@ -10,6 +10,8 @@ import com.example.positiveonlysocial.data.model.FollowCategory
 import com.example.positiveonlysocial.data.model.Post
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import com.example.positiveonlysocial.util.AudienceSaves
+import com.example.positiveonlysocial.util.withSavedAudiences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -95,9 +97,10 @@ class FollowingFeedViewModel(
                     return@launch
                 }
 
+                val audienceMark = AudienceSaves.mark()
                 val response = api.getFollowedPosts(userSession.sessionToken, 0, _selectedCategory.value?.value)
                 if (response.isSuccessful) {
-                    val newPosts = response.body() ?: emptyList()
+                    val newPosts = (response.body() ?: emptyList()).withSavedAudiences(audienceMark)
                     _followingPosts.value = newPosts
                     canLoadMore = newPosts.isNotEmpty()
                     currentPage = if (newPosts.isEmpty()) 0 else 1
@@ -139,9 +142,10 @@ class FollowingFeedViewModel(
                     return@launch
                 }
 
+                val audienceMark = AudienceSaves.mark()
                 val response = api.getFollowedPosts(userSession.sessionToken, currentPage, _selectedCategory.value?.value)
                 if (response.isSuccessful) {
-                    val newPosts = response.body() ?: emptyList()
+                    val newPosts = (response.body() ?: emptyList()).withSavedAudiences(audienceMark)
                     if (newPosts.isEmpty()) {
                         canLoadMore = false
                     } else {

@@ -362,6 +362,10 @@ class MockPositiveOnlySocialAPI : PositiveOnlySocialAPI {
         )
     }
 
+    override suspend fun getUncompressedQuota(token: String): Response<UncompressedQuota> {
+        return Response.success(UncompressedQuota(used = 3, limit = 25, maxBytes = 25L * 1024 * 1024))
+    }
+
     override suspend fun makePost(
         token: String,
         request: CreatePostRequest
@@ -394,6 +398,24 @@ class MockPositiveOnlySocialAPI : PositiveOnlySocialAPI {
 
     override suspend fun editPost(token: String, postId: String, request: EditPostRequest): Response<EditPostResponse> {
         return Response.success(EditPostResponse(request.caption, null, emptyList()))
+    }
+
+    override suspend fun replacePostImage(token: String, postId: String, request: ReplacePostImageRequest): Response<ReplacePostImageResponse> {
+        return Response.success(ReplacePostImageResponse(null))
+    }
+
+    override suspend fun setPostAudience(token: String, postId: String, request: SetAudienceRequest): Response<SetAudienceResponse> {
+        return Response.success(SetAudienceResponse(request.audience))
+    }
+
+    override suspend fun setCommentAudience(
+        token: String,
+        postId: String,
+        threadId: String,
+        commentId: String,
+        request: SetAudienceRequest
+    ): Response<SetAudienceResponse> {
+        return Response.success(SetAudienceResponse(request.audience))
     }
 
     override suspend fun lockComments(token: String, postId: String): Response<SetCommentsDisabledResponse> {

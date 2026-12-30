@@ -68,9 +68,10 @@ final class TagFeedViewModel: ObservableObject {
                 return
             }
 
+            let audienceMark = SavedAudience.mark
             let responseData = try await api.getPostsForTag(
                 sessionManagementToken: userSession.sessionToken, tag: tag, batch: page)
-            let newPosts = try JSONDecoder().decode([Post].self, from: responseData)
+            let newPosts = try JSONDecoder().decode([Post].self, from: responseData).readAt(audienceMark)
 
             if replacingExisting {
                 posts = newPosts

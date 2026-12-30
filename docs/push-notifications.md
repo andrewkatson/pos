@@ -8,8 +8,9 @@ Native push notifications tell a user about three things:
   **best-effort native push notification** so the pop-up reaches the user even
   with the app closed.
 - **Social activity** (issue #444): a new post from someone you follow, a
-  comment on your post or a reply to your comment, and a like on your post or
-  comment. See [Activity notifications](#activity-notifications-issue-444).
+  comment on your post or a reply to your comment, someone tagging you with
+  `@username` (issue #635), and a like on your post or comment. See
+  [Activity notifications](#activity-notifications-issue-444).
 - **Follow activity** (issue #604): a request to follow your private account,
   a new follower of your public one, and the approval of a follow request you
   sent. See
@@ -39,6 +40,8 @@ bring the user back to look.
       `new_post_following`, `new_post_friend`, `new_post_family`.
     - `new_comment` — "Comments and replies", with `new_comment_following`,
       `_friend`, `_family` and `_other`.
+    - `new_mention` — "Mentions", with `new_mention_following`, `_friend`,
+      `_family` and `_other`.
     - `new_like` — "Likes", with `new_like_following`, `_friend`, `_family` and
       `_other`.
     - `new_follower` — "New followers", with `new_follower_following`,
@@ -72,17 +75,23 @@ bring the user back to look.
   new `PUSH_TYPE_TREE` entry and a `send_push` call that passes its type. (This
   is separate from the OS-level notification switch, which the user can also
   flip.)
+
+  The toggles are on their own screen, opened from a **Notifications** row in
+  Settings the way Blocked Users and Appeals are, so the list doesn't crowd
+  Settings (issue #593): `/notifications` on the website,
+  `NotificationSettingsView` on iOS and `NotificationSettingsScreen` on Android.
+  They load when that screen opens, and a failed load shows an error there.
 - **Send path.** `user_system.push.send_push(user, payload, notification_type)`
   fans out to all of
   a user's tokens, called by `classify_post` on a resolved rejection and by the
   activity jobs in `user_system.notifications` — off the request path, on the
   same durable queue, best-effort. The payload's `data` map carries a `type`
-  (`post_rejected`, `new_post`, `new_comment`, `new_like`, `follow_request`,
+  (`post_rejected`, `new_post`, `new_comment`, `new_mention`, `new_like`, `follow_request`,
   `new_follower` or `follow_accepted` — the kind, not the per-source preference type) and a
   `deep_link`. The post kinds carry the `post_identifier` and deep-link to
   `<FRONTEND_BASE_URL>/post/<id>`; a rejection also says whether it is
   `appealable`. Each opens its post on tap: the rejected post and its appeal
-  UI, the new post, or the post a comment or like landed on. The follow kinds
+  UI, the new post, or the post a comment, mention or like landed on. The follow kinds
   carry the actor's `username` instead: a follow request opens the owner's
   follow-request list (`<FRONTEND_BASE_URL>/follow-requests`); a new follower,
   or an accepted request, opens the other person's profile
@@ -117,6 +126,19 @@ Who is told about what:
   your post"). A reply notifies the thread's first commenter ("replied to your
   comment") and, when that is someone else, the post's author too ("replied to
   a comment on your post"). A comment hidden pending appeal notifies nobody.
+- **Mention** (issue #635) — `@username` in a caption or a comment tells that
+  person ("sam mentioned you in a post" / "… in a comment"); tapping opens the
+  post. A caption's mentions are sent when the post is approved, a comment's
+  when it is posted. Editing either tells only the people the edit newly tags,
+  and nobody is told twice about the same post or comment within 24 hours.
+  Names match exactly, including case, and a recently changed username still
+  reaches its owner while it is held for them. Email addresses and `/@name`
+  URLs are not mentions, unknown names are ignored, and only the first
+  `MAX_MENTIONS_PER_TEXT` (10) distinct names in a text count. Someone who would
+  also get a new-post, comment or reply push for the same content gets only the
+  mention — or only the other push, if they turned mentions off. A mention in a
+  comment is also dropped across a block with the post's author. As with new
+  posts and comments, content restored later on appeal announces nothing.
 - **Like** — a like on a post notifies its author, a like on a comment the
   comment's author. Only the first like by a given person on a given post or
   comment within 24 hours notifies, so like/unlike/like does not repeat it.

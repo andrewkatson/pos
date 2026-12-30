@@ -206,6 +206,11 @@ interface PositiveOnlySocialAPI {
         @Header("Authorization") token: String
     ): Response<CreateUploadUrlResponse>
 
+    @GET("posts/uncompressed-quota/")
+    suspend fun getUncompressedQuota(
+        @Header("Authorization") token: String
+    ): Response<UncompressedQuota>
+
     @POST("posts/create/")
     suspend fun makePost(
         @Header("Authorization") token: String,
@@ -227,6 +232,23 @@ interface PositiveOnlySocialAPI {
         @Path("post_id") postId: String,
         @Body request: EditPostRequest
     ): Response<EditPostResponse>
+
+    // Owner-only: swaps the post's photo for an uploaded uncompressed original
+    // once the backend has checked it (issue #651).
+    @POST("posts/{post_id}/replace-image/")
+    suspend fun replacePostImage(
+        @Header("Authorization") token: String,
+        @Path("post_id") postId: String,
+        @Body request: ReplacePostImageRequest
+    ): Response<ReplacePostImageResponse>
+
+    // Owner-only: changes who may see an existing post (issue #650).
+    @POST("posts/{post_id}/audience/")
+    suspend fun setPostAudience(
+        @Header("Authorization") token: String,
+        @Path("post_id") postId: String,
+        @Body request: SetAudienceRequest
+    ): Response<SetAudienceResponse>
 
     // Owner-only: stops new comments/replies on a post (issue #492). Existing
     // comments stay visible.
@@ -356,6 +378,16 @@ interface PositiveOnlySocialAPI {
         @Path("comment_id") commentId: String,
         @Body request: EditCommentRequest
     ): Response<EditCommentResponse>
+
+    // Author-only: changes who may see an existing comment (issue #650).
+    @POST("posts/{post_id}/threads/{thread_id}/comments/{comment_id}/audience/")
+    suspend fun setCommentAudience(
+        @Header("Authorization") token: String,
+        @Path("post_id") postId: String,
+        @Path("thread_id") threadId: String,
+        @Path("comment_id") commentId: String,
+        @Body request: SetAudienceRequest
+    ): Response<SetAudienceResponse>
 
     @POST("posts/{post_id}/threads/{thread_id}/comments/{comment_id}/report/")
     suspend fun reportComment(

@@ -10,7 +10,8 @@ import SwiftUI
 // An enum to define our top tabs
 enum FeedType: String, CaseIterable {
     case forYou = "For You"
-    case following = "Following"
+    // Not "Following": that is one of the groups inside this feed (issue #652).
+    case following = "Keep Up With"
     case top = "Top"
 }
 
@@ -144,8 +145,8 @@ struct ForYouFeedView: View {
                                 .aspectRatio(1, contentMode: .fit)
                                 .overlay {
                                     GridPostImage(
-                                        imageUrl: post.imageUrl,
-                                        originalImageUrl: post.originalImageUrl,
+                                        imageUrl: postActions.photo(for: post).imageUrl,
+                                        originalImageUrl: postActions.photo(for: post).originalImageUrl,
                                         blurHash: post.blurHash,
                                         caption: postActions.caption(for: post),
                                         captionFont: post.captionFont,
@@ -210,7 +211,7 @@ struct ForYouFeedView: View {
     }
 }
 
-/// The view for the "Following" feed.
+/// The view for the "Keep Up With" feed: posts from everyone you follow.
 struct FollowingFeedView: View {
     @ObservedObject var viewModel: FollowingFeedViewModel
     @ObservedObject var postActions: PostActionsViewModel
@@ -277,8 +278,8 @@ struct FollowingFeedView: View {
                                 .aspectRatio(1, contentMode: .fit)
                                 .overlay {
                                     GridPostImage(
-                                        imageUrl: post.imageUrl,
-                                        originalImageUrl: post.originalImageUrl,
+                                        imageUrl: postActions.photo(for: post).imageUrl,
+                                        originalImageUrl: postActions.photo(for: post).originalImageUrl,
                                         blurHash: post.blurHash,
                                         caption: postActions.caption(for: post),
                                         captionFont: post.captionFont,
@@ -437,8 +438,8 @@ struct TopFeedView: View {
                                 .aspectRatio(1, contentMode: .fit)
                                 .overlay {
                                     GridPostImage(
-                                        imageUrl: post.imageUrl,
-                                        originalImageUrl: post.originalImageUrl,
+                                        imageUrl: postActions.photo(for: post).imageUrl,
+                                        originalImageUrl: postActions.photo(for: post).originalImageUrl,
                                         blurHash: post.blurHash,
                                         caption: postActions.caption(for: post),
                                         captionFont: post.captionFont,

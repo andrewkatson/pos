@@ -6,16 +6,20 @@ import type {
   Comment,
   CommentFormatSpan,
   FollowCategory,
+  ImageReplacement,
   PostAudience,
   PostDetails,
 } from '../api/types'
 import { MAX_CAPTION_LENGTH } from '../auth/requirements'
 import PostThumbnail from '../components/PostThumbnail'
+import ChangeAudienceDialog from '../components/ChangeAudienceDialog'
+import ReplacePhotoDialog from '../components/ReplacePhotoDialog'
 import CommentComposerDialog from '../components/CommentComposerDialog'
 import { CaptionText } from '../components/CaptionText'
 import Avatar from '../components/Avatar'
 import AuthorMood from '../components/AuthorMood'
 import AudienceBadge from '../components/AudienceBadge'
+import UncompressedBadge from '../components/UncompressedBadge'
 import AnchoredMenu, { AnchoredMenuItem } from '../components/AnchoredMenu'
 import { anchorFrom, type MenuAnchor } from '../components/menuAnchor'
 import FormattedText from '../components/FormattedText'
@@ -24,6 +28,13 @@ import { captionFontClass } from '../components/textFormatting'
 import { formatRelativeTime } from '../utils/relativeTime'
 import { savedEditIsNewer } from '../utils/editedTime'
 import { profilePathFor } from '../utils/profilePath'
+import {
+  audienceMark,
+  currentAudience,
+  onAudienceSaved,
+  recordAudience,
+  saveInOrder,
+} from '../utils/audienceSaves'
 import {
   commentShareUrl,
   postShareUrl,
@@ -90,7 +101,22 @@ const MAX_SHARED_COMMENT_THREAD_BATCHES = 5
 // while a page is full so collapse controls are correct even at page boundaries.
 const COMMENT_BATCH_SIZE = 30
 
+// How often, and how many times, an open page asks whether a replacement photo
+// has been checked (issue #651). Opening the post again shows the outcome too.
+const PHOTO_CHECK_INTERVAL_MS = 5000
+const MAX_PHOTO_CHECKS = 24
+
+/** The parts of a post that swapping its photo changes. */
+const photoOf = (post: PostDetails) => ({
+  image_url: post.image_url,
+  original_image_url: post.original_image_url,
+  image_blurhash: post.image_blurhash,
+  is_uncompressed: post.is_uncompressed,
+  image_replacement: post.image_replacement,
+})
+
 type ReportTarget = { type: 'post' } | { type: 'comment'; comment: CommentView }
+type AudienceTarget = { type: 'post' } | { type: 'comment'; comment: CommentView }
 type DeleteTarget = { type: 'post' } | { type: 'comment'; comment: CommentView }
 // The three-dots menu next to the post caption / each comment (issue #304).
 // `anchor` is the rect of the ⋯ button that opened it, so the menu appears next
@@ -190,6 +216,9 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
   const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null)
   const [reportReason, setReportReason] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
+  // Whose audience the change-audience dialog is open for (issue #650).
+  const [audienceTarget, setAudienceTarget] = useState<AudienceTarget | null>(null)
+  const [replacePhotoOpen, setReplacePhotoOpen] = useState(false)
   // Which item's three-dots action menu is open, and which already-reported
   // item a retract confirmation is showing for (issues #304, #176).
   const [menuTarget, setMenuTarget] = useState<MenuTarget | null>(null)
@@ -244,6 +273,27 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
     Map<string, { body: string; formatting: CommentFormatSpan[] | null; editedTime: string | null }>
   >(new Map())
 
+  // Counts the changes to the post's photo or its replacement seen on this page
+  // (issue #651), so a load sent before the latest one keeps what it brought.
+  const photoVersion = useRef(0)
+
+  // An audience saved here or on another screen (issue #650), even one that has
+  // closed since. Loads sent before the save finished apply it themselves.
+  useEffect(
+    () =>
+      onAudienceSaved((id, audience) => {
+        if (id === postId) setPost(prev => (prev ? { ...prev, audience } : prev))
+        setThreads(prev =>
+          prev.map(thread =>
+            thread.comments.some(c => c.id === id)
+              ? { ...thread, comments: thread.comments.map(c => (c.id === id ? { ...c, audience } : c)) }
+              : thread,
+          ),
+        )
+      }),
+    [postId],
+  )
+
   const loadAll = useCallback(async () => {
     // Record the group this (and any coalesced follow-up) load should apply.
     // Set here rather than during render, and read in performLoad, so a re-run
@@ -258,6 +308,8 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
     isLoadingRef.current = true
 
     const performLoad = async () => {
+      const mark = audienceMark()
+      const photoMark = photoVersion.current
       const toView = (c: Comment, threadId: string): CommentView => ({
         id: c.comment_identifier,
         threadId,
@@ -302,7 +354,12 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
           edited_time: savedCaption.editedTime,
         }
       }
-      setPost(details)
+      const isPhotoStale = photoVersion.current !== photoMark
+      setPost(prev => ({
+        ...details,
+        audience: currentAudience(postId, { audience: details.audience, mark }),
+        ...(prev && isPhotoStale ? photoOf(prev) : {}),
+      }))
       setPostLikeCount(details.post_likes)
       // Like/report state comes from the server so it survives reloads; older
       // responses without the fields leave the current local state alone.
@@ -320,6 +377,8 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
       const groupFilter = !isSignedIn || group === 'all' ? undefined : group
       try {
         const built: ThreadView[] = []
+        // When each comment was read: a save may finish between two requests.
+        const commentMarks = new Map<string, number>()
         let threadBatch = 0
         for (;;) {
           const refs = isSignedIn
@@ -330,6 +389,7 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
             refs.map(async ref => {
               const comments: Comment[] = []
               for (let commentBatch = 0; ; commentBatch += 1) {
+                const pageMark = audienceMark()
                 const page = isSignedIn
                   ? await apiClient.getCommentsForThread(
                       ref.comment_thread_identifier,
@@ -340,7 +400,13 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
                       ref.comment_thread_identifier,
                       commentBatch,
                     )
-                comments.push(...page)
+                // The thread is paged by a live ranking, so a comment can shift
+                // onto the next page between requests; keep the first copy.
+                for (const c of page) {
+                  if (commentMarks.has(c.comment_identifier)) continue
+                  commentMarks.set(c.comment_identifier, pageMark)
+                  comments.push(c)
+                }
                 if (page.length < COMMENT_BATCH_SIZE) break
               }
               return { threadId: ref.comment_thread_identifier, comments }
@@ -379,7 +445,15 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
         // moment of publishing: earlier batches were buffered while later ones
         // loaded, and an edit saved meanwhile (issue #462) must not be undone
         // by that buffered copy.
-        const withSavedEdit = (view: CommentView): CommentView => {
+        // Saved audiences (issue #650) are laid over them for the same reason.
+        const withSavedEdit = (fetched: CommentView): CommentView => {
+          const view = {
+            ...fetched,
+            audience: currentAudience(fetched.id, {
+              audience: fetched.audience,
+              mark: commentMarks.get(fetched.id) ?? mark,
+            }),
+          }
           const saved = savedCommentEdits.current.get(view.id)
           if (!saved || !savedEditIsNewer(saved.editedTime, view.editedTime)) return view
           return { ...view, body: saved.body, formatting: saved.formatting, editedTime: saved.editedTime }
@@ -590,6 +664,73 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
     }
   }
 
+  // ---- Changing who can see your own post or comment (issue #650) ----
+
+  // The badge changes only once the save succeeds: showing a narrower audience
+  // than the item really has would be the wrong way to be wrong.
+  async function submitAudience(target: AudienceTarget, audience: PostAudience) {
+    setAudienceTarget(null)
+    try {
+      if (target.type === 'post') {
+        const saved = await saveInOrder(postId, () => apiClient.setPostAudience(postId, audience))
+        recordAudience(postId, saved.audience)
+      } else {
+        const { comment } = target
+        const saved = await saveInOrder(comment.id, () =>
+          apiClient.setCommentAudience(postId, comment.threadId, comment.id, audience),
+        )
+        recordAudience(comment.id, saved.audience)
+      }
+    } catch (err) {
+      setErrorMessage((err as Error).message ?? 'Failed to change audience.')
+    }
+  }
+
+  // ---- Swapping your post's photo for the original (issue #651) ----
+
+  const canReplacePhoto =
+    isSignedIn &&
+    isOwnPost &&
+    !!post?.image_url &&
+    !post.is_uncompressed &&
+    !post.hidden &&
+    // Absent from a backend that can't do this yet.
+    post.image_replacement !== undefined &&
+    post.image_replacement?.status !== 'pending'
+
+  function photoSent(replacement: ImageReplacement | null) {
+    setReplacePhotoOpen(false)
+    photoVersion.current += 1
+    if (replacement) setPost(prev => (prev ? { ...prev, image_replacement: replacement } : prev))
+    else void loadAll()
+  }
+
+  const isCheckingPhoto = post?.image_replacement?.status === 'pending'
+  useEffect(() => {
+    if (!isCheckingPhoto) return
+    let checks = 0
+    // A slow answer must not land on a later attempt.
+    let isStale = false
+    const timer = setInterval(() => {
+      checks += 1
+      if (checks >= MAX_PHOTO_CHECKS) clearInterval(timer)
+      apiClient
+        .getPostDetails(postId)
+        .then(details => {
+          if (isStale || details.image_replacement?.status === 'pending') return
+          photoVersion.current += 1
+          // Only what the swap changes, so nothing else on the page moves.
+          setPost(prev => (prev ? { ...prev, ...photoOf(details) } : prev))
+        })
+        // The next check, or opening the post again, will tell.
+        .catch(() => {})
+    }, PHOTO_CHECK_INTERVAL_MS)
+    return () => {
+      isStale = true
+      clearInterval(timer)
+    }
+  }, [isCheckingPhoto, postId])
+
   // ---- The three-dots action menu (issue #304) ----
 
   // What the menu offers for its target: Delete for your own content, Report
@@ -631,6 +772,11 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
     if (!isSignedIn || !post) return false
     if (target.type === 'post') return isOwnPost && !post.hidden
     return ownsComment(target.comment) && !post.comments_disabled
+  }
+
+  function menuAudience(target: MenuTarget) {
+    setMenuTarget(null)
+    setAudienceTarget(target)
   }
 
   function menuEdit(target: MenuTarget) {
@@ -842,6 +988,9 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
         )}
 
         <PostThumbnail
+          // A swapped photo (issue #651) gets its own try at the compressed copy.
+          // Without the signature, which every response renews.
+          key={post.image_url?.split('?')[0]}
           post={post}
           className="detail-image"
           variant="detail"
@@ -875,6 +1024,7 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
           ) : (
             <span className="detail-likes">{postLikeCount} likes</span>
           )}
+          {post.is_uncompressed && <UncompressedBadge href={post.original_image_url} />}
           {/* Who can see this post, shown to its author only (issue #518). */}
           {isOwnPost && <AudienceBadge audience={post.audience} />}
           {postReported && (
@@ -896,6 +1046,12 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
             ⋯
           </button>
         </div>
+
+        {post.image_replacement && (
+          <p className="detail-photo-status" role="status">
+            {post.image_replacement.message}
+          </p>
+        )}
 
         <div className="author-line">
           <Avatar
@@ -1117,6 +1273,24 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
               {post?.comments_disabled ? 'Turn on commenting' : 'Turn off commenting'}
             </AnchoredMenuItem>
           )}
+          {/* Change who can see your own post or comment (issue #650). Unlike
+              Edit, it stays available when commenting is off: the text is
+              frozen, but who sees it is still its author's choice. */}
+          {isSignedIn && menuState(menuTarget).isOwn && (
+            <AnchoredMenuItem onClick={() => menuAudience(menuTarget)}>
+              Change audience
+            </AnchoredMenuItem>
+          )}
+          {menuTarget.type === 'post' && canReplacePhoto && (
+            <AnchoredMenuItem
+              onClick={() => {
+                setMenuTarget(null)
+                setReplacePhotoOpen(true)
+              }}
+            >
+              Replace with uncompressed photo
+            </AnchoredMenuItem>
+          )}
           {/* Edit your own caption or comment (issue #462), in the same
               composer dialog used to write them. */}
           {canEdit(menuTarget) && (
@@ -1138,6 +1312,26 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
             </AnchoredMenuItem>
           )}
         </AnchoredMenu>
+      )}
+
+      {replacePhotoOpen && (
+        <ReplacePhotoDialog
+          postId={postId}
+          onCancel={() => setReplacePhotoOpen(false)}
+          onSent={photoSent}
+        />
+      )}
+
+      {audienceTarget && (
+        <ChangeAudienceDialog
+          kind={audienceTarget.type}
+          audience={
+            (audienceTarget.type === 'post' ? post.audience : audienceTarget.comment.audience) ??
+            'public'
+          }
+          onCancel={() => setAudienceTarget(null)}
+          onSave={audience => void submitAudience(audienceTarget, audience)}
+        />
       )}
 
       {shareCopiedOpen && (

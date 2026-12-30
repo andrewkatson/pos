@@ -7,6 +7,7 @@ import com.example.positiveonlysocial.data.model.AcceptPoliciesRequest
 import com.example.positiveonlysocial.data.model.CurrentUserResponse
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import com.example.positiveonlysocial.util.AudienceSaves
 import com.example.positiveonlysocial.util.SessionEvents
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -205,6 +206,7 @@ class AuthenticationManager(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to save session", e)
+                AudienceSaves.dropWaiting()
                 _session.value = null
                 _isLoggedIn.value = false
                 throw SessionPersistenceException(e)
@@ -218,6 +220,8 @@ class AuthenticationManager(
             if (!keepPrivacyPolicyAcceptance || !_isLoggedIn.value) {
                 startPrivacyPolicyCheck()
             }
+
+            if (_session.value?.sessionToken != sessionData.sessionToken) AudienceSaves.dropWaiting()
 
             // Publish the new session and state
             _session.value = sessionData
@@ -380,6 +384,8 @@ class AuthenticationManager(
      * This function is 'suspend' as it performs secure disk I/O.
      */
     suspend fun logout() {
+        AudienceSaves.dropWaiting()
+
         // Drop the prompt before waiting on the lock: logging out is also how
         // the user declines the policy, and the dialog should close at once
         // rather than linger until the session is cleared.
@@ -402,6 +408,8 @@ class AuthenticationManager(
             // Clear the published properties
             _session.value = null
             _isLoggedIn.value = false
+            // Again, for a save that read the stored token before it was deleted.
+            AudienceSaves.dropWaiting()
         }
     }
 

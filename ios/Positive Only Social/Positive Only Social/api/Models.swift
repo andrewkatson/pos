@@ -241,6 +241,10 @@ struct Post: Codable, Identifiable, Hashable {
     /// decodes as comments allowed.
     var commentsDisabled: Bool = false
 
+    /// Whether the photo was kept uncompressed (issue #651), in which case
+    /// `originalImageUrl` is the author's original.
+    var isUncompressed: Bool = false
+
     /// Hashtags parsed from the caption (issue #379), normalized to lowercase
     /// and sorted. Rendered as tappable links to the tag feed. Defaulted so a
     /// response from an older backend (which omits the field) still decodes.
@@ -271,6 +275,10 @@ struct Post: Codable, Identifiable, Hashable {
     /// on older backends. Lets a list tell whether a refreshed row is newer
     /// than a caption it saved locally.
     var editedTime: String? = nil
+
+    /// When this row was read, relative to audience saves (issue #650, see
+    /// `SavedAudience`). Never sent by the server or encoded.
+    var audienceMark = 0
 
     /// When the post was made, or nil when the backend didn't send a timestamp
     /// (or sent one we can't parse) — in which case the feed omits the label.
@@ -306,6 +314,7 @@ struct Post: Codable, Identifiable, Hashable {
         case appealable
         case audience
         case commentsDisabled = "comments_disabled"
+        case isUncompressed = "is_uncompressed"
         case tags
     }
 
@@ -336,6 +345,7 @@ struct Post: Codable, Identifiable, Hashable {
         appealable: Bool? = nil,
         audience: String? = nil,
         commentsDisabled: Bool = false,
+        isUncompressed: Bool = false,
         tags: [String] = []
     ) {
         self.postIdentifier = postIdentifier
@@ -364,6 +374,7 @@ struct Post: Codable, Identifiable, Hashable {
         self.appealable = appealable
         self.audience = audience
         self.commentsDisabled = commentsDisabled
+        self.isUncompressed = isUncompressed
         self.tags = tags
     }
 
@@ -406,6 +417,7 @@ struct Post: Codable, Identifiable, Hashable {
         // Whether the author has disabled commenting (#492); absent on older
         // backends, so default to comments allowed.
         commentsDisabled = try container.decodeIfPresent(Bool.self, forKey: .commentsDisabled) ?? false
+        isUncompressed = try container.decodeIfPresent(Bool.self, forKey: .isUncompressed) ?? false
         // Hashtags (#379); absent on older backends, so default to none.
         tags = try container.decodeIfPresent([String].self, forKey: .tags) ?? []
     }
@@ -426,6 +438,67 @@ enum SavedEdit {
     }
 }
 
+/// An audience saved on this device (issue #650), numbered so it can be ordered
+/// against the reads that race it. The server puts no timestamp on an audience,
+/// so a stale read can't be told from its content; what counts is whether it
+/// was sent before the save finished.
+@MainActor
+struct SavedAudience: Equatable {
+    /// The number of the latest save. Note it just before sending a read.
+    private(set) static var mark = 0
+
+    let audience: String
+    let sequence: Int
+
+    /// Call when a save succeeds.
+    init(_ audience: String) {
+        Self.mark += 1
+        self.audience = audience
+        self.sequence = Self.mark
+    }
+
+    /// Whether this save finished after a read noted `mark`. If not, the read
+    /// is newer and may carry a later change made elsewhere.
+    func isNewer(thanReadAt mark: Int) -> Bool { sequence > mark }
+
+    /// The latest save of each post or comment changed this session, by id.
+    private static var saves: [String: Task<Void, Never>] = [:]
+
+    /// Tokens of the sessions that ended while the app was running. Kept in
+    /// memory: deleting one from the Keychain and revoking it on the server can
+    /// both fail, and a save still waiting must not be sent regardless.
+    private static var endedSessions: Set<String> = []
+
+    /// Call when a session ends.
+    static func endSession(_ token: String) { endedSessions.insert(token) }
+
+    static func hasEnded(session token: String) -> Bool { endedSessions.contains(token) }
+
+    /// Runs `save`, the whole of an audience save, once any earlier one for the
+    /// same post or comment has finished, from whichever screen it came.
+    /// Overlapping saves could reach the server in one order and answer in
+    /// another, leaving a badge that shows a narrower audience than the item
+    /// really has.
+    static func inOrder(_ identifier: String, _ save: @escaping @MainActor () async -> Void) {
+        let previous = saves[identifier]
+        saves[identifier] = Task {
+            await previous?.value
+            await save()
+        }
+    }
+}
+
+extension Array where Element == Post {
+    /// The posts, each noting when it was read (see `SavedAudience.mark`).
+    func readAt(_ mark: Int) -> [Post] {
+        map { post in
+            var post = post
+            post.audienceMark = mark
+            return post
+        }
+    }
+}
+
 /// The caption as `editPost` saved it, with the hashtags re-parsed from it.
 struct EditPostResponse: Codable {
     let caption: String
@@ -439,6 +512,11 @@ struct EditPostResponse: Codable {
         case editedTime = "edited_time"
         case tags
     }
+}
+
+/// Response of `setPostAudience` / `setCommentAudience` (issue #650).
+struct SetAudienceResponse: Codable {
+    let audience: String
 }
 
 /// The comment as `editComment` saved it.
@@ -455,6 +533,42 @@ struct EditCommentResponse: Codable {
 }
 
 // MARK: - Post Creation (upload-url and create endpoints)
+
+/// The caller's uncompressed photo allowance (issue #651).
+struct UncompressedQuota: Codable, Equatable {
+    let used: Int
+    let limit: Int
+    /// The largest file accepted.
+    let maxBytes: Int
+
+    var remaining: Int { max(0, limit - used) }
+
+    enum CodingKeys: String, CodingKey {
+        case used = "uncompressed_images_used"
+        case limit = "uncompressed_image_limit"
+        case maxBytes = "max_uncompressed_image_bytes"
+    }
+}
+
+/// An attempt to swap a post's photo for the uncompressed original (issue #651).
+struct ImageReplacement: Codable, Equatable {
+    /// "pending" while it is being checked. Any other value means it didn't go
+    /// through and the post kept its photo.
+    let status: String
+    /// Ready to show the author.
+    let message: String
+
+    var isPending: Bool { status == "pending" }
+}
+
+/// The response from replacePostImage; nil means the original is already in place.
+struct ReplacePostImageResponse: Codable {
+    let imageReplacement: ImageReplacement?
+
+    enum CodingKeys: String, CodingKey {
+        case imageReplacement = "image_replacement"
+    }
+}
 
 /// The response from createUploadUrl: a short-lived presigned S3 PUT URL to
 /// send the JPEG bytes to, and the canonical object URL (no signing query)
@@ -777,9 +891,11 @@ struct ProfileDetailsResponse: Codable, Identifiable, Hashable {
 /// field is optional so a missing/absent value never fails the decode and
 /// strands a successfully registered user.
 struct RegisterResponse: Codable {
+    let userId: String?
     let membershipNumber: Int?
 
     enum CodingKeys: String, CodingKey {
+        case userId = "user_id"
         case membershipNumber = "membership_number"
     }
 }
@@ -1089,15 +1205,22 @@ struct UserSession: Codable, Equatable {
     }
 }
 
+/// A post's photo as a list row shows it (issue #651).
+struct PostPhoto: Equatable {
+    var imageUrl: String?
+    var originalImageUrl: String?
+    var isUncompressed: Bool
+}
+
 // A simple, identifiable struct representing the post in the post detail view
 struct PostDisplayData: Identifiable, Equatable {
     let id: String // postIdentifier
     /// Nil for a text-only post (#307).
-    let imageURL: String?
+    var imageURL: String?
     /// The full-resolution original image URL, used as a fallback when the
     /// compressed `imageURL` fails to load (see `Post.originalImageUrl`).
     /// Optional for backward compatibility with responses that predate the field.
-    let originalImageURL: String?
+    var originalImageURL: String?
     /// `var` so a saved caption edit (issue #462) can update it in place.
     var caption: String
     /// Caption font + background color keys (issue #318); "default" is normal.
@@ -1129,6 +1252,8 @@ struct PostDisplayData: Identifiable, Equatable {
     /// Whether the author has turned off commenting on this post (issue #492),
     /// either at creation or afterward via lockComments/unlockComments.
     var commentsDisabled: Bool = false
+    /// Whether the photo was kept uncompressed (issue #651).
+    var isUncompressed: Bool = false
     /// Whether the caption was changed after posting (issue #462), so the view
     /// can say "edited".
     var isEdited: Bool = false
@@ -1173,6 +1298,8 @@ struct CommentViewData: Identifiable, Equatable {
     /// When it was last edited, as the server sent it (issue #462) — what a
     /// reload is compared against before it may replace an edit saved here.
     var editedTime: String? = nil
+    /// When it was read, relative to audience saves (see `SavedAudience.mark`).
+    var audienceMark: Int = 0
 }
 
 // A struct representing a full thread, which is just a list of comments

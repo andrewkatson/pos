@@ -284,7 +284,10 @@ fun NavGraph(
             // Reaching Home means the user is signed in, so this reliably covers
             // the just-logged-in case for push registration (issues #342/#343).
             LaunchedEffect(Unit) { PushRegistrar.registerCurrentToken() }
-            MainScreen(navController, api, keychainHelper, authManager)
+            MainScreen(
+                navController, api, keychainHelper, authManager,
+                isLeaving = isDecliningPrivacyPolicy
+            )
         }
         
         // These are reachable from MainScreen or other screens, but MainScreen handles its own bottom nav.
@@ -323,6 +326,11 @@ fun NavGraph(
 
         composable(Screen.BlockedUsers.route) {
             BlockedUsersScreen(navController, api, keychainHelper)
+        }
+
+        // The push notification toggles (issue #593).
+        composable(Screen.NotificationSettings.route) {
+            NotificationSettingsScreen(navController, api, keychainHelper)
         }
 
         // Incoming follow requests for a private account (issue #96).

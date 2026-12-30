@@ -96,6 +96,9 @@ import Foundation
     /// your own username anywhere in the app selects this tab instead of
     /// pushing a second copy of your profile.
     static let profileTabIndex = 0
+    static let feedTabIndex = 1
+    static let newPostTabIndex = 2
+    static let settingsTabIndex = 3
     static let pathSegmenProfile = "profile"
     static let pathSegmenSearch = "search"
     static let pathSegmentAppeals = "appeals"
@@ -122,6 +125,9 @@ import Foundation
     // POST posts/<id>/edit/ and .../comments/<id>/edit/ — author-only edits of
     // a caption or a comment (issue #462).
     static let pathSegmentEdit = "edit"
+    // POST posts/<id>/audience/ and .../comments/<id>/audience/ — author-only
+    // changes to who may see a post or comment (issue #650).
+    static let pathSegmentAudience = "audience"
     // POST devices/register/ registers this device's APNs token (issue #342).
     static let pathSegmentDevices = "devices"
     static let pathSegmentDetails = "details"
@@ -196,6 +202,8 @@ import Foundation
     static let pathSegmentThreads = "threads"
     static let pathSegmentUnblock = "unblock"
     static let pathSegmentUploadUrl = "upload-url"
+    static let pathSegmentUncompressedQuota = "uncompressed-quota"
+    static let pathSegmentReplaceImage = "replace-image"
     static let pathSegmentUncomment = "uncomment"
     static let pathSegmentUnfollow = "unfollow"
     static let pathSegmentUnfollowed = "followed"

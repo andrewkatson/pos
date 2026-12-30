@@ -68,6 +68,12 @@ enum SignedImageURL {
         return .network(KF.ImageResource(downloadURL: url, cacheKey: cacheKey(for: url)))
     }
 
+    /// The URL without its signature, which every response renews: the same as
+    /// long as the image is.
+    static func unsigned(_ urlString: String) -> String {
+        URL(string: urlString).map(cacheKey(for:)) ?? urlString
+    }
+
     static func cacheKey(for url: URL) -> String {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             return url.absoluteString

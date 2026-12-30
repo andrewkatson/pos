@@ -141,11 +141,17 @@ protocol Networking {
     /// (the backend scopes the object key to the authenticated user).
     func createUploadUrl(sessionManagementToken: String) async throws -> Data
 
+    /// The caller's uncompressed photo allowance (issue #651).
+    func getUncompressedQuota(sessionManagementToken: String) async throws -> Data
+
     /// Creates and stores a new post. A nil `imageURL` creates a text-only post
     /// (#307). A nil `audience` defaults to public (issue #392). `captionFont` /
     /// `backgroundColor` are curated style keys (issue #318). `commentsDisabled`
     /// turns off commenting from the moment the post is created (issue #492).
-    func makePost(sessionManagementToken: String, imageURL: String?, caption: String, audience: String?, captionFont: String, backgroundColor: String, commentsDisabled: Bool) async throws -> Data
+    /// `uncompressed` says the uploaded image is the author's original, which
+    /// uses one of their slots, and `imageSHA256` is that original's hash
+    /// whichever version was uploaded (issue #651).
+    func makePost(sessionManagementToken: String, imageURL: String?, caption: String, audience: String?, captionFont: String, backgroundColor: String, commentsDisabled: Bool, uncompressed: Bool, imageSHA256: String?) async throws -> Data
 
     /// Deletes a post.
     func deletePost(sessionManagementToken: String, postIdentifier: String) async throws -> Data
@@ -154,6 +160,13 @@ protocol Networking {
     /// classifies the new caption first; a rejection throws and leaves the
     /// original in place.
     func editPost(sessionManagementToken: String, postIdentifier: String, caption: String) async throws -> Data
+
+    /// Owner-only: swaps the post's photo for an uploaded uncompressed original
+    /// once the backend has checked it (issue #651).
+    func replacePostImage(sessionManagementToken: String, postIdentifier: String, imageURL: String, imageSHA256: String?) async throws -> Data
+
+    /// Owner-only: changes who may see an existing post (issue #650).
+    func setPostAudience(sessionManagementToken: String, postIdentifier: String, audience: String) async throws -> Data
 
     /// Owner-only: stops new comments/replies on a post (issue #492). Existing
     /// comments stay visible.
@@ -242,6 +255,9 @@ protocol Networking {
     /// Author-only: replaces a comment's text and formatting (issue #462). Like
     /// `editPost`, a rejected edit throws and leaves the original in place.
     func editComment(sessionManagementToken: String, postIdentifier: String, commentThreadIdentifier: String, commentIdentifier: String, commentText: String, formatting: [CommentFormatSpan]?) async throws -> Data
+
+    /// Author-only: changes who may see an existing comment (issue #650).
+    func setCommentAudience(sessionManagementToken: String, postIdentifier: String, commentThreadIdentifier: String, commentIdentifier: String, audience: String) async throws -> Data
 
     /// Reports a comment for a specific reason.
     func reportComment(sessionManagementToken: String, postIdentifier: String, commentThreadIdentifier: String, commentIdentifier: String, reason: String) async throws -> Data

@@ -29,7 +29,7 @@ from django.conf import settings
 from .constants import (
     DEVICE_PLATFORM_IOS, DEVICE_PLATFORM_ANDROID, DEVICE_PLATFORM_WEB,
     PUSH_TYPE_POST_REJECTED, PUSH_TYPE_NEW_POST, PUSH_TYPE_NEW_COMMENT, PUSH_TYPE_NEW_LIKE,
-    PUSH_TYPE_FOLLOW_REQUEST, PUSH_TYPE_NEW_FOLLOWER, PUSH_TYPE_FOLLOW_ACCEPTED,
+    PUSH_TYPE_NEW_MENTION, PUSH_TYPE_FOLLOW_REQUEST, PUSH_TYPE_NEW_FOLLOWER, PUSH_TYPE_FOLLOW_ACCEPTED,
     PUSH_TYPE_PARENTS,
 )
 from .models import DeviceToken, NotificationPreference
@@ -59,7 +59,7 @@ _FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 ANDROID_CHANNEL_POST_MODERATION = "post_moderation"
 ANDROID_CHANNEL_ACTIVITY = "activity"
 _ACTIVITY_PUSH_TYPES = frozenset({
-    PUSH_TYPE_NEW_POST, PUSH_TYPE_NEW_COMMENT, PUSH_TYPE_NEW_LIKE,
+    PUSH_TYPE_NEW_POST, PUSH_TYPE_NEW_COMMENT, PUSH_TYPE_NEW_LIKE, PUSH_TYPE_NEW_MENTION,
     PUSH_TYPE_FOLLOW_REQUEST, PUSH_TYPE_NEW_FOLLOWER, PUSH_TYPE_FOLLOW_ACCEPTED,
 })
 
@@ -120,10 +120,10 @@ def _preview(text):
 
 def build_activity_payload(kind, post, title, body_text):
     """Build the push payload for social activity on a post (issue #444): a new
-    post from someone the recipient follows, or a comment, reply or like.
+    post from someone the recipient follows, or a comment, reply, mention or like.
 
     ``kind`` is the data ``type`` the clients branch on (new_post / new_comment
-    / new_like); every kind deep-links to ``post`` the same way a rejection
+    / new_mention / new_like); every kind deep-links to ``post`` the same way a rejection
     does. As with build_rejection_payload, every data value is a string.
     """
     post_id = str(post.post_identifier)

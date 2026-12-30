@@ -488,6 +488,11 @@
   gap: 1.25rem;
 }
 
+/* It takes the focus itself when none of its controls does. */
+.modal:focus {
+  outline: none;
+}
+
 /* A body made of several paragraphs (the Google sign-up consent dialog on the
    login page) scrolls as one block rather than each paragraph shrinking into
    its own little scroll box. */

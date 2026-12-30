@@ -126,7 +126,7 @@ final class PushNotifications: NSObject, UNUserNotificationCenterDelegate {
 
 // The machine-readable `type`s on a push's data map that carry a post to open,
 // mirroring the backend's PUSH_TYPE_* kinds (user_system/constants.py).
-private let POST_PUSH_TYPES: Set<String> = ["post_rejected", "new_post", "new_comment", "new_like"]
+private let POST_PUSH_TYPES: Set<String> = ["post_rejected", "new_post", "new_comment", "new_mention", "new_like"]
 // Follow kinds (#604), which carry a `username` instead of a post.
 private let FOLLOW_REQUEST_PUSH_TYPE = "follow_request"
 private let PROFILE_PUSH_TYPES: Set<String> = ["new_follower", "follow_accepted"]

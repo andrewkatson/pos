@@ -267,6 +267,8 @@ test('greets the new member with their join number, then navigates to check-emai
   expect(sessionStorageMock.removeItem).toHaveBeenCalledWith('session_token')
   expect(localStorageMock.removeItem).toHaveBeenCalledWith('series_identifier')
   expect(localStorageMock.removeItem).toHaveBeenCalledWith('login_cookie_token')
+  // Remembered for their first visit to /home, after verifying (issue #589).
+  expect(localStorageMock.setItem).toHaveBeenCalledWith('tutorial_pending:uuid-abc', '1')
 
   await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
   expect(await screen.findByText('Check Email')).toBeInTheDocument()
@@ -400,6 +402,24 @@ test('a Google sign-up goes straight into the app, not to the check-email page',
   // The session is kept, unlike the password path which clears it pending
   // email verification.
   expect(sessionStorageMock.setItem).toHaveBeenCalledWith('session_token', 'google-token')
+  // A brand-new member is offered the opening tutorial (issue #589).
+  expect(localStorageMock.setItem).toHaveBeenCalledWith('tutorial_pending:u1', '1')
+})
+
+test('an existing member who uses the Google sign-up button is not offered the tutorial', async () => {
+  mockLoginWithGoogle.mockResolvedValueOnce({
+    session_management_token: 'google-token',
+    user_id: 'u1',
+    username: 'hopefulperson',
+    created_account: false,
+  })
+  renderRegisterPage()
+
+  await userEvent.click(screen.getByRole('button', { name: 'Sign up with Google' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Ok' }))
+  await screen.findByRole('button', { name: 'Continue' })
+
+  expect(localStorageMock.setItem).not.toHaveBeenCalledWith('tutorial_pending:u1', '1')
 })
 
 test('the policy accepted during a Google sign-up satisfies the re-accept gate', async () => {

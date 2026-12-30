@@ -34,9 +34,14 @@ struct NewPostView: View {
     // pass of the Form's row sizing far more expensive (issue #549).
     @State private var selectedImage: UIImage?
     @State private var caption = ""
+    @FocusState private var isCaptionFocused: Bool
     @State private var selectedAudience: PostAudience = .public
     // Turn off commenting from the moment the post is created (issue #492).
     @State private var commentsDisabled = false
+    // Keep the photo as it is instead of compressing it (issue #651). The option
+    // is offered only once the member's allowance is known.
+    @State private var keepUncompressed = false
+    @State private var uncompressedQuota: UncompressedQuota?
     // Whole-caption font + whole-tile background color keys (issue #318).
     @State private var captionFont = "default"
     @State private var backgroundColor = "default"
@@ -86,7 +91,7 @@ struct NewPostView: View {
             Form {
                 Section(header: Text("New Post Details")) {
                     // Text vs. image post (issue #520): the same segmented
-                    // control as the feed's For You / Following switch.
+                    // control as the feed's For You / Keep Up With switch.
                     Picker("Post Type", selection: $postType) {
                         ForEach(PostType.allCases) { type in
                             Text(type.rawValue).tag(type).accessibilityIdentifier(type.rawValue)
@@ -101,6 +106,7 @@ struct NewPostView: View {
                     // Only an image post has a photo picker (issue #520).
                     if isImagePost {
                         photoControls
+                        uncompressedToggle
                     }
 
                     // TextEditor has no built-in placeholder, so overlay one that
@@ -113,7 +119,10 @@ struct NewPostView: View {
                                 .padding(.leading, 5)
                                 .allowsHitTesting(false)
                         }
-                        TextEditor(text: $caption).frame(height: 100).accessibilityIdentifier("CaptionTextEditor")
+                        TextEditor(text: $caption)
+                            .frame(height: 100)
+                            .focused($isCaptionFocused)
+                            .accessibilityIdentifier("CaptionTextEditor")
                     }
                     CharacterCounter(text: caption, max: GVOAppConstants.maxCaptionLength)
 
@@ -239,6 +248,10 @@ struct NewPostView: View {
             .onChange(of: selectedImageData) {
                 selectedImage = selectedImageData.flatMap { UIImage(data: $0) }
             }
+            .task(id: postType) {
+                guard isImagePost else { return }
+                await loadUncompressedQuota()
+            }
             // Each tab has its own default for the formatting group: open for
             // text, collapsed behind "Advanced options" for image (issue #520).
             .onChange(of: postType) {
@@ -268,18 +281,25 @@ struct NewPostView: View {
         }
 
         // A prominent, full-width button reads as the primary call to action
-        // rather than looking like plain tappable text. The label is centered
-        // so it doesn't read as left-aligned text (issue #305).
+        // rather than looking like plain tappable text. Explicit titleAndIcon
+        // keeps Form's list-row LabelStyle from reserving a blank leading icon
+        // column that hides the symbol and pushes the text off center (#305, #664).
         let pickerLabel = Label(
             selectedImageData == nil ? "Select a Photo" : "Change Photo",
             systemImage: "photo.on.rectangle.angled"
         )
+        .labelStyle(.titleAndIcon)
         .font(.headline)
         .frame(maxWidth: .infinity, alignment: .center)
 
         if isUITesting() {
             // Testing mode: Use a regular button
             Button {
+                // Put the keyboard away, which the real picker doesn't do.
+                // Scrolling the form while the keyboard slides off sometimes
+                // freezes CI's simulator for good: this app, SpringBoard and
+                // the screen all stop together (issue #570).
+                isCaptionFocused = false
                 // Load a test image
                 if let testImage = UIImage(systemName: "photo.fill"),
                    let imageData = testImage.jpegData(compressionQuality: 0.8) {
@@ -296,6 +316,9 @@ struct NewPostView: View {
             PhotosPicker(
                 selection: $selectedItem,
                 matching: .images,
+                // The file as it is in the library: an automatic conversion
+                // would change the photo we hash and may keep (issue #651).
+                preferredItemEncoding: .current,
                 photoLibrary: .shared()
             ) {
                 pickerLabel
@@ -303,6 +326,36 @@ struct NewPostView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .accessibilityIdentifier("SelectAPhotoPicker")
+        }
+    }
+
+    private var isUncompressed: Bool {
+        isImagePost && keepUncompressed && (uncompressedQuota?.remaining ?? 0) > 0
+    }
+
+    /// Offers to spend one of the member's uncompressed slots (issue #651).
+    @ViewBuilder
+    private var uncompressedToggle: some View {
+        if let quota = uncompressedQuota {
+            Toggle(isOn: Binding(get: { isUncompressed }, set: { keepUncompressed = $0 })) {
+                Text("Keep uncompressed")
+                Text(quota.remaining > 0
+                     ? "\(quota.used) of \(quota.limit) used. Location data is always removed."
+                     : "All \(quota.limit) used. Delete an uncompressed post to free one up.")
+            }
+            .disabled(isLoading || quota.remaining == 0)
+            .accessibilityIdentifier("KeepUncompressedToggle")
+        }
+    }
+
+    /// Without an answer the option just isn't shown; posting still works.
+    private func loadUncompressedQuota() async {
+        do {
+            guard let session = try keychainHelper.load(UserSession.self, from: GVOAppConstants.keychainService, account: "userSessionToken") else { return }
+            let data = try await api.getUncompressedQuota(sessionManagementToken: session.sessionToken)
+            uncompressedQuota = try JSONDecoder().decode(UncompressedQuota.self, from: data)
+        } catch {
+            uncompressedQuota = nil
         }
     }
 
@@ -365,9 +418,23 @@ struct NewPostView: View {
                 // for a text post, so the upload is skipped entirely and a
                 // text-only post is created (#307).
                 var imageURLString: String? = nil
+                var imageSHA256: String? = nil
+                let uncompressed = isUncompressed
                 if let imageData = photoData {
                     var uploadedURLString = "https://picsum.photos/400/400"
                     if !isTesting() {
+                        // Checked before asking for an upload URL, so a photo
+                        // that is too large never uses one up.
+                        var original: Data?
+                        if uncompressed, let maxBytes = uncompressedQuota?.maxBytes {
+                            let prepared = try await OriginalPhoto.prepare(imageData, maxBytes: maxBytes)
+                            original = prepared.jpeg
+                            imageSHA256 = prepared.sha256
+                        } else {
+                            // The hash only helps a future re-upload, so never
+                            // lose a post over it.
+                            imageSHA256 = try? await OriginalPhoto.prepare(imageData).sha256
+                        }
                         let uploadUrlData = try await api.createUploadUrl(
                             sessionManagementToken: userSession.sessionToken
                         )
@@ -375,7 +442,11 @@ struct NewPostView: View {
                         guard let uploadURL = URL(string: uploadUrlResponse.uploadUrl) else {
                             throw ImageUploadError.invalidUploadURL
                         }
-                        try await s3Uploader.upload(data: imageData, to: uploadURL)
+                        if let original {
+                            try await s3Uploader.uploadOriginal(original, to: uploadURL)
+                        } else {
+                            try await s3Uploader.upload(data: imageData, to: uploadURL)
+                        }
                         uploadedURLString = uploadUrlResponse.imageUrl
                     }
                     imageURLString = uploadedURLString
@@ -390,7 +461,9 @@ struct NewPostView: View {
                     audience: selectedAudience.rawValue,
                     captionFont: captionFont,
                     backgroundColor: effectiveBackgroundColor,
-                    commentsDisabled: commentsDisabled
+                    commentsDisabled: commentsDisabled,
+                    uncompressed: uncompressed,
+                    imageSHA256: imageSHA256
                 )
 
                 // Reload the Profile tab's grid so the new post appears there
@@ -423,6 +496,7 @@ struct NewPostView: View {
                 isFormattingExpanded = true
                 caption = ""
                 commentsDisabled = false
+                keepUncompressed = false
                 captionFont = "default"
                 backgroundColor = "default"
                 selectedItem = nil

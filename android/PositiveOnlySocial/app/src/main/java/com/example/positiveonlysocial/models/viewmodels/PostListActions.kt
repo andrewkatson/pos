@@ -5,9 +5,13 @@ import com.example.positiveonlysocial.api.ApiErrors
 import com.example.positiveonlysocial.api.PositiveOnlySocialAPI
 import com.example.positiveonlysocial.data.model.EditPostRequest
 import com.example.positiveonlysocial.data.model.Post
+import com.example.positiveonlysocial.data.model.PostAudience
 import com.example.positiveonlysocial.data.model.ReportRequest
+import com.example.positiveonlysocial.data.model.SetAudienceRequest
 import com.example.positiveonlysocial.data.model.UserSession
+import com.example.positiveonlysocial.data.model.withPhotoOf
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import com.example.positiveonlysocial.util.AudienceSaves
 import com.example.positiveonlysocial.util.CaptionEdit
 import com.example.positiveonlysocial.util.PostEvents
 import com.example.positiveonlysocial.util.SessionEvents
@@ -102,6 +106,10 @@ class PostListActions(
     private val _postToEdit = MutableStateFlow<Post?>(null)
     val postToEdit: StateFlow<Post?> = _postToEdit.asStateFlow()
 
+    // The post the change-audience dialog is open for (issue #650).
+    private val _postToChangeAudience = MutableStateFlow<Post?>(null)
+    val postToChangeAudience: StateFlow<Post?> = _postToChangeAudience.asStateFlow()
+
     // The post whose "who liked this" dialog is showing (issue #478). Only ever
     // set for the signed-in user's own posts — the count is inert on everyone
     // else's, and the backend refuses them.
@@ -134,6 +142,20 @@ class PostListActions(
                 applyCommentsDisabled(postId, disabled)
             }
         }
+        // And the audience badge with a change made anywhere (issue #650).
+        scope.launch {
+            PostEvents.audienceChanges.collect { (postId, audience) ->
+                updatePost(postId) { it.copy(audience = audience) }
+            }
+        }
+        // And the photo with one swapped for the original on the post detail
+        // screen (issue #651).
+        scope.launch {
+            PostEvents.uncompressedPhotos.collect { swapped ->
+                swappedPhotos[swapped.postIdentifier] = swapped
+                reconcileSwappedPhotos()
+            }
+        }
         // And show a caption edited anywhere — this list included — in place
         // (issue #462), without refetching and reshuffling the list.
         scope.launch {
@@ -152,14 +174,31 @@ class PostListActions(
         // after it and replace the list with the old caption. Re-apply saved
         // edits to any row older than them whenever the list changes; a row at
         // least as new (a later edit made elsewhere, or a reload that already
-        // carries this one) wins.
+        // carries this one) wins. Likewise for a swapped photo.
         scope.launch {
-            posts.collect { reconcileCaptionEdits() }
+            posts.collect {
+                reconcileCaptionEdits()
+                reconcileSwappedPhotos()
+            }
         }
     }
 
     // Caption edits saved this session, keyed by post id (issue #462).
     private val captionEdits = mutableMapOf<String, CaptionEdit>()
+
+    // Posts whose photo was swapped for the original this session, by id (issue #651).
+    private val swappedPhotos = mutableMapOf<String, Post>()
+
+    /** A swap can't be undone, so a row that is still compressed was read before
+     * it. Any other row keeps its own photo URLs, which may be newer. */
+    private fun reconcileSwappedPhotos() {
+        val current = posts.value
+        val reconciled = current.map { post ->
+            val swapped = swappedPhotos[post.postIdentifier]
+            if (swapped != null && post.isUncompressed != true) post.withPhotoOf(swapped) else post
+        }
+        if (reconciled != current) posts.value = reconciled
+    }
 
     private fun reconcileCaptionEdits() {
         val current = posts.value
@@ -215,6 +254,42 @@ class PostListActions(
 
     fun setPostToEdit(post: Post?) {
         _postToEdit.value = post?.let { currentVersionOf(it) ?: it }
+    }
+
+    fun setPostToChangeAudience(post: Post?) {
+        _postToChangeAudience.value = post?.let { currentVersionOf(it) ?: it }
+    }
+
+    /**
+     * Changes who can see one of the user's own posts (issue #650). The badge
+     * changes only once the save succeeds — showing a narrower audience than the
+     * post really has would be the wrong way to be wrong — and the change is
+     * announced so every list showing the post updates.
+     */
+    fun setAudience(post: Post, audience: PostAudience) {
+        if (!isOwnPost(post)) return
+        scope.launch {
+            val queuedIn = AudienceSaves.currentSession()
+            val token = sessionToken() ?: return@launch
+            AudienceSaves.inOrder(
+                post.postIdentifier,
+                queuedIn,
+                onDropped = { _alertMessage.value = "This change wasn't sent because your session ended." }
+            ) {
+                try {
+                    val response = api.setPostAudience(token, post.postIdentifier, SetAudienceRequest(audience.value))
+                    val saved = response.body()
+                    if (response.isSuccessful && saved != null) {
+                        PostEvents.audienceChanged(post.postIdentifier, saved.audience)
+                    } else {
+                        _alertMessage.value = ApiErrors.messageFor(response, fallback = "Failed to change the audience. Please try again.")
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to change audience", e)
+                    _alertMessage.value = ApiErrors.messageFor(e, fallback = "Something went wrong. Please try again.")
+                }
+            }
+        }
     }
 
     /**
@@ -524,5 +599,6 @@ class PostListActions(
         if (_postToRetract.value?.postIdentifier == postIdentifier) _postToRetract.value = null
         if (_postToEdit.value?.postIdentifier == postIdentifier) _postToEdit.value = null
         if (_postToDelete.value?.postIdentifier == postIdentifier) _postToDelete.value = null
+        if (_postToChangeAudience.value?.postIdentifier == postIdentifier) _postToChangeAudience.value = null
     }
 }

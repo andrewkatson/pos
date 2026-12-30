@@ -8,6 +8,7 @@
 // The default base URL matches the native clients: iOS RealAPI.swift and
 // Android Constants.kt both target https://api.smiling.social/user_index/.
 
+import { dropWaitingSaves } from '../utils/audienceSaves'
 import type { PositiveOnlySocialAPI } from './PositiveOnlySocialAPI'
 import type {
   AuthResponse,
@@ -26,6 +27,7 @@ import type {
   AcceptPoliciesResponse,
   CreatePostResponse,
   CreateUploadUrlResponse,
+  UncompressedQuota,
   DisableTotpRequest,
   DisableTotpResponse,
   EditCommentResponse,
@@ -60,6 +62,8 @@ import type {
   RequestEmailChangeRequest,
   RequestEmailChangeResponse,
   ResetPasswordRequest,
+  ReplacePostImageResponse,
+  SetAudienceResponse,
   SetCommentsDisabledResponse,
   SetProfilePhotoRequest,
   SetProfilePhotoResponse,
@@ -312,6 +316,15 @@ export interface ApiClientOptions {
   fetchFn?: typeof fetch
 }
 
+/** How long an audience save may take. Later saves of the same item wait for it
+ * (see saveInOrder), so a stalled one can't be left to hang. */
+const AUDIENCE_TIMEOUT_MS = 30_000
+
+/** Shown when a save's answer never fully arrived: the server may have applied
+ * it regardless. */
+export const UNCONFIRMED_MESSAGE =
+  "We couldn't confirm that change. It may still go through, so please refresh to check."
+
 /**
  * Thrown by `loginWithRememberMe` when the session changed while its request
  * was in flight — a logout, or a newer sign-in — so the stale refresh is
@@ -348,6 +361,7 @@ export class ApiClient implements PositiveOnlySocialAPI {
   setToken(token: string | null): void {
     this.token = token
     this.sessionGeneration += 1
+    dropWaitingSaves()
   }
 
   getToken(): string | null {
@@ -379,7 +393,7 @@ export class ApiClient implements PositiveOnlySocialAPI {
   private async request<T>(
     method: 'GET' | 'POST',
     path: string,
-    options: { body?: unknown; auth?: boolean } = {},
+    options: { body?: unknown; auth?: boolean; timeoutMs?: number } = {},
   ): Promise<T> {
     const headers: Record<string, string> = {}
     if (options.body !== undefined) {
@@ -398,14 +412,24 @@ export class ApiClient implements PositiveOnlySocialAPI {
     const serializedBody =
       options.body !== undefined ? JSON.stringify(options.body) : undefined
 
-    let response: Response
+    // Covers reading the response body too.
+    const signal =
+      options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs)
+
+    let response: Response | undefined
+    let text: string
     try {
       response = await this.fetchFn(`${this.baseUrl}${path}`, {
         method,
         headers,
         body: serializedBody,
+        ...(signal && { signal }),
       })
+      text = await response.text()
     } catch {
+      // Timed out, or lost the connection partway through the answer: the
+      // server may have made the change.
+      if (signal && (signal.aborted || response)) throw new ApiError(0, UNCONFIRMED_MESSAGE)
       // fetch rejects (typically a TypeError) when the request never reached the
       // server — offline, DNS failure, connection refused. Surface plain copy
       // instead of a raw "Failed to fetch".
@@ -413,7 +437,6 @@ export class ApiClient implements PositiveOnlySocialAPI {
     }
 
     let payload: unknown = null
-    const text = await response.text()
     if (text) {
       try {
         payload = JSON.parse(text)
@@ -608,6 +631,10 @@ export class ApiClient implements PositiveOnlySocialAPI {
     return this.request<CreateUploadUrlResponse>('POST', '/posts/upload-url/', { auth: true })
   }
 
+  getUncompressedQuota(): Promise<UncompressedQuota> {
+    return this.request<UncompressedQuota>('GET', '/posts/uncompressed-quota/', { auth: true })
+  }
+
   createPost(body: CreatePostRequest): Promise<CreatePostResponse> {
     return this.request<CreatePostResponse>('POST', '/posts/create/', { auth: true, body })
   }
@@ -622,6 +649,25 @@ export class ApiClient implements PositiveOnlySocialAPI {
     return this.request<EditPostResponse>('POST', `/posts/${postIdentifier}/edit/`, {
       auth: true,
       body: { caption },
+    })
+  }
+
+  replacePostImage(
+    postIdentifier: string,
+    imageUrl: string,
+    imageSha256?: string,
+  ): Promise<ReplacePostImageResponse> {
+    return this.request<ReplacePostImageResponse>('POST', `/posts/${postIdentifier}/replace-image/`, {
+      auth: true,
+      body: { image_url: imageUrl, ...(imageSha256 && { image_sha256: imageSha256 }) },
+    })
+  }
+
+  setPostAudience(postIdentifier: string, audience: PostAudience): Promise<SetAudienceResponse> {
+    return this.request<SetAudienceResponse>('POST', `/posts/${postIdentifier}/audience/`, {
+      auth: true,
+      body: { audience },
+      timeoutMs: AUDIENCE_TIMEOUT_MS,
     })
   }
 
@@ -897,6 +943,19 @@ export class ApiClient implements PositiveOnlySocialAPI {
       'POST',
       `/posts/${postIdentifier}/threads/${commentThreadIdentifier}/comments/${commentIdentifier}/edit/`,
       { auth: true, body: { comment_text: commentText, ...formattingBody(formatting) } },
+    )
+  }
+
+  setCommentAudience(
+    postIdentifier: string,
+    commentThreadIdentifier: string,
+    commentIdentifier: string,
+    audience: PostAudience,
+  ): Promise<SetAudienceResponse> {
+    return this.request<SetAudienceResponse>(
+      'POST',
+      `/posts/${postIdentifier}/threads/${commentThreadIdentifier}/comments/${commentIdentifier}/audience/`,
+      { auth: true, body: { audience }, timeoutMs: AUDIENCE_TIMEOUT_MS },
     )
   }
 

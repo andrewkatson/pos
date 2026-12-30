@@ -25,7 +25,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.example.positiveonlysocial.data.model.TotpSetupResponse
-import com.example.positiveonlysocial.data.model.visibleNotificationRows
 import com.example.positiveonlysocial.data.model.InterestOption
 import com.example.positiveonlysocial.data.model.RejectedInterest
 import com.example.positiveonlysocial.ui.components.InterestPicker
@@ -64,7 +63,10 @@ fun SettingsScreen(
     authenticationManager: AuthenticationManager,
     // A Google-only account confirms an email change by signing in with Google
     // again (issue #594); injectable like LoginScreen's for previews and tests.
-    googleSignIn: GoogleSignInProviding = remember { GoogleSignInProvider() }
+    googleSignIn: GoogleSignInProviding = remember { GoogleSignInProvider() },
+    // Starts the opening tutorial again (issue #589). MainScreen runs it, since
+    // it walks through the other tabs.
+    onStartTutorial: () -> Unit = {}
 ) {
     PositiveOnlySocialTheme {
         val viewModel: SettingsViewModel = viewModel(
@@ -133,8 +135,6 @@ fun SettingsScreen(
         val isChangingPassword by viewModel.isChangingPassword.collectAsState()
         val passwordChangeMessage by viewModel.passwordChangeMessage.collectAsState()
         val currentUser by viewModel.currentUser.collectAsState()
-        val notificationPreferences by viewModel.notificationPreferences.collectAsState()
-        val savingPreferences by viewModel.savingPreferences.collectAsState()
         val isSavingPrivacy by viewModel.isSavingPrivacy.collectAsState()
 
         // Username and email change dialogs (issue #594).
@@ -273,8 +273,6 @@ fun SettingsScreen(
                 }
             )
         }
-        // Load the per-type push toggles (#342/#343) once, on mount.
-        LaunchedEffect(Unit) { viewModel.loadNotificationPreferences() }
 
         // Once the change succeeds, close the dialog and wipe the entered
         // passwords — they're sensitive and must not linger in composition state.
@@ -648,6 +646,12 @@ fun SettingsScreen(
 
             HorizontalDivider()
 
+            ListListItem(text = "Take the Tour") {
+                onStartTutorial()
+            }
+
+            HorizontalDivider()
+
             ListListItem(text = "Hidden Content & Appeals") {
                 navController.navigate(Screen.Appeals.route)
             }
@@ -656,6 +660,12 @@ fun SettingsScreen(
 
             ListListItem(text = "Blocked Users") {
                 navController.navigate(Screen.BlockedUsers.route)
+            }
+
+            HorizontalDivider()
+
+            ListListItem(text = "Notifications") {
+                navController.navigate(Screen.NotificationSettings.route)
             }
 
             HorizontalDivider()
@@ -701,38 +711,6 @@ fun SettingsScreen(
             }
 
             HorizontalDivider()
-
-            // Notifications section (#342/#343): one toggle per push type. Renders
-            // only once the backend has reported at least one type. Rows nest
-            // under their parent and hide while it is off (#444).
-            if (notificationPreferences.isNotEmpty()) {
-                Text(
-                    text = "Notifications",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(16.dp)
-                )
-                visibleNotificationRows(notificationPreferences).forEach { (pref, depth) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp + 16.dp * depth, end = 16.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(pref.label ?: pref.type.orEmpty())
-                        Switch(
-                            checked = pref.enabled ?: true,
-                            // Disabled while its save is in flight, so a rapid
-                            // re-toggle can't race (#342/#343).
-                            enabled = pref.type != null && pref.type !in savingPreferences,
-                            onCheckedChange = { checked ->
-                                pref.type?.let { viewModel.updateNotificationPreference(it, checked) }
-                            }
-                        )
-                    }
-                    HorizontalDivider()
-                }
-            }
 
             Text(
                 text = "Feed",

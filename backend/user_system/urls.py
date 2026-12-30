@@ -77,6 +77,9 @@ urlpatterns = [
     # POST /posts/upload-url/ (Token in header)
     path('posts/upload-url/', views.create_upload_url, name='create_upload_url'),
 
+    # GET /posts/uncompressed-quota/ (Token in header)
+    path('posts/uncompressed-quota/', views.get_uncompressed_quota, name='get_uncompressed_quota'),
+
     # POST /posts/create/ (Token in header)
     path('posts/create/', views.make_post, name='make_post'),
 
@@ -97,6 +100,15 @@ urlpatterns = [
     # POST /posts/<uuid:post_identifier>/edit/ (Token in header) — owner-only
     # caption edit, re-classified before it replaces anything (issue #462)
     path('posts/<uuid:post_identifier>/edit/', views.edit_post, name='edit_post'),
+
+    # POST /posts/<uuid:post_identifier>/replace-image/ (Token in header) —
+    # owner only, swaps the photo for the uncompressed original once it has been
+    # checked (issue #651)
+    path('posts/<uuid:post_identifier>/replace-image/', views.replace_post_image, name='replace_post_image'),
+
+    # POST /posts/<uuid:post_identifier>/audience/ (Token in header) — owner
+    # only, changes who may see the post (issue #650)
+    path('posts/<uuid:post_identifier>/audience/', views.set_post_audience, name='set_post_audience'),
 
     # POST /posts/<uuid:post_identifier>/report/ (Token in header)
     path('posts/<uuid:post_identifier>/report/', views.report_post, name='report_post'),
@@ -191,6 +203,12 @@ urlpatterns = [
     path(
         'posts/<uuid:post_identifier>/threads/<uuid:comment_thread_identifier>/comments/<uuid:comment_identifier>/edit/',
         views.edit_comment, name='edit_comment'),
+
+    # POST /.../comments/<uuid:comment_identifier>/audience/ (Token in header)
+    # — author only, changes who may see the comment (issue #650)
+    path(
+        'posts/<uuid:post_identifier>/threads/<uuid:comment_thread_identifier>/comments/<uuid:comment_identifier>/audience/',
+        views.set_comment_audience, name='set_comment_audience'),
 
     # POST /.../comments/<uuid:comment_identifier>/report/ (Token in header)
     path(

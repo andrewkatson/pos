@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -30,6 +31,7 @@ import com.example.positiveonlysocial.data.model.InterestVocabulary
 import com.example.positiveonlysocial.ui.components.InterestPicker
 import com.example.positiveonlysocial.ui.components.TermsOfServiceDialog
 import com.example.positiveonlysocial.ui.dismissKeyboardOnTap
+import com.example.positiveonlysocial.ui.main.TutorialStore
 import com.example.positiveonlysocial.ui.navigation.Screen
 import com.example.positiveonlysocial.ui.theme.PositiveOnlySocialTheme
 import kotlinx.coroutines.launch
@@ -61,6 +63,7 @@ fun RegisterScreen(
 
         val scope = rememberCoroutineScope()
         val focusManager = LocalFocusManager.current
+        val context = LocalContext.current
 
         // Load the preset bucket vocabulary (public endpoint). Best-effort: on
         // failure the picker shows no presets and freeform entry still works.
@@ -129,6 +132,9 @@ fun RegisterScreen(
                                     // new member with their join number, issue #198) and
                                     // have them log in after verifying.
                                     val membershipNumber = response.body()?.membershipNumber
+                                    // Offer the opening tutorial once they first
+                                    // reach Home (issue #589).
+                                    response.body()?.userId?.let { TutorialStore(context).markPending(it) }
                                     navController.navigate(Screen.CheckEmail.createRoute(email, membershipNumber)) {
                                         popUpTo(Screen.Welcome.route)
                                     }

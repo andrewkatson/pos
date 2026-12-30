@@ -45,6 +45,10 @@ returns the whole following feed, as before). Feed filtering is an exact-categor
 match — "show me my family" means just family — while post audience nests, since
 sharing with a wider circle should naturally include the closer ones.
 
+In the apps the followed feed is the Feed tab's **Keep Up With** segment. It is
+deliberately not called "Following", because *Following* is one of the groups
+you can filter it by (issue #652). It opens on **Everyone**.
+
 **Comments** carry the same mechanics (issue #445). A comment or reply is
 created with an optional `audience` (`comment_on_post` / `reply_to_comment_thread`
 accept it, defaulting to `public` so older clients are unaffected), scoped by the
@@ -60,6 +64,53 @@ shown comments to authors you labeled with exactly that category (the thread
 listing keeps only threads with a matching visible comment). Like the feed filter
 it is an exact-category match and naturally drops your own comments, since you do
 not follow yourself.
+
+### Changing the audience later (issue #650)
+
+The author of a post, comment or reply can change its audience after sharing it,
+from **Change audience** in that item's three-dots menu — the post's menu in any
+list and on the post-detail screen, and each comment's menu there. It opens a
+picker set to the current audience. The endpoints are
+`POST /posts/<post_identifier>/audience/` and
+`POST /posts/<post_identifier>/threads/<thread_identifier>/comments/<comment_identifier>/audience/`,
+each taking a required `audience` and returning the saved one. Unlike creation
+there is no default: a missing or unknown value is refused (`400`), so a
+malformed call can never widen something to public.
+
+- **Author-only.** Someone else's post or comment is answered exactly like a
+  missing one — including, for a comment, to the author of the post it is on,
+  who may delete it but not decide who sees it.
+- **It takes effect at once, both ways.** Every read applies the audience as it
+  is now, so narrowing removes the item from feeds, grids, saved lists and the
+  Top board for anyone no longer admitted, and stops the public link of a post
+  that is no longer public; widening does the reverse. As with a switch to
+  private, a post image URL already handed out, or a link preview cached for its
+  five minutes, stays usable until it expires.
+- **It is not an edit.** The content is unchanged, so nothing is re-classified,
+  the item is not marked "edited", and nobody is notified again. It is therefore
+  allowed whatever state the item is in: hidden content stays hidden whatever
+  its audience, and a comment's audience can change even when commenting on the
+  post is [turned off](navigation-and-post-actions.md#disabling--locking-comments-issue-492).
+- Changing a post's audience leaves its comments' own audiences alone, and
+  likes, saves and reports already made are kept.
+
+Clients change the badge only once the save succeeds, so it never claims a
+narrower audience than the item really has. A load sent before the save finished
+can still land after it with the old audience, so clients keep the saved one over
+such a load; one sent afterwards wins, as it may carry a later change made on
+another device.
+
+Within one running client (an app, or one browser tab), saves of the same item
+are sent one at a time, from whichever screen, and in the order they were made. A
+finished save updates every open screen showing the item, as the one that sent it
+may have closed since. A save still waiting when the session ends is dropped.
+Limits:
+
+- Devices and browser tabs don't share the queue: across them, the save the
+  server handles last wins, and the others show it on their next load.
+- A failed save leaves the badge at the last confirmed audience, with an error.
+- A save that times out may still have been applied, or be applied late, even
+  after the next one. The badge is right again after a reload.
 
 ## Private accounts (issue #96)
 

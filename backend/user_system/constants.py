@@ -138,11 +138,13 @@ MAX_DEVICE_TOKEN_LENGTH = 1024
 # Machine-readable "type" on a push payload's data dict so a client can branch
 # on why it was notified and deep-link accordingly. The post kinds carry a
 # post_identifier the client opens on tap: the rejected post, the new post, or
-# the post a comment or like landed on. The follow kinds below carry a username.
+# the post a comment, like or mention landed on. The follow kinds below carry a username.
 PUSH_TYPE_POST_REJECTED = "post_rejected"
 PUSH_TYPE_NEW_POST = "new_post"
 PUSH_TYPE_NEW_COMMENT = "new_comment"
 PUSH_TYPE_NEW_LIKE = "new_like"
+# Someone tagged the recipient with @username in a post or comment (issue #635).
+PUSH_TYPE_NEW_MENTION = "new_mention"
 # Follow activity (issue #604): a follow request to a private account, a new
 # follower of a public one, and a request's approval. These are about a person, not a post, so their data
 # map carries the actor's `username` instead of a post_identifier.
@@ -158,7 +160,7 @@ PUSH_TYPE_ALL = "all"
 # Who an interaction came from, from the recipient's side (issue #444): the
 # category the recipient gave the actor on their own follow edge, or "other"
 # when the recipient does not follow the actor at all. New posts only ever
-# reach followers, so they have no "other" source; comments, likes, follow
+# reach followers, so they have no "other" source; comments, mentions, likes, follow
 # requests and new followers can come from anyone (for the last two, "other" is
 # someone the recipient does not follow back). An accepted follow request always
 # leaves the recipient following the owner, so it has no "other" source either.
@@ -197,6 +199,7 @@ PUSH_TYPE_TREE = [
     (PUSH_TYPE_POST_REJECTED, "Post moderation", PUSH_TYPE_ALL),
     *_push_kind_rows(PUSH_TYPE_NEW_POST, "New posts", _FOLLOW_SOURCES),
     *_push_kind_rows(PUSH_TYPE_NEW_COMMENT, "Comments and replies", _ANY_SOURCE),
+    *_push_kind_rows(PUSH_TYPE_NEW_MENTION, "Mentions", _ANY_SOURCE),
     *_push_kind_rows(PUSH_TYPE_NEW_LIKE, "Likes", _ANY_SOURCE),
     *_push_kind_rows(PUSH_TYPE_NEW_FOLLOWER, "New followers", _ANY_SOURCE),
     *_push_kind_rows(PUSH_TYPE_FOLLOW_REQUEST, "Follow requests", _ANY_SOURCE),
@@ -418,6 +421,8 @@ class Params:
     enabled = "ENABLED"
     id_token = "ID_TOKEN"
     comments_disabled = "COMMENTS_DISABLED"
+    uncompressed = "UNCOMPRESSED"
+    image_sha256 = "IMAGE_SHA256"
 
 class Fields:
     is_adult = 'is_adult'
@@ -433,6 +438,18 @@ class Fields:
     # classification worker has computed it.
     image_blurhash = "image_blurhash"
     upload_url = "upload_url"
+    # Uncompressed post images (issue #651). `uncompressed` asks for one when
+    # posting; `is_uncompressed` marks one in every post payload.
+    uncompressed = "uncompressed"
+    is_uncompressed = "is_uncompressed"
+    image_sha256 = "image_sha256"
+    uncompressed_images_used = "uncompressed_images_used"
+    uncompressed_image_limit = "uncompressed_image_limit"
+    max_uncompressed_image_bytes = "max_uncompressed_image_bytes"
+    # On the post's own page, author only: the swap of its photo for the
+    # original that is being checked or didn't go through, else null.
+    image_replacement = "image_replacement"
+    message = "message"
     # A user's own profile photo (the approved, live one) and, for the owner,
     # the pending/rejected state of a photo still under async review.
     profile_image_url = "profile_image_url"
@@ -641,6 +658,22 @@ MAX_COMMENT_LENGTH = 500
 MAX_APPEAL_REASON_LENGTH = 1000
 MAX_BIO_LENGTH = 500
 
+# Uncompressed post images (issue #651). How many an account may hold at once
+# unless its own `uncompressed_image_limit` says otherwise, and how large one
+# may be. The pixel cap leaves room for a 48 MP phone photo while keeping what
+# the workers have to decode bounded.
+DEFAULT_UNCOMPRESSED_IMAGE_LIMIT = 25
+# Where swapping an existing post's photo for the original stands. There is no
+# "approved": the swap is then done and its record deleted.
+IMAGE_REPLACEMENT_PENDING = 'pending'
+IMAGE_REPLACEMENT_DIFFERENT = 'different_photo'
+IMAGE_REPLACEMENT_REJECTED = 'rejected'
+IMAGE_REPLACEMENT_FAILED = 'failed'
+MAX_UNCOMPRESSED_IMAGE_BYTES = 25 * 1024 * 1024
+MAX_UNCOMPRESSED_IMAGE_PIXELS = 50_000_000
+# What every client compresses an ordinary post image down to before uploading.
+MAX_COMPRESSED_IMAGE_BYTES = 10 * 1024 * 1024
+
 # Profile "mood" (issue #628): a short line — usually an emoji and a word —
 # shown next to the username on a profile and beside the author's name on
 # every post and comment, which is why the cap is so tight. A user either picks one of
@@ -673,6 +706,10 @@ MOOD_PRESETS = (
 # MAX_CAPTION_LENGTH, so this is a belt-and-suspenders bound on abuse.
 MAX_TAG_LENGTH = 100
 MAX_TAGS_PER_POST = 30
+
+# How many distinct @username mentions in one caption or comment notify someone
+# (issue #635); any after that are plain text.
+MAX_MENTIONS_PER_TEXT = 10
 
 # =============================================================================
 # POSITIVE INTEREST TAGS (issues #446 / #35)

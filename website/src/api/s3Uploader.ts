@@ -13,6 +13,7 @@
 // PUT from wherever the web app is served.
 
 import { apiClient } from './client'
+import { isJpeg, stripJpegMetadata } from '../utils/jpegMetadata'
 
 const MAX_SIZE_BYTES = 10 * 1024 * 1024 // 10 MB, matching the native uploaders.
 
@@ -27,7 +28,10 @@ const CONTENT_TYPE = 'image/jpeg'
  * @param file The image picked by the user.
  */
 export async function uploadImage(file: File): Promise<string> {
-  const body = await compressImage(file, MAX_SIZE_BYTES)
+  return putImage(await compressImage(file, MAX_SIZE_BYTES))
+}
+
+async function putImage(body: Blob): Promise<string> {
   const { upload_url, image_url } = await apiClient.createUploadUrl()
 
   const response = await fetch(upload_url, {
@@ -42,6 +46,75 @@ export async function uploadImage(file: File): Promise<string> {
   return image_url
 }
 
+export interface UploadedPostImage {
+  imageUrl: string
+  /** Hash of the original photo; absent if it could not be computed. */
+  imageSha256?: string
+}
+
+/**
+ * Uploads a post's photo, compressed like any other or, with
+ * `maxUncompressedBytes`, as the original (issue #651). Either way the
+ * original's hash comes back, so it can be recognized if uploaded later.
+ */
+export async function uploadPostImage(
+  file: File,
+  maxUncompressedBytes?: number,
+): Promise<UploadedPostImage> {
+  if (maxUncompressedBytes === undefined) {
+    // The hash only helps a future re-upload, so never lose a post over it.
+    const imageSha256 = await originalJpeg(file, Infinity)
+      .then(sha256Hex)
+      .catch(() => undefined)
+    return { imageUrl: await uploadImage(file), imageSha256 }
+  }
+
+  const original = await originalJpeg(file, maxUncompressedBytes)
+  if (original.size > maxUncompressedBytes) {
+    const limit = Math.floor(maxUncompressedBytes / (1024 * 1024))
+    throw new Error(`This photo is larger than ${limit} MB, the limit for uncompressed photos.`)
+  }
+  const imageSha256 = await sha256Hex(original)
+  return { imageUrl: await putImage(original), imageSha256 }
+}
+
+/**
+ * The photo as the author has it, minus metadata. A JPEG keeps its exact image
+ * data; any other format is converted at the best quality that fits
+ * `maxSizeBytes`, never dropping below what an ordinary upload starts at.
+ */
+async function originalJpeg(file: File, maxSizeBytes: number): Promise<Blob> {
+  const data = new Uint8Array(await file.arrayBuffer())
+  if (isJpeg(data)) {
+    return new Blob([stripJpegMetadata(data)], { type: CONTENT_TYPE })
+  }
+  const bitmap = await decodeImage(file)
+  try {
+    let blob = await encodeJpeg(bitmap, bitmap.width, bitmap.height, 1)
+    for (const quality of [0.95, 0.9]) {
+      if (blob.size <= maxSizeBytes) break
+      blob = await encodeJpeg(bitmap, bitmap.width, bitmap.height, quality)
+    }
+    return blob
+  } finally {
+    bitmap.close()
+  }
+}
+
+/** Browsers differ in what they can read: most can't open HEIC, for one. */
+async function decodeImage(file: File): Promise<ImageBitmap> {
+  try {
+    return await createImageBitmap(file)
+  } catch {
+    throw new Error('This browser can’t open that photo. Try a JPEG or PNG version of it.')
+  }
+}
+
+async function sha256Hex(blob: Blob): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
 /**
  * Re-encodes the image as JPEG and, if it exceeds `maxSizeBytes`, iteratively
  * lowers quality and then downscales until it fits — the same strategy the
@@ -50,10 +123,10 @@ export async function uploadImage(file: File): Promise<string> {
  * Re-encoding through a canvas also strips the photo's metadata: the output
  * blob carries no EXIF, so the camera's GPS coordinates never reach the source
  * bucket (issue #346). Do not add a fast path that uploads the original file
- * untouched — that would leak that metadata.
+ * untouched — that would leak that metadata. (`originalJpeg` strips it instead.)
  */
 async function compressImage(file: File, maxSizeBytes: number): Promise<Blob> {
-  const bitmap = await createImageBitmap(file)
+  const bitmap = await decodeImage(file)
   try {
     let width = bitmap.width
     let height = bitmap.height

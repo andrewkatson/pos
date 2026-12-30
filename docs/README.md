@@ -39,7 +39,7 @@ changes.
 
 ## Accounts and sign-in
 
-- [Accounts](accounts.md) — account settings, usernames, changing the username
+- [Accounts](accounts.md) — account settings, the opening tutorial, usernames, changing the username
   or email, membership numbers, account deletion, the terms of service, the
   privacy-policy re-accept prompt, and the public support page.
 - [Authentication](authentication.md) — Google sign-in, email verification,
@@ -47,14 +47,14 @@ changes.
 - [Google sign-in setup](google-sign-in-setup.md) — wiring the OAuth client
   IDs for each surface.
 - [Push notifications](push-notifications.md) — device tokens, the
-  preference tree, which activity (new posts, comments, likes, follow requests,
+  preference tree, which activity (new posts, comments, mentions, likes, follow requests,
   their approval and new followers) notifies whom,
   APNs/FCM delivery, and the required secrets.
 
 ## Infrastructure and operations
 
 - [Images](images.md) — S3 buckets, CloudFront-signed URLs, BlurHash
-  placeholders, metadata stripping, and orphan cleanup.
+  placeholders, uncompressed photos, metadata stripping, and orphan cleanup.
 - [Deploying and restarting services](deployment.md) — systemd units, queue
   vs. eager mode, gunicorn keepalive tuning, and backend log rotation.
 

@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.espresso.Espresso
 import com.example.positiveonlysocial.di.DependencyProvider
 import com.example.positiveonlysocial.fcm.PushNavigator
+import com.example.positiveonlysocial.ui.main.TUTORIAL_STEPS
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -146,7 +147,7 @@ class PositiveOnlySocialIntegrationTests {
 
     private fun assertOnFeedView() {
         composeTestRule.onNodeWithText("For You").assertExists()
-        composeTestRule.onNodeWithText("Following").assertExists()
+        composeTestRule.onNodeWithText("Keep Up With").assertExists()
     }
 
     private fun assertOnPostDetailView() {
@@ -170,6 +171,15 @@ class PositiveOnlySocialIntegrationTests {
         composeTestRule.onNodeWithText("Check Your Email").assertExists()
         composeTestRule.onNodeWithText("Resend Verification Email").assertExists()
         composeTestRule.onNodeWithText("Go to Login").assertExists()
+    }
+
+    /** Turns down the opening tutorial a brand-new member is offered (issue #589). */
+    private fun declineTutorial() {
+        composeTestRule.waitUntil(timeoutMillis = 10_000) {
+            composeTestRule.onAllNodesWithText("Take a quick tour?").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("Not Now").performClick()
+        composeTestRule.onNodeWithText("Take a quick tour?").assertDoesNotExist()
     }
 
     private fun registerUser(username: String, password: String) {
@@ -205,6 +215,7 @@ class PositiveOnlySocialIntegrationTests {
         composeTestRule.onNodeWithText("Login").performClick()
 
         acceptPrivacyPolicyUpdate()
+        declineTutorial()
         assertOnHomeView()
     }
 
@@ -291,6 +302,23 @@ class PositiveOnlySocialIntegrationTests {
         }
 
     // MARK: Tests
+
+    /** Declining the offer isn't final: the tour can be taken from Settings (#589). */
+    @Test
+    fun testTutorialFromSettingsWalksEveryTab() {
+        registerUser(testUsername, strongPassword)
+        composeTestRule.onNodeWithText("Settings").performClick()
+        composeTestRule.onNodeWithText("Take the Tour").performScrollTo().performClick()
+
+        TUTORIAL_STEPS.forEachIndexed { index, step ->
+            composeTestRule.onNodeWithText(step.title, substring = true).assertExists()
+            composeTestRule.onNodeWithText(if (index == TUTORIAL_STEPS.lastIndex) "Done" else "Next").performClick()
+        }
+
+        composeTestRule.onNodeWithText("Done").assertDoesNotExist()
+        // It finishes back on the Profile tab.
+        composeTestRule.onNodeWithText("Followers").assertExists()
+    }
 
     @Test
     fun testDeleteAccount() {
@@ -650,13 +678,13 @@ class PositiveOnlySocialIntegrationTests {
         composeTestRule.onNode(hasText("Follow") and hasClickAction()).performClick()
         composeTestRule.onNode(hasText("Following") and hasClickAction()).assertExists()
 
-        // Back to Home, then open the Following feed.
+        // Back to Home, then open the Keep Up With feed.
         Espresso.pressBack()
         composeTestRule.onNodeWithText("Feed").performClick()
         assertOnFeedView()
-        composeTestRule.onNodeWithText("Following").performClick()
+        composeTestRule.onNodeWithText("Keep Up With").performClick()
 
-        // Tap the first post in the Following feed -> post detail.
+        // Tap the first post in the Keep Up With feed -> post detail.
         composeTestRule.waitUntil(timeoutMillis = 5000) {
             composeTestRule.onAllNodesWithContentDescription("Post Image").fetchSemanticsNodes().isNotEmpty()
         }

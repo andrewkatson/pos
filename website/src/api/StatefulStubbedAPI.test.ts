@@ -1621,6 +1621,37 @@ test('editPost replaces the caption and stamps edited_time, but refuses negative
   expect((await api.getPostDetails(post_identifier)).caption).toBe('sunny day #beach')
 })
 
+test('audience changes are author-only and apply to listings at once (#650)', async () => {
+  const api = new StatefulStubbedAPI()
+  await register(api, 'ada')
+  const { post_identifier } = await api.createPost({ caption: 'sunny day' })
+  const { comment_thread_identifier, comment_identifier } = await api.commentOnPost(
+    post_identifier,
+    'lovely',
+  )
+
+  await api.setCommentAudience(
+    post_identifier,
+    comment_thread_identifier,
+    comment_identifier,
+    'friends',
+  )
+  const [listed] = await api.getCommentsForThread(comment_thread_identifier, 0)
+  expect(listed.audience).toBe('friends')
+
+  await register(api, 'bob')
+  expect(await api.getCommentsForThread(comment_thread_identifier, 0)).toEqual([])
+  await expect(api.setPostAudience(post_identifier, 'family')).rejects.toBeInstanceOf(ApiError)
+  await expect(
+    api.setCommentAudience(
+      post_identifier,
+      comment_thread_identifier,
+      comment_identifier,
+      'public',
+    ),
+  ).rejects.toBeInstanceOf(ApiError)
+})
+
 test('editComment is author-only and keeps the original on a rejection (#462)', async () => {
   const api = new StatefulStubbedAPI()
   await register(api, 'ada')
@@ -1770,4 +1801,20 @@ describe('setMood (#628)', () => {
     expect((await api.setMood({ mood: '   ' })).mood).toBe('')
     expect((await api.getProfile('moody')).mood).toBe('')
   })
+})
+
+test('an original replaces the photo of your own post and uses a slot (#651)', async () => {
+  const api = new StatefulStubbedAPI()
+  await register(api, 'ada')
+  const { post_identifier } = await api.createPost({ caption: 'sunny', image_url: 'http://img/old.jpg' })
+
+  expect(await api.replacePostImage(post_identifier, 'http://img/new.jpg')).toEqual({ image_replacement: null })
+  const details = await api.getPostDetails(post_identifier)
+  expect(details).toMatchObject({ image_url: 'http://img/new.jpg', is_uncompressed: true, image_replacement: null })
+  expect((await api.getUncompressedQuota()).uncompressed_images_used).toBe(1)
+  await expect(api.replacePostImage(post_identifier, 'http://img/x.jpg')).rejects.toThrow(/already uncompressed/)
+
+  await register(api, 'bob')
+  expect(await api.getPostDetails(post_identifier)).not.toHaveProperty('image_replacement')
+  await expect(api.replacePostImage(post_identifier, 'http://img/x.jpg')).rejects.toBeInstanceOf(ApiError)
 })

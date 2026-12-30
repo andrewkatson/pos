@@ -33,6 +33,8 @@ from .classifiers.classifier_utils import get_available_apis
 from .classifiers.prefilter import prefilter_text
 from .constants import Patterns, Params, POST_BATCH_SIZE, \
     MAX_CAPTION_LENGTH, MAX_COMMENT_LENGTH, MAX_BIO_LENGTH, MAX_MOOD_LENGTH, MOOD_PRESETS, \
+    MAX_UNCOMPRESSED_IMAGE_BYTES, \
+    IMAGE_REPLACEMENT_PENDING, IMAGE_REPLACEMENT_DIFFERENT, IMAGE_REPLACEMENT_REJECTED, \
     COMMENT_BATCH_SIZE, Fields, COMMENT_THREAD_BATCH_SIZE, LIKE_BATCH_SIZE, FOLLOW_REQUEST_BATCH_SIZE, \
     VERIFY_RESET_MAX_ATTEMPTS, VERIFY_RESET_LOCKOUT_MINUTES, \
     ACCOUNT_BANNED, EMAIL_NOT_VERIFIED, EMAIL_VERIFICATION_TOKEN_HOURS, BAN_TYPE_OUTRIGHT, \
@@ -67,13 +69,16 @@ from .input_validator import is_valid_pattern
 from .models import LoginCookie, Session, Post, CommentThread, PositiveOnlySocialUser, Comment, CommentLike, \
     PostLike, SavedPost, UserBlock, UserBan, UserFollow, KnownDevice, Appeal, TwoFactorChallenge, RecoveryCode, \
     InterestCategory, UserFreeformInterest, DeviceToken, NotificationPreference, FollowRequest, AccountReport, \
-    UsernameHold
+    UsernameHold, PostImageReplacement
 from .utils import convert_to_bool, generate_login_cookie_token, generate_management_token, generate_series_identifier, \
     get_queryset_batch
 from .cloudfront import sign_compressed_url, sign_original_url
 from .s3 import delete_image, generate_presigned_upload, image_url_to_key, is_source_bucket_url, \
     strip_query_and_fragment
 from .tags import set_post_tags
+from .uncompressed_images import UncompressedImageError, has_free_slot, \
+    is_valid_sha256, photo_can_be_replaced, store_compressed_upload, store_verified_upload, \
+    uncompressed_images_used
 from .visibility import audience_admits, can_view_post, in_same_age_band, privacy_admits, \
     searchable_users, searchable_users_q, \
     visible_comment_threads, visible_comments, visible_posts, PUBLIC_VIEWER
@@ -312,6 +317,15 @@ def _normalize_audience(data):
     if raw_audience in POST_AUDIENCES:
         return raw_audience, True
     return POST_AUDIENCE_PUBLIC, False
+
+
+def _required_audience(request):
+    """The audience a set_*_audience call asks for (issue #650), or None when it
+    is missing or unknown. Unlike _normalize_audience there is no default: a
+    malformed call must never widen existing content to public."""
+    data = _get_json_body(request)
+    audience = data.get(Fields.audience) if isinstance(data, dict) else None
+    return audience if isinstance(audience, str) and audience in POST_AUDIENCES else None
 
 
 def _utf16_length(text):
@@ -1585,7 +1599,13 @@ def delete_user(request):
         user_to_delete = request.user
         user_id = user_to_delete.id
         logout(request)  # Log out of Django session first
-        user_to_delete.delete()  # This will cascade and delete sessions, posts, etc.
+        with transaction.atomic():
+            # The posts, then their author, before anything the delete cascades
+            # to: the order a photo swap locks them in. The posts with no_key, as
+            # a like or save holds the author's lock while it refers to the post.
+            list(user_to_delete.post_set.select_for_update(no_key=True).order_by('pk').values_list('pk', flat=True))
+            get_user_model().objects.select_for_update().filter(pk=user_id).first()
+            user_to_delete.delete()  # This will cascade and delete sessions, posts, etc.
         logger.info(f"User deleted successfully: user_id: {user_id}")
         return log_and_return_json("delete_user", {'message': 'User deleted successfully'})
     except Exception as e:
@@ -2632,6 +2652,20 @@ def create_upload_url(request):
     })
 
 
+@api_login_required
+@ratelimit(key='user', rate='60/m', block=True)
+@require_GET
+def get_uncompressed_quota(request):
+    """How many uncompressed image slots the caller holds and may hold, and how
+    large one may be (issue #651)."""
+    logger.info("Endpoint get_uncompressed_quota invoked by IP or User")
+    return log_and_return_json("get_uncompressed_quota", {
+        Fields.uncompressed_images_used: uncompressed_images_used(request.user),
+        Fields.uncompressed_image_limit: request.user.uncompressed_image_limit,
+        Fields.max_uncompressed_image_bytes: MAX_UNCOMPRESSED_IMAGE_BYTES,
+    })
+
+
 def _is_valid_caption(caption):
     """Whether `caption` passes the character rules a post caption must meet,
     on create and on edit alike. Length is checked separately so it can carry
@@ -2683,6 +2717,25 @@ def _rejected_edit_response(view_name, what, text_result):
     }, status=400)
 
 
+def _uncompressed_limit_response(user):
+    return log_and_return_json("make_post", {
+        'error': f"{_uncompressed_limit_message(user)} "
+                 "Delete one to free it up, or share this photo compressed."}, status=400)
+
+
+def _uncompressed_limit_message(user):
+    return f"You are already using all {user.uncompressed_image_limit} of your uncompressed photos."
+
+
+def _is_own_upload_url(image_url, user):
+    """Whether `image_url` is an object in our own bucket under this user's
+    prefix (clients upload to `{user_id}/...`). Anything else would let the
+    classifier fetch and the URL signing run on objects we do not own."""
+    return (is_valid_pattern(image_url, Patterns.image_url)
+            and is_source_bucket_url(image_url)
+            and image_url_to_key(image_url).startswith(f"{user.id}/"))
+
+
 @csrf_exempt
 @api_login_required
 @ratelimit(key='user', rate='10/h', block=True)
@@ -2724,16 +2777,7 @@ def make_post(request):
     invalid_fields.extend(style_invalid)
 
     if image_url:
-        if not is_valid_pattern(image_url, Patterns.image_url):
-            invalid_fields.append(Params.image)
-        # The URL must target our own images bucket, not an attacker-controlled
-        # S3 host — otherwise the classifier fetch and the CloudFront/compressed
-        # URL minting below would run against objects we do not own (an
-        # SSRF-ish gap).
-        elif not is_source_bucket_url(image_url):
-            invalid_fields.append(Params.image)
-        # The key must be scoped to this user (clients upload to `{user_id}/...`).
-        elif not image_url_to_key(image_url).startswith(f"{request.user.id}/"):
+        if not _is_own_upload_url(image_url, request.user):
             invalid_fields.append(Params.image)
     if not _is_valid_caption(caption):
         invalid_fields.append(Params.caption)
@@ -2754,6 +2798,18 @@ def make_post(request):
     else:
         comments_disabled = False
         invalid_fields.append(Params.comments_disabled)
+
+    # Whether the uploaded photo is an uncompressed original (issue #651), and
+    # the hash of that original. Both are absent from older clients, and neither
+    # means anything without an image.
+    uncompressed = data.get(Fields.uncompressed)
+    if uncompressed is None:
+        uncompressed = False
+    elif not isinstance(uncompressed, bool) or (uncompressed and image_url is None):
+        invalid_fields.append(Params.uncompressed)
+    image_sha256 = data.get(Fields.image_sha256)
+    if image_sha256 is not None and (image_url is None or not is_valid_sha256(image_sha256)):
+        invalid_fields.append(Params.image_sha256)
 
     if len(invalid_fields) > 0:
         logger.warning(f"Make post failed: Invalid fields {invalid_fields} for user_id: {request.user.id}")
@@ -2780,16 +2836,37 @@ def make_post(request):
             Fields.status: POST_STATUS_REJECTED_FINAL,
         }, status=400)
 
+    # Checked again under a lock below; this just avoids fetching a large image
+    # for someone who plainly has no slot for it.
+    if uncompressed and not has_free_slot(request.user):
+        return _uncompressed_limit_response(request.user)
+    # From here on the post uses a copy only the backend can write, so what is
+    # classified below is what gets shown.
+    try:
+        if uncompressed:
+            image_url, image_sha256 = store_verified_upload(image_url, image_sha256)
+        elif image_url:
+            image_url = store_compressed_upload(image_url)
+    except UncompressedImageError as e:
+        return log_and_return_json("make_post", {'error': str(e)}, status=e.status)
+
     # Create the post hidden in the pending state and hand classification to
     # the worker. visible_posts() already shows authors their own hidden posts
     # while hiding them from everyone else, so a pending post is visible only
     # to its author with no extra wiring; the worker later flips it to visible,
     # or to hidden + appealable, or to a final-rejection tombstone.
-    new_post = request.user.post_set.create(
-        image_url=image_url, caption=caption,
-        caption_font=caption_font, background_color=background_color,
-        audience=audience, comments_disabled=comments_disabled,
-        hidden=True, hidden_reason=HIDDEN_REASON_PENDING_CLASSIFICATION)
+    with transaction.atomic():
+        if uncompressed:
+            # Two posts sent at once must not both take the last slot.
+            author = get_user_model().objects.select_for_update(no_key=True).get(pk=request.user.pk)
+            if not has_free_slot(author):
+                return _uncompressed_limit_response(author)
+        new_post = request.user.post_set.create(
+            image_url=image_url, caption=caption,
+            is_uncompressed=uncompressed, image_sha256=image_sha256,
+            caption_font=caption_font, background_color=background_color,
+            audience=audience, comments_disabled=comments_disabled,
+            hidden=True, hidden_reason=HIDDEN_REASON_PENDING_CLASSIFICATION)
     # Harvest #hashtags now (issue #379). Tagging a pending post is safe: the
     # post stays author-only until classification clears it, and visible_posts
     # keeps a hidden/rejected post out of everyone else's tag feed regardless.
@@ -2822,12 +2899,18 @@ def delete_post(request, post_identifier):
         return log_and_return_json("delete_post", {'error': f"Invalid fields {Fields.post_identifier}"}, status=400)
 
     try:
-        post = request.user.post_set.get(post_identifier=post_identifier)
-        image_url = post.image_url
-        post.delete()
+        with transaction.atomic():
+            # The post before anything the delete cascades to, the order a photo
+            # swap and report reviews lock them in.
+            post = request.user.post_set.select_for_update().get(post_identifier=post_identifier)
+            image_url = post.image_url
+            replacement = PostImageReplacement.objects.filter(post=post).first()
+            post.delete()
         # Remove the backing image from both buckets so deleting a post does not
-        # orphan its S3 objects.
+        # orphan its S3 objects, and any original waiting to replace it.
         delete_image(image_url)
+        if replacement is not None and replacement.image_url:
+            delete_image(replacement.image_url)
         logger.info(f"Post deleted successfully: post_id: {post_identifier} by user_id: {request.user.id}")
         return log_and_return_json("delete_post", {'message': 'Post deleted'})
     except Post.DoesNotExist:
@@ -2881,6 +2964,130 @@ def unlock_comments(request, post_identifier):
     post.save(update_fields=['comments_disabled'])
     logger.info(f"Comments unlocked: post_id: {post_identifier} by user_id: {request.user.id}")
     return log_and_return_json("unlock_comments", {Fields.comments_disabled: False})
+
+
+@csrf_exempt
+@api_login_required
+@ratelimit(key='user', rate='30/h', block=True)
+@require_POST
+def set_post_audience(request, post_identifier):
+    """Owner-only: change who may see an existing post (issue #650).
+
+    Only the audience is written: the content is unchanged, so nothing is
+    re-classified and the post is not marked edited. It is allowed whatever
+    state the post is in, since the audience only ever narrows what moderation
+    already lets through (visibility.visible_posts requires both)."""
+    logger.info("Endpoint set_post_audience invoked by IP or User")
+    if not is_valid_pattern(post_identifier, Patterns.uuid4):
+        return log_and_return_json("set_post_audience", {'error': "Invalid post identifier"}, status=400)
+    audience = _required_audience(request)
+    if audience is None:
+        return log_and_return_json("set_post_audience", {'error': f"Invalid fields {[Fields.audience]}"}, status=400)
+
+    if not request.user.post_set.filter(post_identifier=post_identifier).update(audience=audience):
+        logger.warning(f"Set post audience failed: Post {post_identifier} not found for user_id: {request.user.id}")
+        return log_and_return_json("set_post_audience", {'error': "No post with that identifier by that user"}, status=400)
+
+    logger.info(f"Post audience changed: post_id: {post_identifier} by user_id: {request.user.id}")
+    return log_and_return_json("set_post_audience", {Fields.audience: audience})
+
+
+def _image_replacement_state(post):
+    """What to tell the author about swapping this post's photo for the
+    original (issue #651): `{status, message}`, or None when there is nothing
+    to say, including once it has succeeded."""
+    replacement = getattr(post, 'image_replacement', None)
+    if replacement is None:
+        return None
+    if replacement.status == IMAGE_REPLACEMENT_PENDING:
+        message = "Your uncompressed photo is being checked. The post shows its current photo until then."
+    elif replacement.status == IMAGE_REPLACEMENT_DIFFERENT:
+        message = "That doesn't look like the photo in this post, so nothing was changed. Choose the original photo."
+    elif replacement.status == IMAGE_REPLACEMENT_REJECTED:
+        reason = REASON_PHRASES.get(replacement.reason_code, REASON_PHRASES[GENERIC_REASON_CODE])
+        message = f"Your uncompressed photo was not used because it {reason}. The post keeps its current photo."
+    else:
+        message = "Your uncompressed photo could not be used. The post keeps its current photo."
+    return {Fields.status: replacement.status, Fields.message: message}
+
+
+def _image_replacement_refusal(post, user):
+    """Why this post's photo can't be swapped right now, as (message, status),
+    or None if it can."""
+    if post.image_url is None:
+        return "This post has no photo", 400
+    if post.is_uncompressed:
+        return "This post's photo is already uncompressed", 400
+    if not photo_can_be_replaced(post):
+        return "This post's photo can't be changed right now", 409
+    if PostImageReplacement.objects.filter(post=post, status=IMAGE_REPLACEMENT_PENDING).exists():
+        return "An uncompressed photo for this post is already being checked", 409
+    if not has_free_slot(user):
+        return f"{_uncompressed_limit_message(user)} Delete one to free it up.", 400
+    return None
+
+
+@csrf_exempt
+@api_login_required
+@ratelimit(key='user', rate='10/h', block=True)
+@require_POST
+def replace_post_image(request, post_identifier):
+    """Owner-only: swap a post's compressed photo for the uncompressed original
+    (issue #651).
+
+    Nothing about the post changes here. The original is stored and queued, and
+    the worker swaps it in once it has found it to be the same photo and
+    moderated it (tasks.classify_image_replacement)."""
+    logger.info("Endpoint replace_post_image invoked by IP or User")
+
+    def refuse(message, status=400):
+        return log_and_return_json("replace_post_image", {'error': message}, status=status)
+
+    data = _get_json_body(request)
+    if not isinstance(data, dict):
+        return refuse("Invalid JSON data")
+    if not is_valid_pattern(post_identifier, Patterns.uuid4):
+        return refuse("Invalid post identifier")
+    image_url = data.get(Fields.image_url)
+    if isinstance(image_url, str):
+        image_url = strip_query_and_fragment(image_url)
+    if not image_url or not isinstance(image_url, str) or not _is_own_upload_url(image_url, request.user):
+        return refuse(f"Invalid fields {[Params.image]}")
+    image_sha256 = data.get(Fields.image_sha256)
+    if image_sha256 is not None and not is_valid_sha256(image_sha256):
+        return refuse(f"Invalid fields {[Params.image_sha256]}")
+
+    post = request.user.post_set.filter(post_identifier=post_identifier).first()
+    if post is None:
+        return refuse("No post with that identifier by that user")
+    # Checked again under locks below; this avoids fetching a large file in vain.
+    refusal = _image_replacement_refusal(post, request.user)
+    if refusal:
+        return refuse(*refusal)
+    try:
+        stored_url, stored_sha256 = store_verified_upload(image_url, image_sha256)
+    except UncompressedImageError as e:
+        return refuse(str(e), e.status)
+
+    with transaction.atomic():
+        # Post before author, the order comment_on_post takes them too.
+        locked = Post.objects.select_for_update(no_key=True).filter(pk=post.pk).first()
+        if locked is None:
+            return refuse("No post with that identifier by that user")
+        author = get_user_model().objects.select_for_update(no_key=True).get(pk=request.user.pk)
+        refusal = _image_replacement_refusal(locked, author)
+        if refusal:
+            return refuse(*refusal)
+        PostImageReplacement.objects.update_or_create(post=locked, defaults={
+            'image_url': stored_url, 'image_sha256': stored_sha256,
+            'status': IMAGE_REPLACEMENT_PENDING, 'reason_code': None, 'attempts': 0, 'claimed_until': None,
+        })
+    tasks.enqueue_image_replacement(post.pk)
+
+    logger.info(f"Photo replacement queued: post_id: {post_identifier} by user_id: {request.user.id}")
+    # Read back, since without a queue the check has already run.
+    return log_and_return_json("replace_post_image",
+                               {Fields.image_replacement: _image_replacement_state(post)}, status=202)
 
 
 @csrf_exempt
@@ -2955,6 +3162,7 @@ def edit_post(request, post_identifier):
         locked = Post.objects.select_for_update(no_key=True).filter(pk=post.pk, hidden=False).first()
         if locked is None or _under_open_review(locked) or _review_decided(locked):
             return log_and_return_json("edit_post", {'error': "This post can't be edited right now"}, status=409)
+        previous_caption = locked.caption
         locked.caption = caption
         locked.edited_time = timezone.now()
         # Fold the caption's judges into the post's model chain (issue #511)
@@ -2979,6 +3187,8 @@ def edit_post(request, post_identifier):
             **_post_tags(locked),
         }
     tasks.enqueue_post_categorization(locked.post_identifier)
+    # Only people the edit newly tags hear about it (issue #635).
+    notifications.notify_post_mentions(locked, previous_text=previous_caption)
 
     logger.info(f"Post caption edited: post_id: {post_identifier} by user_id: {request.user.id}")
     return log_and_return_json("edit_post", saved)
@@ -3369,6 +3579,7 @@ def get_saved_posts(request, batch):
                 # Lambda-generated compressed copy is still missing (#252/#254).
                 Fields.original_image_url: sign_original_url(post.image_url),
                 Fields.image_blurhash: post.image_blurhash,
+                Fields.is_uncompressed: post.is_uncompressed,
                 Fields.author_username: post.author.username,
                 **_author_identity_fields(post.author),
                 Fields.caption: post.caption,
@@ -3607,6 +3818,7 @@ def get_posts_in_feed(request, batch):
                 # Lambda-generated compressed copy is still missing (#252/#254).
                 Fields.original_image_url: sign_original_url(post.image_url),
                 Fields.image_blurhash: post.image_blurhash,
+                Fields.is_uncompressed: post.is_uncompressed,
                 Fields.author_username: post.author.username,
                 **_author_identity_fields(post.author),
                 Fields.caption: post.caption,
@@ -3676,6 +3888,7 @@ def get_posts_for_followed_users(request, batch):
             # Lambda-generated compressed copy is still missing (#252/#254).
             Fields.original_image_url: sign_original_url(post.image_url),
             Fields.image_blurhash: post.image_blurhash,
+            Fields.is_uncompressed: post.is_uncompressed,
             Fields.author_username: post.author.username,
             **_author_identity_fields(post.author),
             Fields.caption: post.caption,
@@ -3770,6 +3983,7 @@ def get_top_posts(request, batch):
             # Lambda-generated compressed copy is still missing (#252/#254).
             Fields.original_image_url: sign_original_url(post.image_url),
             Fields.image_blurhash: post.image_blurhash,
+            Fields.is_uncompressed: post.is_uncompressed,
             Fields.author_username: post.author.username,
             **_author_identity_fields(post.author),
             Fields.caption: post.caption,
@@ -3886,6 +4100,7 @@ def get_posts_for_user(request, username, batch):
                 # user re-logs in. See issues #252 and #254.
                 Fields.original_image_url: sign_original_url(post.image_url),
                 Fields.image_blurhash: post.image_blurhash,
+                Fields.is_uncompressed: post.is_uncompressed,
                 Fields.caption: post.caption,
                 **_caption_style_fields(post),
                 Fields.author_username: target_user.username,
@@ -3914,7 +4129,9 @@ def get_post_details(request, post_identifier):
     if not is_valid_pattern(post_identifier, Patterns.uuid4):
         return log_and_return_json("get_post_details", {'error': "Invalid post identifier"}, status=400)
 
-    post = get_post_with_identifier(post_identifier)
+    # One query for both: a photo swapped in between two would come out as the old
+    # photo with nothing pending, and clients would stop waiting for the new one.
+    post = Post.objects.select_related('image_replacement').filter(post_identifier=post_identifier).first()
     if post is not None and can_view_post(post, request.user):
         total_likes = post.postlike_set.count()
         # The caller's own report (if any), so clients can offer "retract
@@ -3927,6 +4144,7 @@ def get_post_details(request, post_identifier):
             # Lambda-generated compressed copy is still missing (#252/#254).
             Fields.original_image_url: sign_original_url(post.image_url),
             Fields.image_blurhash: post.image_blurhash,
+            Fields.is_uncompressed: post.is_uncompressed,
             Fields.caption: post.caption,
             **_caption_style_fields(post),
             Fields.creation_time: post.creation_time,
@@ -3943,6 +4161,8 @@ def get_post_details(request, post_identifier):
             **_post_tags(post),
             **_author_status_fields(post, request.user),
         }
+        if post.author_id == request.user.id:
+            post_data[Fields.image_replacement] = _image_replacement_state(post)
         return log_and_return_json("get_post_details", post_data)
     else:
         logger.warning(f"Get post details failed: Post {post_identifier} not found")
@@ -3998,6 +4218,7 @@ def get_posts_for_tag(request, tag, batch):
                 # Lambda-generated compressed copy is still missing (#252/#254).
                 Fields.original_image_url: sign_original_url(post.image_url),
                 Fields.image_blurhash: post.image_blurhash,
+                Fields.is_uncompressed: post.is_uncompressed,
                 Fields.author_username: post.author.username,
                 **_author_identity_fields(post.author),
                 Fields.caption: post.caption,
@@ -4575,6 +4796,7 @@ def edit_comment(request, post_identifier, comment_thread_identifier, comment_id
                 or (text_result is None and comment_text != locked.body)):
             return log_and_return_json("edit_comment", {'error': "This comment can't be edited right now"}, status=409)
         update_fields = ['body', 'body_formatting', 'edited_time', 'updated_time']
+        previous_body = locked.body
         locked.body = comment_text
         locked.body_formatting = body_formatting
         locked.edited_time = timezone.now()
@@ -4586,12 +4808,53 @@ def edit_comment(request, post_identifier, comment_thread_identifier, comment_id
             update_fields.extend(model_chain.CHAIN_FIELDS)
         locked.save(update_fields=update_fields)
 
+    # Only people the edit newly tags hear about it (issue #635).
+    notifications.notify_edited_comment_mentions(locked, previous_text=previous_body)
+
     logger.info(f"Comment edited: comment_id: {comment_identifier} by user_id: {request.user.id}")
     return log_and_return_json("edit_comment", {
         Fields.body: locked.body,
         Fields.body_formatting: locked.body_formatting,
         Fields.edited_time: locked.edited_time,
     })
+
+
+@csrf_exempt
+@api_login_required
+@ratelimit(key='user', rate='30/h', block=True)
+@require_POST
+def set_comment_audience(request, post_identifier, comment_thread_identifier, comment_identifier):
+    """Author-only: change who may see an existing comment or reply (issue #650).
+
+    Like set_post_audience, only the audience is written. Unlike an edit it
+    stays available when the post's author has turned commenting off (#492) or
+    the commenter can no longer see the post: as with deleting, a commenter
+    keeps control of who sees what they wrote. Someone else's comment answers
+    exactly like a missing one."""
+    logger.info("Endpoint set_comment_audience invoked by IP or User")
+    invalid_fields = []
+    if not is_valid_pattern(post_identifier, Patterns.uuid4):
+        invalid_fields.append(Params.post_identifier)
+    if not is_valid_pattern(comment_thread_identifier, Patterns.uuid4):
+        invalid_fields.append(Params.comment_thread_identifier)
+    if not is_valid_pattern(comment_identifier, Patterns.uuid4):
+        invalid_fields.append(Params.comment_identifier)
+    audience = _required_audience(request)
+    if audience is None:
+        invalid_fields.append(Fields.audience)
+    if len(invalid_fields) > 0:
+        return log_and_return_json("set_comment_audience", {'error': f"Invalid fields {invalid_fields}"}, status=400)
+
+    if not request.user.comment_set.filter(
+            comment_identifier=comment_identifier,
+            comment_thread__comment_thread_identifier=comment_thread_identifier,
+            comment_thread__post__post_identifier=post_identifier,
+    ).update(audience=audience):
+        logger.warning(f"Set comment audience failed: Comment {comment_identifier} not found for user_id: {request.user.id}")
+        return log_and_return_json("set_comment_audience", {'error': "Comment not found"}, status=400)
+
+    logger.info(f"Comment audience changed: comment_id: {comment_identifier} by user_id: {request.user.id}")
+    return log_and_return_json("set_comment_audience", {Fields.audience: audience})
 
 
 @csrf_exempt
@@ -4905,6 +5168,7 @@ def _public_post_fields(post, post_likes=None):
         # Lambda-generated compressed copy is still missing (#252/#254).
         Fields.original_image_url: sign_original_url(post.image_url),
         Fields.image_blurhash: post.image_blurhash,
+        Fields.is_uncompressed: post.is_uncompressed,
         Fields.caption: post.caption,
         **_caption_style_fields(post),
         Fields.creation_time: post.creation_time,
@@ -6886,6 +7150,7 @@ def get_hidden_posts(request, batch):
             Fields.post_identifier: post.post_identifier,
             Fields.image_url: sign_compressed_url(post.image_url),
             Fields.image_blurhash: post.image_blurhash,
+            Fields.is_uncompressed: post.is_uncompressed,
             Fields.caption: post.caption,
             **_caption_style_fields(post),
             Fields.hidden_reason: post.hidden_reason,

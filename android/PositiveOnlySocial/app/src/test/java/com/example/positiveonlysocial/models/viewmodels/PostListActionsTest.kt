@@ -6,11 +6,16 @@ import com.example.positiveonlysocial.data.model.EditPostRequest
 import com.example.positiveonlysocial.data.model.EditPostResponse
 import com.example.positiveonlysocial.data.model.GenericResponse
 import com.example.positiveonlysocial.data.model.Post
+import com.example.positiveonlysocial.data.model.PostAudience
+import com.example.positiveonlysocial.data.model.SetAudienceRequest
+import com.example.positiveonlysocial.data.model.SetAudienceResponse
 import com.example.positiveonlysocial.data.model.ReportRequest
 import com.example.positiveonlysocial.data.model.SetCommentsDisabledResponse
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import com.example.positiveonlysocial.util.AudienceSaves
 import com.example.positiveonlysocial.util.PostEvents
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -24,6 +29,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -369,6 +375,164 @@ class PostListActionsTest {
         advanceUntilIdle()
 
         assertEquals(true, postWithId("2").commentsDisabled)
+    }
+
+    @Test
+    fun `setAudience updates the badge only once saved (#650)`() = runTest {
+        loadFeed()
+        whenever(api.setPostAudience("token123", "2", SetAudienceRequest("family")))
+            .thenReturn(Response.success(SetAudienceResponse("family")))
+        whenever(api.setPostAudience("token123", "2", SetAudienceRequest("public")))
+            .thenReturn(Response.error(400, "{\"error\":\"Nope\"}".toResponseBody()))
+
+        actions.setAudience(ownPost, PostAudience.FAMILY)
+        advanceUntilIdle()
+        assertEquals("family", postWithId("2").audience)
+
+        actions.setAudience(ownPost, PostAudience.PUBLIC)
+        advanceUntilIdle()
+        assertEquals("family", postWithId("2").audience)
+        assertEquals("Nope", actions.alertMessage.value)
+    }
+
+    @Test
+    fun `a saved audience outlasts a refresh sent before it, but not one sent after (#650)`() = runTest {
+        loadFeed()
+        whenever(api.setPostAudience("token123", "2", SetAudienceRequest("family")))
+            .thenReturn(Response.success(SetAudienceResponse("family")))
+        val respond = CompletableDeferred<Unit>()
+        whenever(api.getPostsInFeed("token123", 0)).doSuspendableAnswer {
+            respond.await()
+            Response.success(listOf(otherPost, ownPost.copy(audience = "public")))
+        }
+        viewModel.refreshFeed()
+        actions.setAudience(ownPost, PostAudience.FAMILY)
+        assertEquals("family", postWithId("2").audience)
+
+        respond.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("family", postWithId("2").audience)
+
+        // Made public again on another device; this refresh is newer than the save.
+        viewModel.refreshFeed()
+        advanceUntilIdle()
+        assertEquals("public", postWithId("2").audience)
+    }
+
+    @Test
+    fun `a second audience change waits for the first (#650)`() = runTest {
+        loadFeed()
+        val respond = CompletableDeferred<Unit>()
+        whenever(api.setPostAudience("token123", "2", SetAudienceRequest("family"))).doSuspendableAnswer {
+            respond.await()
+            Response.success(SetAudienceResponse("family"))
+        }
+        whenever(api.setPostAudience("token123", "2", SetAudienceRequest("public")))
+            .thenReturn(Response.success(SetAudienceResponse("public")))
+
+        actions.setAudience(ownPost, PostAudience.FAMILY)
+        actions.setAudience(ownPost, PostAudience.PUBLIC)
+        advanceUntilIdle()
+        verify(api, never()).setPostAudience("token123", "2", SetAudienceRequest("public"))
+
+        respond.complete(Unit)
+        advanceUntilIdle()
+        verify(api).setPostAudience("token123", "2", SetAudienceRequest("public"))
+        assertEquals("public", postWithId("2").audience)
+    }
+
+    @Test
+    fun `an audience change still waiting when the session changes is never sent (#650)`() = runTest {
+        loadFeed()
+        val respond = CompletableDeferred<Unit>()
+        whenever(api.setPostAudience(any(), any(), any())).doSuspendableAnswer {
+            respond.await()
+            Response.success(SetAudienceResponse(it.getArgument<SetAudienceRequest>(2).audience))
+        }
+        actions.setAudience(ownPost, PostAudience.FAMILY)
+        actions.setAudience(ownPost, PostAudience.PUBLIC)
+
+        AudienceSaves.dropWaiting()
+        respond.complete(Unit)
+        advanceUntilIdle()
+
+        verify(api).setPostAudience("token123", "2", SetAudienceRequest("family"))
+        verify(api, never()).setPostAudience(any(), any(), eq(SetAudienceRequest("public")))
+        assertEquals("family", postWithId("2").audience)
+    }
+
+    @Test
+    fun `an audience change is not sent if the user signs out as its token is read (#650)`() = runTest {
+        loadFeed()
+        whenever(keychainHelper.load(eq(UserSession::class.java), any(), any())).thenAnswer {
+            AudienceSaves.dropWaiting()
+            mockUserSession
+        }
+
+        actions.setAudience(ownPost, PostAudience.FAMILY)
+        advanceUntilIdle()
+
+        verify(api, never()).setPostAudience(any(), any(), any())
+    }
+
+    @Test
+    fun `setAudience ignores someone else's post (#650)`() = runTest {
+        loadFeed()
+
+        actions.setAudience(otherPost, PostAudience.FAMILY)
+        advanceUntilIdle()
+
+        verify(api, never()).setPostAudience(any(), any(), any())
+    }
+
+    @Test
+    fun `an audience changed on the detail screen reaches the list (#650)`() = runTest {
+        loadFeed()
+
+        PostEvents.audienceChanged("2", "friends")
+        advanceUntilIdle()
+
+        assertEquals("friends", postWithId("2").audience)
+    }
+
+    @Test
+    fun `a photo swapped on the detail screen reaches the list (#651)`() = runTest {
+        loadFeed()
+        val swapped = ownPost.copy(imageUrl = "new", originalImageUrl = "newOriginal", isUncompressed = true, caption = "x")
+
+        PostEvents.photoUncompressed(swapped)
+        advanceUntilIdle()
+
+        val row = postWithId("2")
+        assertEquals(ownPost.copy(imageUrl = "new", originalImageUrl = "newOriginal", isUncompressed = true), row)
+
+        // A row that already has the original keeps its own, fresher URLs.
+        PostEvents.photoUncompressed(swapped.copy(imageUrl = "older"))
+        advanceUntilIdle()
+        assertEquals("new", postWithId("2").imageUrl)
+    }
+
+    @Test
+    fun `a swapped photo outlasts a refresh sent before it, but not one sent after (#651)`() = runTest {
+        loadFeed()
+        val respond = CompletableDeferred<Unit>()
+        var answer = ownPost
+        whenever(api.getPostsInFeed("token123", 0)).doSuspendableAnswer {
+            respond.await()
+            Response.success(listOf(otherPost, answer))
+        }
+        viewModel.refreshFeed()
+        val swapped = ownPost.copy(imageUrl = "new", originalImageUrl = "newOriginal", isUncompressed = true)
+        PostEvents.photoUncompressed(swapped)
+
+        respond.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(swapped, postWithId("2"))
+
+        answer = swapped.copy(imageUrl = "new?signature=2")
+        viewModel.refreshFeed()
+        advanceUntilIdle()
+        assertEquals("new?signature=2", postWithId("2").imageUrl)
     }
 
     @Test

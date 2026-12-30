@@ -17,6 +17,7 @@ import type {
   CreatePostRequest,
   CreatePostResponse,
   CreateUploadUrlResponse,
+  UncompressedQuota,
   CurrentUser,
   AcceptPoliciesRequest,
   AcceptPoliciesResponse,
@@ -53,6 +54,8 @@ import type {
   RequestResetRequest,
   ResendVerificationEmailRequest,
   ResetPasswordRequest,
+  ReplacePostImageResponse,
+  SetAudienceResponse,
   SetCommentsDisabledResponse,
   SetProfilePhotoRequest,
   SetProfilePhotoResponse,
@@ -124,11 +127,21 @@ export interface PositiveOnlySocialAPI {
 
   // Posts
   createUploadUrl(): Promise<CreateUploadUrlResponse>
+  getUncompressedQuota(): Promise<UncompressedQuota>
   createPost(body: CreatePostRequest): Promise<CreatePostResponse>
   deletePost(postIdentifier: string): Promise<MessageResponse>
   /** Owner-only: replace a live post's caption (issue #462). The new caption is
    * classified first; a rejection throws and leaves the original in place. */
   editPost(postIdentifier: string, caption: string): Promise<EditPostResponse>
+  /** Owner-only: change who may see an existing post (issue #650). */
+  // Owner-only: swaps the post's photo for an uploaded uncompressed original
+  // once the backend has checked it (issue #651).
+  replacePostImage(
+    postIdentifier: string,
+    imageUrl: string,
+    imageSha256?: string,
+  ): Promise<ReplacePostImageResponse>
+  setPostAudience(postIdentifier: string, audience: PostAudience): Promise<SetAudienceResponse>
   /** Owner-only: stop new comments/replies on a post (issue #492). Existing
    * comments stay visible. */
   lockComments(postIdentifier: string): Promise<SetCommentsDisabledResponse>
@@ -249,6 +262,13 @@ export interface PositiveOnlySocialAPI {
     commentText: string,
     formatting?: CommentFormatSpan[],
   ): Promise<EditCommentResponse>
+  /** Author-only: change who may see an existing comment (issue #650). */
+  setCommentAudience(
+    postIdentifier: string,
+    commentThreadIdentifier: string,
+    commentIdentifier: string,
+    audience: PostAudience,
+  ): Promise<SetAudienceResponse>
   reportComment(
     postIdentifier: string,
     commentThreadIdentifier: string,

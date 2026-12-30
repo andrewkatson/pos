@@ -407,6 +407,8 @@ test('a Google credential is exchanged for a session and enters the app', async 
     remember_me: false,
   })
   expect(sessionStorageMock.setItem).toHaveBeenCalledWith('session_token', 'google-token')
+  // This sign-in created the account, so the opening tutorial is due (#589).
+  expect(localStorageMock.setItem).toHaveBeenCalledWith('tutorial_pending:u1', '1')
 })
 
 test('Google sign-in honours the Remember Me toggle', async () => {
@@ -428,6 +430,8 @@ test('Google sign-in honours the Remember Me toggle', async () => {
     remember_me: true,
   })
   expect(localStorageMock.setItem).toHaveBeenCalledWith('session_token', 'google-token')
+  // An existing member is not offered it.
+  expect(localStorageMock.setItem).not.toHaveBeenCalledWith('tutorial_pending:u1', '1')
 })
 
 test('a 2FA-enrolled account signing in with Google still has to enter a code', async () => {

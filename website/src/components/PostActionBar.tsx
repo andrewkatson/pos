@@ -1,6 +1,7 @@
 import type { FeedPost } from '../api/types'
 import { formatRelativeTime } from '../utils/relativeTime'
 import AudienceBadge from './AudienceBadge'
+import UncompressedBadge from './UncompressedBadge'
 import { anchorFrom, type MenuAnchor } from './menuAnchor'
 import type { PostActionState } from './usePostActions'
 
@@ -84,6 +85,8 @@ function PostActionBar({
       ) : (
         <span className="post-actions__count">{state.likeCount}</span>
       )}
+
+      {post.is_uncompressed && <UncompressedBadge compact={!showDetails} />}
 
       {/* Who can see this post, on your own posts only (issue #518). The
           profile-grid tiles are a third of the screen wide, so they get just

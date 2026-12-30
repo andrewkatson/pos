@@ -113,9 +113,10 @@ def is_source_bucket_url(image_url):
     return bool(bucket) and image_url_bucket(image_url) == bucket
 
 
-def _s3_client():
+def _s3_client(config=None):
     """A boto3 S3 client built from the backend's AWS credentials, or None if
-    they are not configured (callers treat a missing client as a soft failure)."""
+    they are not configured (callers treat a missing client as a soft failure).
+    `config` overrides botocore's defaults, which wait 60 seconds and retry."""
     aws_access_key = os.environ.get("AWS_ACCESS_KEY_ID")
     aws_secret_key = os.environ.get("AWS_SECRET_ACCESS_KEY")
     if not aws_access_key or not aws_secret_key:
@@ -127,6 +128,7 @@ def _s3_client():
         aws_access_key_id=aws_access_key,
         aws_secret_access_key=aws_secret_key,
         region_name=region,
+        config=config,
     )
 
 

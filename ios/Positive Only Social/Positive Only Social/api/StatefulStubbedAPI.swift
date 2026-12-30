@@ -137,6 +137,12 @@ fileprivate struct MockPost {
     /// Whether the author has turned off commenting on this post (issue #492),
     /// either at creation or afterward via lockComments/unlockComments.
     var commentsDisabled: Bool = false
+    /// Whether the photo was kept uncompressed (issue #651).
+    var isUncompressed: Bool = false
+    /// The latest attempt to swap the photo for the original (issue #651).
+    var imageReplacement: ImageReplacement?
+    /// The original that attempt puts in place once it is approved.
+    var replacementImageURL: String?
     /// Hashtags parsed from the caption (issue #379), normalized and sorted.
     var tags: [String] = []
     let createdDate = Date()
@@ -150,6 +156,7 @@ fileprivate struct MockPost {
 fileprivate struct PostListingFields: Codable {
     let post_identifier: String
     let image_url: String?
+    let original_image_url: String?
     let caption: String
     let caption_font: String
     let background_color: String
@@ -182,6 +189,8 @@ fileprivate struct PostListingFields: Codable {
     let audience: String?
     /// Whether the author has turned off commenting on this post (issue #492).
     let comments_disabled: Bool
+    /// Whether the photo was kept uncompressed (issue #651).
+    let is_uncompressed: Bool
     /// Hashtags parsed from the caption (issue #379).
     let tags: [String]
     /// When the caption was last edited (issue #462).
@@ -231,6 +240,9 @@ final class StatefulStubbedAPI: Networking {
     // The stub has no clock-based TOTP; this fixed code is the one the stub
     // accepts, mirroring the fixed codes in the website/Android stubs.
     static let stubTotpCode = "123456"
+
+    /// Lets a test delay an audience save, given the audience being saved.
+    var beforeSetPostAudience: ((String) async -> Void)?
 
     // MARK: - In-Memory "Database"
     private var users: [MockUser] = []
@@ -414,6 +426,7 @@ final class StatefulStubbedAPI: Networking {
         return PostListingFields(
             post_identifier: post.postIdentifier,
             image_url: post.imageURL,
+            original_image_url: post.imageURL,
             caption: post.caption,
             caption_font: post.captionFont,
             background_color: post.backgroundColor,
@@ -442,6 +455,7 @@ final class StatefulStubbedAPI: Networking {
             appealable: isOwnGrid ? isAppealable(post) : nil,
             audience: post.audience,
             comments_disabled: post.commentsDisabled,
+            is_uncompressed: post.isUncompressed,
             tags: post.tags,
             edited_time: post.editedDate.map { ISO8601DateFormatter().string(from: $0) }
         )
@@ -1285,13 +1299,31 @@ final class StatefulStubbedAPI: Networking {
         return try createSerializedResponse(fields: Fields(upload_url: "\(imageUrl)?X-Amz-Signature=stub", image_url: imageUrl))
     }
 
-    func makePost(sessionManagementToken: String, imageURL: String?, caption: String, audience: String? = nil, captionFont: String = "default", backgroundColor: String = "default", commentsDisabled: Bool = false) async throws -> Data {
+    /// Uncompressed photos each account may hold (issue #651); tests can lower it.
+    public var uncompressedImageLimit = 25
+
+    /// An original still being checked holds its slot already (issue #651).
+    private func uncompressedUsed(by userId: UUID) -> Int {
+        posts.filter { $0.authorId == userId && ($0.isUncompressed || $0.imageReplacement?.isPending == true) }.count
+    }
+
+    func getUncompressedQuota(sessionManagementToken: String) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken) else { throw APIError.badServerResponse(statusCode: 400) }
+        return try createSerializedResponse(fields: UncompressedQuota(
+            used: uncompressedUsed(by: user.id), limit: uncompressedImageLimit, maxBytes: 25 * 1024 * 1024))
+    }
+
+    func makePost(sessionManagementToken: String, imageURL: String?, caption: String, audience: String? = nil, captionFont: String = "default", backgroundColor: String = "default", commentsDisabled: Bool = false, uncompressed: Bool = false, imageSHA256: String? = nil) async throws -> Data {
         await simulateNetwork()
         guard let user = findUser(bySessionToken: sessionManagementToken) else { throw APIError.badServerResponse(statusCode: 400) }
         // Stub pre-filter, mirroring the backend's cheap inline check (#282): a
         // blatant hit is rejected immediately and the post is never created.
         if caption.contains("negative") {
             throw APIError.serverError(statusCode: 400, serverMessage: "Text is not positive because your caption did not meet our positivity guidelines. This decision is final and cannot be appealed.")
+        }
+        if uncompressed, uncompressedUsed(by: user.id) >= uncompressedImageLimit {
+            throw APIError.serverError(statusCode: 400, serverMessage: "You are already using all \(uncompressedImageLimit) of your uncompressed photos. Delete one to free it up, or share this photo compressed.")
         }
         var newPost = MockPost(authorId: user.id, imageURL: imageURL, caption: caption)
         newPost.captionFont = captionFont
@@ -1301,6 +1333,7 @@ final class StatefulStubbedAPI: Networking {
         // Nil / unknown audience falls back to public, matching the backend (#392).
         newPost.audience = PostAudience(rawValue: audience ?? "").map { $0.rawValue } ?? PostAudience.public.rawValue
         newPost.commentsDisabled = commentsDisabled
+        newPost.isUncompressed = uncompressed
         newPost.tags = Self.extractTags(from: caption)
         // The real backend classifies asynchronously in a worker; the stub
         // resolves instantly (like the backend's eager dev mode) but still
@@ -1439,6 +1472,69 @@ final class StatefulStubbedAPI: Networking {
             editedTime: post.editedDate.map { ISO8601DateFormatter().string(from: $0) },
             tags: post.tags
         ))
+    }
+
+    /// What the next `replacePostImage` leads to (issue #651). Nil swaps the
+    /// photo at once, like the backend without a queue.
+    public var nextImageReplacement: ImageReplacement?
+
+    func replacePostImage(sessionManagementToken: String, postIdentifier: String, imageURL: String, imageSHA256: String?) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken),
+              let postIndex = posts.firstIndex(where: { $0.postIdentifier == postIdentifier && $0.authorId == user.id }),
+              posts[postIndex].imageURL != nil, !posts[postIndex].isUncompressed else { throw APIError.badServerResponse(statusCode: 400) }
+        if posts[postIndex].imageReplacement?.isPending == true {
+            throw APIError.serverError(statusCode: 409, serverMessage: "An uncompressed photo for this post is already being checked")
+        }
+        guard uncompressedUsed(by: user.id) < uncompressedImageLimit else {
+            throw APIError.serverError(statusCode: 400, serverMessage: "You are already using all \(uncompressedImageLimit) of your uncompressed photos. Delete one to free it up.")
+        }
+        posts[postIndex].replacementImageURL = imageURL
+        if nextImageReplacement?.isPending == true {
+            posts[postIndex].imageReplacement = nextImageReplacement
+        } else {
+            finishImageReplacement(postIdentifier: postIdentifier, as: nextImageReplacement)
+        }
+        return try createSerializedResponse(fields: ReplacePostImageResponse(imageReplacement: nextImageReplacement))
+    }
+
+    /// Finishes the check of a replacement left pending: nil approves it.
+    public func finishImageReplacement(postIdentifier: String, as outcome: ImageReplacement?) {
+        guard let postIndex = posts.firstIndex(where: { $0.postIdentifier == postIdentifier }) else { return }
+        posts[postIndex].imageReplacement = outcome
+        if outcome == nil {
+            posts[postIndex].imageURL = posts[postIndex].replacementImageURL
+            posts[postIndex].isUncompressed = true
+        }
+        posts[postIndex].replacementImageURL = nil
+    }
+
+    /// Owner-only: changes who may see an existing post (issue #650).
+    func setPostAudience(sessionManagementToken: String, postIdentifier: String, audience: String) async throws -> Data {
+        await beforeSetPostAudience?(audience)
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken),
+              PostAudience(rawValue: audience) != nil,
+              let postIndex = posts.firstIndex(where: { $0.postIdentifier == postIdentifier && $0.authorId == user.id }) else { throw APIError.badServerResponse(statusCode: 400) }
+        posts[postIndex].audience = audience
+        return try createSerializedResponse(fields: SetAudienceResponse(audience: audience))
+    }
+
+    /// Author-only: changes who may see an existing comment (issue #650).
+    func setCommentAudience(sessionManagementToken: String, postIdentifier: String, commentThreadIdentifier: String, commentIdentifier: String, audience: String) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken),
+              PostAudience(rawValue: audience) != nil,
+              let threadIndex = commentThreads.firstIndex(where: { $0.commentThreadIdentifier == commentThreadIdentifier && $0.postId == postIdentifier }),
+              let commentIndex = comments.firstIndex(where: {
+                  $0.commentIdentifier == commentIdentifier && $0.threadId == commentThreadIdentifier && $0.authorUsername == user.username
+              }) else { throw APIError.badServerResponse(statusCode: 400) }
+        comments[commentIndex].audience = audience
+        // Keep the thread's copy in step, as editComment does.
+        if let threadCommentIndex = commentThreads[threadIndex].comments.firstIndex(where: { $0.commentIdentifier == commentIdentifier }) {
+            commentThreads[threadIndex].comments[threadCommentIndex] = comments[commentIndex]
+        }
+        return try createSerializedResponse(fields: SetAudienceResponse(audience: audience))
     }
 
     /// Owner-only: stops new comments/replies on a post (issue #492).
@@ -1806,6 +1902,10 @@ final class StatefulStubbedAPI: Networking {
         return try createSerializedListResponse(fieldsList: fieldObjects)
     }
 
+    /// Holds back the next `getPostDetails` answer, which by then is decided,
+    /// so tests can have something happen in between.
+    public var beforeNextPostDetails: (() async -> Void)?
+
     func getPostDetails(sessionManagementToken: String, postIdentifier: String) async throws -> Data {
         await simulateNetwork()
         guard let user = findUser(bySessionToken: sessionManagementToken) else { throw APIError.badServerResponse(statusCode: 401) }
@@ -1820,6 +1920,7 @@ final class StatefulStubbedAPI: Networking {
         struct Fields: Codable {
             let post_identifier: String
             let image_url: String?
+            let original_image_url: String?
             let caption: String
             let caption_font: String
             let background_color: String
@@ -1833,6 +1934,8 @@ final class StatefulStubbedAPI: Networking {
             let author_username: String
             let audience: String?
             let comments_disabled: Bool
+            let is_uncompressed: Bool
+            let image_replacement: ImageReplacement?
             let tags: [String]
             let author_profile_image_url: String?
             let author_profile_image_original_url: String?
@@ -1844,6 +1947,7 @@ final class StatefulStubbedAPI: Networking {
         let fields = Fields(
             post_identifier: post.postIdentifier,
             image_url: post.imageURL,
+            original_image_url: post.imageURL,
             caption: post.caption,
             caption_font: post.captionFont,
             background_color: post.backgroundColor,
@@ -1863,12 +1967,18 @@ final class StatefulStubbedAPI: Networking {
             author_username: users.first(where: {$0.id == post.authorId})?.username ?? "Unknown User",
             audience: post.audience,
             comments_disabled: post.commentsDisabled,
+            is_uncompressed: post.isUncompressed,
+            image_replacement: post.authorId == user.id ? post.imageReplacement : nil,
             tags: post.tags,
             author_profile_image_url: authorAvatar,
             author_profile_image_original_url: authorAvatar,
             author_mood: authorMood(forUserId: post.authorId),
             edited_time: post.editedDate.map { ISO8601DateFormatter().string(from: $0) }
         )
+        if let hold = beforeNextPostDetails {
+            beforeNextPostDetails = nil
+            await hold()
+        }
         return try createSerializedResponse(fields: fields)
     }
 
@@ -3003,6 +3113,8 @@ final class StatefulStubbedAPI: Networking {
         tree.append(contentsOf: sources("new_post", withOther: false))
         tree.append(("new_comment", "Comments and replies", "all"))
         tree.append(contentsOf: sources("new_comment", withOther: true))
+        tree.append(("new_mention", "Mentions", "all"))
+        tree.append(contentsOf: sources("new_mention", withOther: true))
         tree.append(("new_like", "Likes", "all"))
         tree.append(contentsOf: sources("new_like", withOther: true))
         tree.append(("new_follower", "New followers", "all"))

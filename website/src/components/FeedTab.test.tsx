@@ -22,6 +22,7 @@ vi.mock('../api/client', () => ({
     lockComments: vi.fn(),
     unlockComments: vi.fn(),
     editPost: vi.fn(),
+    setPostAudience: vi.fn(),
   },
 }))
 
@@ -35,6 +36,7 @@ const mockSavePost = vi.mocked(apiClient.savePost)
 const mockDeletePost = vi.mocked(apiClient.deletePost)
 const mockLockComments = vi.mocked(apiClient.lockComments)
 const mockGetPostLikers = vi.mocked(apiClient.getPostLikers)
+const mockSetPostAudience = vi.mocked(apiClient.setPostAudience)
 const mockEditPost = vi.mocked(apiClient.editPost)
 
 function renderTab() {
@@ -181,30 +183,30 @@ test('does not repeat the caption below a text-only post (#378)', async () => {
   expect(container.querySelector('.feed-post__caption')).toBeNull()
 })
 
-test('switches to the Following feed', async () => {
+test('switches to the Keep Up With feed', async () => {
   mockGetFeed.mockResolvedValue([])
   mockGetFollowed.mockResolvedValue([
     { post_identifier: 'p2', image_url: 'http://img/2.jpg', author_username: 'bob', caption: 'yo' },
   ])
   renderTab()
 
-  await userEvent.click(screen.getByRole('tab', { name: 'Following' }))
+  await userEvent.click(screen.getByRole('tab', { name: 'Keep Up With' }))
   await waitFor(() => expect(mockGetFollowed).toHaveBeenCalledWith(0, undefined))
   expect(await screen.findByRole('button', { name: 'Open post by bob' })).toBeInTheDocument()
 })
 
-test('filters the Following feed by relationship group (#392)', async () => {
+test('filters the Keep Up With feed by relationship group (#392)', async () => {
   mockGetFeed.mockResolvedValue([])
   mockGetFollowed.mockResolvedValue([
     { post_identifier: 'p2', image_url: 'http://img/2.jpg', author_username: 'bob', caption: 'yo' },
   ])
   renderTab()
 
-  await userEvent.click(screen.getByRole('tab', { name: 'Following' }))
+  await userEvent.click(screen.getByRole('tab', { name: 'Keep Up With' }))
   await waitFor(() => expect(mockGetFollowed).toHaveBeenCalledWith(0, undefined))
 
   await userEvent.selectOptions(
-    screen.getByLabelText('Filter following feed by group'),
+    screen.getByLabelText('Filter Keep Up With feed by group'),
     'family',
   )
   await waitFor(() => expect(mockGetFollowed).toHaveBeenLastCalledWith(0, 'family'))
@@ -216,7 +218,7 @@ test('the group filter is hidden on the For You feed (#392)', () => {
   renderTab()
 
   expect(
-    screen.queryByLabelText('Filter following feed by group'),
+    screen.queryByLabelText('Filter Keep Up With feed by group'),
   ).not.toBeInTheDocument()
 })
 
@@ -541,7 +543,7 @@ test('switching feeds clears the finished banner (#528)', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
   await screen.findByText('You finished!')
 
-  await userEvent.click(screen.getByRole('tab', { name: 'Following' }))
+  await userEvent.click(screen.getByRole('tab', { name: 'Keep Up With' }))
   await screen.findByRole('button', { name: 'Open post by author_f' })
   expect(screen.queryByText('You finished!')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument()
@@ -657,6 +659,118 @@ test('turning off commenting from the feed menu closes the menu (#492)', async (
   // Reopening offers the opposite action.
   await userEvent.click(screen.getByRole('button', { name: 'Options for post by me' }))
   expect(screen.getByRole('menuitem', { name: 'Turn on commenting' })).toBeInTheDocument()
+})
+
+test('changing the audience from the feed menu updates the badge in place (#650)', async () => {
+  mockGetFeed.mockResolvedValue([
+    {
+      post_identifier: 'p1',
+      image_url: 'http://img/1.jpg',
+      author_username: 'me',
+      caption: 'mine',
+      audience: 'friends',
+    },
+  ])
+  mockGetFollowed.mockResolvedValue([])
+  mockSetPostAudience.mockReset().mockResolvedValue({ audience: 'family' })
+  renderTab()
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Options for post by me' }))
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
+  const picker = screen.getByLabelText('Who can see this?')
+  expect(picker).toHaveValue('friends')
+  await userEvent.selectOptions(picker, 'family')
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+  expect(mockSetPostAudience).toHaveBeenCalledWith('p1', 'family')
+  expect(await screen.findByLabelText('Visible to family only')).toBeInTheDocument()
+  expect(mockGetFeed).toHaveBeenCalledTimes(1)
+})
+
+test('a saved audience outlasts a refresh sent before it, but not one sent after (#650)', async () => {
+  const row = { post_identifier: 'p1', image_url: 'http://img/1.jpg', author_username: 'me', caption: 'mine' }
+  mockGetFeed.mockReset().mockResolvedValueOnce([row])
+  mockGetFollowed.mockResolvedValue([])
+  mockSetPostAudience.mockReset().mockResolvedValue({ audience: 'family' })
+  renderTab()
+  await screen.findByLabelText('Visible to anyone')
+
+  let finishStaleRefresh: (rows: (typeof row)[]) => void = () => {}
+  mockGetFeed.mockReturnValueOnce(new Promise(resolve => (finishStaleRefresh = resolve)))
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Options for post by me' }))
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
+  await userEvent.selectOptions(screen.getByLabelText('Who can see this?'), 'family')
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await screen.findByLabelText('Visible to family only')
+
+  finishStaleRefresh([row])
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).not.toBeDisabled())
+  expect(screen.getByLabelText('Visible to family only')).toBeInTheDocument()
+
+  // Made public again on another device; this refresh is newer than the save.
+  mockGetFeed.mockResolvedValueOnce([row])
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(await screen.findByLabelText('Visible to anyone')).toBeInTheDocument()
+})
+
+test('a failed audience change keeps the old badge and says so (#650)', async () => {
+  mockGetFeed.mockResolvedValue([
+    { post_identifier: 'p1', image_url: 'http://img/1.jpg', author_username: 'me', caption: 'mine' },
+  ])
+  mockGetFollowed.mockResolvedValue([])
+  mockSetPostAudience.mockReset().mockRejectedValue(new Error('No connection'))
+  renderTab()
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Options for post by me' }))
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
+  await userEvent.selectOptions(screen.getByLabelText('Who can see this?'), 'family')
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+  expect(await screen.findByText('No connection')).toBeInTheDocument()
+  expect(screen.getByLabelText('Visible to anyone')).toBeInTheDocument()
+})
+
+test('a second audience change waits for the first, and focus returns to the menu button (#650)', async () => {
+  mockGetFeed.mockResolvedValue([
+    { post_identifier: 'p1', image_url: 'http://img/1.jpg', author_username: 'me', caption: 'mine' },
+  ])
+  mockGetFollowed.mockResolvedValue([])
+  let finishFirst: (saved: { audience: 'family' }) => void = () => {}
+  mockSetPostAudience
+    .mockReset()
+    .mockReturnValueOnce(new Promise(resolve => (finishFirst = resolve)))
+    .mockResolvedValueOnce({ audience: 'friends' })
+  renderTab()
+
+  const options = await screen.findByRole('button', { name: 'Options for post by me' })
+  for (const audience of ['family', 'friends']) {
+    await userEvent.click(options)
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
+    expect(screen.getByRole('dialog', { name: 'Change Audience' })).toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByLabelText('Who can see this?'), audience)
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(options).toHaveFocus())
+  }
+  expect(mockSetPostAudience).toHaveBeenCalledTimes(1)
+
+  finishFirst({ audience: 'family' })
+  expect(await screen.findByLabelText('Visible to friends and family')).toBeInTheDocument()
+  expect(mockSetPostAudience.mock.calls).toEqual([
+    ['p1', 'family'],
+    ['p1', 'friends'],
+  ])
+})
+
+test("someone else's post offers no Change audience (#650)", async () => {
+  mockGetFeed.mockResolvedValue([
+    { post_identifier: 'p1', image_url: 'http://img/1.jpg', author_username: 'ada', caption: 'hers' },
+  ])
+  mockGetFollowed.mockResolvedValue([])
+  renderTab()
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Options for post by ada' }))
+  expect(screen.queryByRole('menuitem', { name: 'Change audience' })).not.toBeInTheDocument()
 })
 
 test('editing your own caption from the feed menu updates the row in place (#462)', async () => {

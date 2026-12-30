@@ -179,8 +179,8 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
     private data class PostMock(
         val postIdentifier: String = UUID.randomUUID().toString(),
         val authorId: String,
-        // Null for a text-only post (#307).
-        val imageUrl: String?,
+        // Null for a text-only post (#307). var so the original can replace it (#651).
+        var imageUrl: String?,
         // var so a caption edit (issue #462) can replace it.
         var caption: String,
         // Whole-caption font + whole-tile background color keys (issue #318).
@@ -196,6 +196,10 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         // Whether the author has turned off commenting on this post (issue
         // #492), either at creation or afterward via lockComments/unlockComments.
         var commentsDisabled: Boolean = false,
+        // Whether the photo was kept uncompressed (issue #651).
+        var isUncompressed: Boolean = false,
+        // The latest attempt to swap the photo for the original (issue #651).
+        var imageReplacement: ImageReplacement? = null,
         val likes: MutableSet<String> = mutableSetOf(), // Set of User IDs
         // User ids who saved this post (issue #193/#412).
         val savers: MutableSet<String> = mutableSetOf(),
@@ -231,7 +235,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         // Inline formatting spans over `body` (issue #318); null = plain.
         var bodyFormatting: List<CommentFormatSpan>? = null,
         // Who may see this comment (issue #445).
-        val audience: String = PostAudience.PUBLIC.value,
+        var audience: String = PostAudience.PUBLIC.value,
         val creationTime: Long = System.currentTimeMillis(),
         var hidden: Boolean = false,
         var hiddenReason: String = "",
@@ -992,6 +996,20 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         }
     }
 
+    // Uncompressed photos each account may hold (issue #651); tests can lower it.
+    var uncompressedImageLimit = 25
+
+    // An original still being checked holds its slot already (issue #651).
+    private fun uncompressedUsed(userId: String): Int =
+        posts.count { it.authorId == userId && (it.isUncompressed || it.imageReplacement?.isPending == true) }
+
+    override suspend fun getUncompressedQuota(token: String): Response<UncompressedQuota> {
+        val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Unauthorized")
+        return Response.success(
+            UncompressedQuota(uncompressedUsed(user.id), uncompressedImageLimit, 25L * 1024 * 1024)
+        )
+    }
+
     override suspend fun makePost(token: String, request: CreatePostRequest): Response<CreatePostResponse> {
         val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Unauthorized")
 
@@ -1002,9 +1020,14 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             return errorGeneric(400, "Text is not positive")
         }
 
+        if (request.uncompressed && uncompressedUsed(user.id) >= uncompressedImageLimit) {
+            return errorGeneric(400, "You are already using all $uncompressedImageLimit of your uncompressed photos. Delete one to free it up, or share this photo compressed.")
+        }
+
         val newPost = PostMock(
             authorId = user.id,
             imageUrl = request.imageUrl,
+            isUncompressed = request.uncompressed,
             caption = request.caption,
             tags = extractTags(request.caption),
             captionFont = request.captionFont,
@@ -1089,6 +1112,56 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             post.editedTime = System.currentTimeMillis()
         }
         return Response.success(EditPostResponse(post.caption, post.editedTime?.toString(), post.tags))
+    }
+
+    // What the next replacePostImage leads to (issue #651). Null swaps the photo
+    // at once, like the backend without a queue.
+    var nextImageReplacement: ImageReplacement? = null
+
+    override suspend fun replacePostImage(token: String, postId: String, request: ReplacePostImageRequest): Response<ReplacePostImageResponse> {
+        val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Unauthorized")
+        val post = posts.find { it.postIdentifier == postId && it.authorId == user.id }
+            ?: return errorGeneric(400, "No post with that identifier by that user")
+        if (post.imageUrl == null) return errorGeneric(400, "This post has no photo")
+        if (post.isUncompressed) return errorGeneric(400, "This post's photo is already uncompressed")
+        if (post.imageReplacement?.isPending == true) {
+            return errorGeneric(409, "An uncompressed photo for this post is already being checked")
+        }
+        if (uncompressedUsed(user.id) >= uncompressedImageLimit) {
+            return errorGeneric(400, "You are already using all $uncompressedImageLimit of your uncompressed photos. Delete one to free it up.")
+        }
+        post.imageReplacement = nextImageReplacement
+        if (nextImageReplacement == null) {
+            post.imageUrl = request.imageUrl
+            post.isUncompressed = true
+        }
+        return Response.success(ReplacePostImageResponse(nextImageReplacement))
+    }
+
+    // Owner-only: changes who may see an existing post (issue #650).
+    override suspend fun setPostAudience(token: String, postId: String, request: SetAudienceRequest): Response<SetAudienceResponse> {
+        val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Unauthorized")
+        if (PostAudience.entries.none { it.value == request.audience }) return errorGeneric(400, "Invalid audience")
+        val post = posts.find { it.postIdentifier == postId && it.authorId == user.id }
+            ?: return errorGeneric(400, "No post with that identifier by that user")
+        post.audience = request.audience
+        return Response.success(SetAudienceResponse(post.audience))
+    }
+
+    // Author-only: changes who may see an existing comment (issue #650).
+    override suspend fun setCommentAudience(
+        token: String,
+        postId: String,
+        threadId: String,
+        commentId: String,
+        request: SetAudienceRequest
+    ): Response<SetAudienceResponse> {
+        val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Unauthorized")
+        if (PostAudience.entries.none { it.value == request.audience }) return errorGeneric(400, "Invalid audience")
+        val comment = findComment(postId, threadId, commentId)?.takeIf { it.authorId == user.id }
+            ?: return errorGeneric(400, "Comment not found")
+        comment.audience = request.audience
+        return Response.success(SetAudienceResponse(comment.audience))
     }
 
     override suspend fun lockComments(token: String, postId: String): Response<SetCommentsDisabledResponse> {
@@ -1398,6 +1471,8 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             tags = post.tags,
             audience = post.audience,
             commentsDisabled = post.commentsDisabled,
+            originalImageUrl = post.imageUrl,
+            isUncompressed = post.isUncompressed,
             // Lists carry the edit time too, so PostListActions can tell a
             // refreshed row from an older one (issue #462).
             editedTime = post.editedTime?.toString(),
@@ -1452,6 +1527,9 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             tags = post.tags,
             audience = post.audience,
             commentsDisabled = post.commentsDisabled,
+            originalImageUrl = post.imageUrl,
+            isUncompressed = post.isUncompressed,
+            imageReplacement = post.imageReplacement.takeIf { post.authorId == user.id },
             editedTime = post.editedTime?.toString(),
             authorMood = author.mood
         ))
@@ -2248,6 +2326,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             Triple("new_post", "New posts", "all")
         ) + sources("new_post", false) +
             Triple("new_comment", "Comments and replies", "all") + sources("new_comment", true) +
+            Triple("new_mention", "Mentions", "all") + sources("new_mention", true) +
             Triple("new_like", "Likes", "all") + sources("new_like", true) +
             Triple("new_follower", "New followers", "all") + sources("new_follower", true) +
             Triple("follow_request", "Follow requests", "all") + sources("follow_request", true) +

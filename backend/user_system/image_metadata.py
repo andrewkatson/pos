@@ -13,7 +13,9 @@ vendor APPn blocks, and COM comments) are dropped, and anything after the EOI
 marker (e.g. vendor "motion photo" trailers, which can embed video with its own
 location data) is truncated. Segments a decoder needs to render the image
 correctly — JFIF (APP0), ICC color profiles (APP2), and the Adobe color
-transform (APP14) — are kept. If the original had an EXIF Orientation tag, a
+transform (APP14) — are kept, cut down to just that: those markers are also used
+for thumbnails (JFXX, which can carry their own EXIF), FlashPix properties and
+multi-picture data, none of which survive. If the original had an EXIF Orientation tag, a
 minimal EXIF block holding only that tag is re-inserted so the photo still
 displays upright.
 """
@@ -28,11 +30,23 @@ logger = logging.getLogger(__name__)
 # EXIF tag 274: Orientation.
 _ORIENTATION_TAG = 0x0112
 
-# APPn segments that are required to decode/render the image correctly and
-# carry no personal data: JFIF (APP0), ICC color profile (APP2), Adobe color
-# transform (APP14). Every other APPn — EXIF/XMP (APP1), IPTC (APP13), vendor
-# blocks — is metadata and gets dropped, as do COM (0xFE) comment segments.
-_KEPT_APP_MARKERS = frozenset({0xE0, 0xE2, 0xEE})
+
+def _kept_app_segment(segment):
+    """What to keep of an APPn segment: only what rendering needs.
+
+    That is a JFIF header without its thumbnail (APP0), an ICC color profile
+    (APP2) and the Adobe color transform (APP14). Everything else — EXIF/XMP,
+    IPTC, vendor blocks, and any other use of those three markers — is b''.
+    The clients do exactly the same; change all four together.
+    """
+    marker, payload = segment[1], segment[4:]
+    if marker == 0xE0 and payload.startswith(b'JFIF\x00') and len(payload) >= 14:
+        return b'\xff\xe0\x00\x10' + payload[:12] + b'\x00\x00'  # 0x0 thumbnail
+    if marker == 0xE2 and payload.startswith(b'ICC_PROFILE\x00'):
+        return segment
+    if marker == 0xEE and payload.startswith(b'Adobe') and len(payload) >= 12:
+        return b'\xff\xee\x00\x0e' + payload[:12]
+    return b''
 
 
 def _is_jpeg(data):
@@ -95,8 +109,11 @@ def _rebuild(data, orientation):
         segment = data[i:i + 2 + length]
         i += 2 + length
 
-        if (0xE0 <= marker <= 0xEF and marker not in _KEPT_APP_MARKERS) or marker == 0xFE:
-            continue  # metadata segment — drop it
+        if marker == 0xFE:
+            continue  # comment — drop it
+        if 0xE0 <= marker <= 0xEF:
+            out += _kept_app_segment(segment)
+            continue
 
         out += segment
         if marker == 0xDA:  # SOS — entropy-coded data follows the header.
@@ -114,6 +131,14 @@ def _rebuild(data, orientation):
             out += data[start:i]
 
     raise ValueError("no EOI marker found")
+
+
+def canonicalize_jpeg(data):
+    """strip_jpeg_metadata, but raising ValueError on anything that is not a
+    parseable JPEG, for callers that must not let metadata through."""
+    if not _is_jpeg(data):
+        raise ValueError("not a JPEG")
+    return _rebuild(data, _orientation(data))
 
 
 def strip_jpeg_metadata(data):

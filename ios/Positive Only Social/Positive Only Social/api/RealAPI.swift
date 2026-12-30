@@ -184,6 +184,10 @@ final class RealAPI: Networking {
         let background_color: String
         // Turns off commenting from the moment the post is created (issue #492).
         let comments_disabled: Bool
+        // The uploaded image is the original, and that original's hash, which is
+        // omitted when nil (issue #651).
+        let uncompressed: Bool
+        let image_sha256: String?
     }
 
     private struct FollowBody: Encodable {
@@ -193,6 +197,16 @@ final class RealAPI: Networking {
 
     private struct CategoryBody: Encodable {
         let category: String
+    }
+
+    private struct ReplaceImageBody: Encodable {
+        let image_url: String
+        // Omitted when nil.
+        let image_sha256: String?
+    }
+
+    private struct AudienceBody: Encodable {
+        let audience: String
     }
 
     private struct EditPostBody: Encodable {
@@ -708,9 +722,17 @@ final class RealAPI: Networking {
         )
     }
 
+    func getUncompressedQuota(sessionManagementToken: String) async throws -> Data {
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmentPosts, GVOAppConstants.pathSegmentUncompressedQuota],
+            method: .get,
+            authToken: sessionManagementToken
+        )
+    }
+
     /// Creates and stores a new post. A nil `imageURL` creates a text-only post (#307).
-    func makePost(sessionManagementToken: String, imageURL: String?, caption: String, audience: String? = nil, captionFont: String = "default", backgroundColor: String = "default", commentsDisabled: Bool = false) async throws -> Data {
-        let body = MakePostBody(image_url: imageURL, caption: caption, audience: audience, caption_font: captionFont, background_color: backgroundColor, comments_disabled: commentsDisabled)
+    func makePost(sessionManagementToken: String, imageURL: String?, caption: String, audience: String? = nil, captionFont: String = "default", backgroundColor: String = "default", commentsDisabled: Bool = false, uncompressed: Bool = false, imageSHA256: String? = nil) async throws -> Data {
+        let body = MakePostBody(image_url: imageURL, caption: caption, audience: audience, caption_font: captionFont, background_color: backgroundColor, comments_disabled: commentsDisabled, uncompressed: uncompressed, image_sha256: imageSHA256)
         let requestBody = try encode(body)
 
         return try await performRequest(
@@ -738,6 +760,25 @@ final class RealAPI: Networking {
             pathSegments: [GVOAppConstants.pathSegmentPosts, postIdentifier, GVOAppConstants.pathSegmentEdit],
             method: .post,
             body: requestBody,
+            authToken: sessionManagementToken
+        )
+    }
+
+    func replacePostImage(sessionManagementToken: String, postIdentifier: String, imageURL: String, imageSHA256: String?) async throws -> Data {
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmentPosts, postIdentifier, GVOAppConstants.pathSegmentReplaceImage],
+            method: .post,
+            body: try encode(ReplaceImageBody(image_url: imageURL, image_sha256: imageSHA256)),
+            authToken: sessionManagementToken
+        )
+    }
+
+    /// Owner-only: changes who may see an existing post (issue #650).
+    func setPostAudience(sessionManagementToken: String, postIdentifier: String, audience: String) async throws -> Data {
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmentPosts, postIdentifier, GVOAppConstants.pathSegmentAudience],
+            method: .post,
+            body: try encode(AudienceBody(audience: audience)),
             authToken: sessionManagementToken
         )
     }
@@ -993,6 +1034,16 @@ final class RealAPI: Networking {
         )
     }
     
+    /// Author-only: changes who may see an existing comment (issue #650).
+    func setCommentAudience(sessionManagementToken: String, postIdentifier: String, commentThreadIdentifier: String, commentIdentifier: String, audience: String) async throws -> Data {
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmentPosts, postIdentifier, GVOAppConstants.pathSegmentThreads, commentThreadIdentifier, GVOAppConstants.pathSegmentComments, commentIdentifier, GVOAppConstants.pathSegmentAudience],
+            method: .post,
+            body: try encode(AudienceBody(audience: audience)),
+            authToken: sessionManagementToken
+        )
+    }
+
     /// Reports a comment for a specific reason.
     func reportComment(sessionManagementToken: String, postIdentifier: String, commentThreadIdentifier: String, commentIdentifier: String, reason: String) async throws -> Data {
         let body = ReportBody(reason: reason)
