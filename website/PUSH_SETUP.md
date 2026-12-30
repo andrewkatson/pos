@@ -24,16 +24,18 @@ outcomes via in-app reconciliation, #282).
 1. Create a Firebase project and add a **Web app**; enable Cloud Messaging.
 2. In Cloud Messaging → Web configuration, generate a **Web Push certificate**
    (VAPID key pair) and copy the public key.
-3. Export these in the deploy environment before running `deploy-web.sh` (they
-   are public client identifiers, not secrets):
+3. Put these in `/var/www/smiling-social/web-deploy.env` on the deploy host, which
+   `deploy-web.sh` loads on every run (or pass another file with `--env-file`).
+   They are public client identifiers, not secrets. The script stops if one is
+   missing:
 
    ```bash
-   export VITE_FIREBASE_API_KEY=...
-   export VITE_FIREBASE_AUTH_DOMAIN=<project>.firebaseapp.com
-   export VITE_FIREBASE_PROJECT_ID=<project>
-   export VITE_FIREBASE_MESSAGING_SENDER_ID=...
-   export VITE_FIREBASE_APP_ID=...
-   export VITE_FIREBASE_VAPID_KEY=<public VAPID key>
+   VITE_FIREBASE_API_KEY=...
+   VITE_FIREBASE_AUTH_DOMAIN="<project>.firebaseapp.com"
+   VITE_FIREBASE_PROJECT_ID="<project>"
+   VITE_FIREBASE_MESSAGING_SENDER_ID=...
+   VITE_FIREBASE_APP_ID=...
+   VITE_FIREBASE_VAPID_KEY="<public VAPID key>"
    ```
 
 4. The backend must have the **same** Firebase project's service-account JSON in
