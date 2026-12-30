@@ -11,8 +11,8 @@
  * in package.json, which is pinned to an exact version (not a ^range) for that
  * reason — bump both together.
  */
-importScripts('https://www.gstatic.com/firebasejs/12.17.0/firebase-app-compat.js')
-importScripts('https://www.gstatic.com/firebasejs/12.17.0/firebase-messaging-compat.js')
+importScripts('https://www.gstatic.com/firebasejs/13.5.0/firebase-app-compat.js')
+importScripts('https://www.gstatic.com/firebasejs/13.5.0/firebase-messaging-compat.js')
 
 function readConfig() {
   try {
