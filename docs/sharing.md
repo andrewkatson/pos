@@ -16,7 +16,9 @@ renamed keeps working while the old name is held
 out: see [What a recipient sees](#what-a-recipient-sees-issue-381) below. On
 someone else's profile, a signed-in viewer's menu also offers **Report** (or
 **Retract report**) for the account — see
-[Reporting an account](reporting.md#reporting-an-account-issue-602).
+[Reporting an account](reporting.md#reporting-an-account-issue-602). On your own it
+also holds the bio and mood controls — see
+[Managing your own profile](profiles.md#managing-your-own-profile).
 
 Each client uses its native mechanism: iOS presents the system share sheet,
 Android fires an `ACTION_SEND` chooser, and the website uses the Web Share API

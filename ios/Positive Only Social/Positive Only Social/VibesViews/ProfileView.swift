@@ -82,8 +82,17 @@ struct ProfileBodyView: View {
 
     /// Whether the owner's mood editor sheet is open (issue #628).
     @State private var isEditingMood = false
+
+    /// Delete confirmations opened from the options menu (issue #673), and the
+    /// reason shown if a delete fails.
+    @State private var isConfirmingBioDelete = false
+    @State private var isConfirmingMoodDelete = false
+    @State private var deleteErrorMessage: String?
+
+    /// Whether the system photo picker is open (issue #7).
+    @State private var showPhotosPicker = false
     
-    /// Whether the profile's options popover (Share Profile, issue #510) is open.
+    /// Whether the profile's options popover (issue #510) is open.
     @State private var showProfileMenu = false
     // Confetti when the viewer scrolls to the end of the grid (issue #528).
     @StateObject private var celebration = EndOfListCelebration()
@@ -176,33 +185,8 @@ struct ProfileBodyView: View {
     @ViewBuilder
     private var profileHeader: some View {
         VStack {
-            // The profile's options menu (issue #510), at the top-right of the
-            // header where the post rows keep theirs. Lives in the body rather
-            // than the navigation bar so both containers — the pushed profile
-            // and the Profile tab — get it from one implementation.
-            HStack {
-                Spacer()
-                Button {
-                    showProfileMenu = true
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .foregroundColor(.secondary)
-                        .padding(8)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Profile options")
-                .accessibilityIdentifier("ProfileOptionsButton")
-                // Anchored to the button, like the post menus (issue #477).
-                .popover(isPresented: $showProfileMenu, attachmentAnchor: .rect(.bounds)) {
-                    profileMenu
-                    // Without this a popover becomes a sheet in a compact
-                    // size class — i.e. everywhere on iPhone.
-                        .presentationCompactAdaptation(.popover)
-                }
-            }
-            .padding(.top, 4)
-            
+            optionsRow
+
             // The large header avatar (issue #7). The owner previews a
             // not-yet-approved upload immediately; everyone else sees the live
             // approved photo (or the placeholder).
@@ -223,13 +207,13 @@ struct ProfileBodyView: View {
             }
 
             // The mood (issue #628), shown to everyone under the avatar — the
-            // username itself is the navigation title — with an owner-only
-            // Set/Change button.
-            moodSection
+            // username itself is the navigation title.
+            if !viewModel.mood.isEmpty {
+                moodPill
+            }
 
-            // The owner's own set / remove controls.
             if viewModel.isOwnProfile {
-                ownPhotoControls
+                ownPhotoStatus
             }
 
             // The owner's incoming follow requests (issue #96), offered while
@@ -292,8 +276,7 @@ struct ProfileBodyView: View {
                     .accessibilityIdentifier("MembershipNumberLabel")
             }
             
-            // The user's bio (issue #380), shown to everyone when set; the owner
-            // gets an edit affordance below it.
+            // The user's bio (issue #380), shown to everyone when set.
             bioSection
             
             if !viewModel.isOwnProfile {
@@ -352,10 +335,81 @@ struct ProfileBodyView: View {
         }
     }
     
+    /// The profile's options menu (issue #510), at the top-right of the
+    /// header where the post rows keep theirs. Lives in the body rather
+    /// than the navigation bar so both containers — the pushed profile
+    /// and the Profile tab — get it from one implementation.
+    /// The editors, picker and delete confirmations its rows open hang off this
+    /// row, which is always on screen.
+    private var optionsRow: some View {
+        HStack {
+            Spacer()
+            Button {
+                showProfileMenu = true
+            } label: {
+                Image(systemName: "ellipsis")
+                    .foregroundColor(.secondary)
+                    .padding(8)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Profile options")
+            .accessibilityIdentifier("ProfileOptionsButton")
+            // Anchored to the button, like the post menus (issue #477).
+            .popover(isPresented: $showProfileMenu, attachmentAnchor: .rect(.bounds)) {
+                profileMenu
+                // Without this a popover becomes a sheet in a compact
+                // size class — i.e. everywhere on iPhone.
+                    .presentationCompactAdaptation(.popover)
+            }
+        }
+        .padding(.top, 4)
+        .sheet(isPresented: $isEditingBio) {
+            BioComposerView(viewModel: viewModel)
+        }
+        .sheet(isPresented: $isEditingMood) {
+            MoodComposerView(viewModel: viewModel)
+        }
+        .photosPicker(
+            isPresented: $showPhotosPicker,
+            selection: $selectedPhotoItem,
+            matching: .images,
+            photoLibrary: .shared()
+        )
+        .onChange(of: selectedPhotoItem) { _, profilePicture in
+            uploadPickedPhoto(profilePicture)
+        }
+        .modifier(DeleteProfileTextAlerts(
+            isConfirmingBioDelete: $isConfirmingBioDelete,
+            isConfirmingMoodDelete: $isConfirmingMoodDelete,
+            errorMessage: $deleteErrorMessage,
+            deleteBio: deleteBio,
+            deleteMood: deleteMood
+        ))
+    }
+
+    /// Deleting is a save of an empty value; the server clears the field.
+    private func deleteBio() {
+        Task {
+            if await !viewModel.updateBio("") {
+                deleteErrorMessage = viewModel.bioErrorMessage ?? "Could not delete your bio. Please try again."
+            }
+        }
+    }
+
+    private func deleteMood() {
+        Task {
+            if await !viewModel.updateMood("") {
+                deleteErrorMessage = viewModel.moodErrorMessage ?? "Could not delete your mood. Please try again."
+            }
+        }
+    }
+
     /// The profile's options (issue #510): Share Profile, offered on every
     /// profile — your own and everyone else's — since the link needs no
-    /// session to open; and on anyone else's profile, Report / Retract Report
-    /// for the account (issue #602). Each row closes the popover before acting,
+    /// session to open; on your own, the photo, bio and mood controls (issue
+    /// #673); and on anyone else's profile, Report / Retract Report for the
+    /// account (issue #602). Each row closes the popover before acting,
     /// since its flow presents a sheet or alert of its own (see
     /// PostDetailView.menuRow).
     @ViewBuilder
@@ -364,7 +418,9 @@ struct ProfileBodyView: View {
             profileMenuRow("Share Profile", identifier: "ShareProfileActionButton") {
                 viewModel.shareProfile()
             }
-            if !viewModel.isOwnProfile {
+            if viewModel.isOwnProfile {
+                ownProfileMenuRows
+            } else {
                 if viewModel.isAccountReported {
                     profileMenuRow("Retract Report", identifier: "RetractReportAccountActionButton") {
                         viewModel.showRetractAccountReportDialog = true
@@ -378,6 +434,45 @@ struct ProfileBodyView: View {
         }
         .padding(.vertical, 6)
         .frame(minWidth: 200, alignment: .leading)
+    }
+
+    /// The owner's rows: photo (issue #7), bio (issue #380) and mood (issue
+    /// #628). They wait for the details to load, since until then there is no
+    /// telling Add from Edit.
+    @ViewBuilder
+    private var ownProfileMenuRows: some View {
+        if viewModel.profileDetails != nil {
+            Group {
+                profileMenuRow(viewModel.hasProfilePhoto ? "Change Photo" : "Add Photo",
+                               identifier: "ProfilePhotoPicker") {
+                    pickPhoto()
+                }
+                if viewModel.hasProfilePhoto {
+                    profileMenuRow("Remove Photo", identifier: "RemoveProfilePhotoButton", destructive: true) {
+                        Task { await viewModel.removeProfilePhoto() }
+                    }
+                }
+            }
+            .disabled(viewModel.isUpdatingPhoto)
+
+            profileMenuRow(viewModel.bio.isEmpty ? "Add Bio" : "Edit Bio", identifier: "EditBioButton") {
+                isEditingBio = true
+            }
+            if !viewModel.bio.isEmpty {
+                profileMenuRow("Delete Bio", identifier: "DeleteBioButton", destructive: true) {
+                    isConfirmingBioDelete = true
+                }
+            }
+
+            profileMenuRow(viewModel.mood.isEmpty ? "Add Mood" : "Edit Mood", identifier: "EditMoodButton") {
+                isEditingMood = true
+            }
+            if !viewModel.mood.isEmpty {
+                profileMenuRow("Delete Mood", identifier: "DeleteMoodButton", destructive: true) {
+                    isConfirmingMoodDelete = true
+                }
+            }
+        }
     }
 
     private func profileMenuRow(_ title: String, identifier: String, destructive: Bool = false,
@@ -397,60 +492,24 @@ struct ProfileBodyView: View {
         .accessibilityIdentifier(identifier)
     }
     
-    /// The owner's profile-photo controls (issue #7): pick a photo to upload and
-    /// set, remove the current one, plus the async review status. Only shown on
-    /// your own profile.
-    @State private var showPhotoOptions = false
-    @State private var showPhotosPicker = false
-    
-    private var ownPhotoControls: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 12) {
-                Button {
-                    showPhotoOptions = true
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .foregroundColor(.secondary)
-                        .padding(8)
-                        .contentShape(Rectangle())
-                }
-                .disabled(viewModel.isUpdatingPhoto)
-                .font(.subheadline)
-                .accessibilityLabel("Profile photo options")
-                .accessibilityIdentifier("ProfilePhotoMenuButton")
-                .confirmationDialog("Profile Photo", isPresented: $showPhotoOptions, titleVisibility: .hidden) {
-                    let pickerLabel = Label(
-                        viewModel.hasProfilePhoto ? "Change Photo" : "Add Photo",
-                        systemImage: "photo.on.rectangle.angled"
-                    )
-
-                    Button {
-                        if isUITesting() {
-                            if let testImage = UIImage(systemName: "person.fill"),
-                               let data = testImage.jpegData(compressionQuality: 0.8) {
-                                Task { await viewModel.updateProfilePhoto(imageData: data) }
-                            }
-                        } else {
-                            showPhotosPicker = true
-                        }
-                    } label: {
-                        pickerLabel
-                    }
-                    .accessibilityIdentifier("ProfilePhotoPicker")
-
-                    if viewModel.hasProfilePhoto {
-                        Button(role: .destructive) {
-                            Task { await viewModel.removeProfilePhoto() }
-                        } label: {
-                            Label("Remove", systemImage: "trash")
-                        }
-                        .accessibilityIdentifier("RemoveProfilePhotoButton")
-                    }
-
-                    Button("Cancel", role: .cancel) { }
-                }
+    /// Opens the photo picker; UI tests can't drive the system one, so there a
+    /// stand-in image is uploaded directly.
+    private func pickPhoto() {
+        if isUITesting() {
+            if let testImage = UIImage(systemName: "person.fill"),
+               let data = testImage.jpegData(compressionQuality: 0.8) {
+                Task { await viewModel.updateProfilePhoto(imageData: data) }
             }
+        } else {
+            showPhotosPicker = true
+        }
+    }
 
+    /// The owner's profile-photo progress, review status and errors (issue #7).
+    /// The controls themselves are in the options menu. Only shown on your own
+    /// profile.
+    private var ownPhotoStatus: some View {
+        VStack(spacing: 8) {
             if viewModel.isUpdatingPhoto {
                 ProgressView()
             } else if viewModel.profileImageStatus == "pending" {
@@ -472,36 +531,30 @@ struct ProfileBodyView: View {
                     .accessibilityIdentifier("ProfilePhotoError")
             }
         }
-        .photosPicker(
-            isPresented: $showPhotosPicker,
-            selection: $selectedPhotoItem,
-            matching: .images,
-            photoLibrary: .shared()
-        )
-        .onChange(of: selectedPhotoItem) { _, profilePicture in
-            guard let profilePicture else { return }
-            // Clear the selection before the async load so a slow load can't
-            // wipe out a newer pick when it finishes.
-            selectedPhotoItem = nil
-            Task {
-                do {
-                    // Pass the original bytes through: S3Uploader.compressImage
-                    // re-encodes them to fit the size limit, so converting here
-                    // would only cost quality.
-                    if let rawData = try await profilePicture.loadTransferable(type: Data.self) {
-                        await viewModel.updateProfilePhoto(imageData: rawData)
-                    }
-                } catch {
-                    viewModel.photoErrorMessage = "Failed to load selected photo."
+    }
+
+    /// Uploads the photo the owner just picked.
+    private func uploadPickedPhoto(_ profilePicture: PhotosPickerItem?) {
+        guard let profilePicture else { return }
+        // Clear the selection before the async load so a slow load can't
+        // wipe out a newer pick when it finishes.
+        selectedPhotoItem = nil
+        Task {
+            do {
+                // Pass the original bytes through: S3Uploader.compressImage
+                // re-encodes them to fit the size limit, so converting here
+                // would only cost quality.
+                if let rawData = try await profilePicture.loadTransferable(type: Data.self) {
+                    await viewModel.updateProfilePhoto(imageData: rawData)
                 }
+            } catch {
+                viewModel.photoErrorMessage = "Failed to load selected photo."
             }
         }
     }
 
-
-    /// The bio (issue #380): the text when set, plus an owner-only Edit/Add
-    /// button that opens the composer sheet. Editing is only ever offered on
-    /// your own profile, mirroring the photo controls.
+    /// The bio (issue #380): the text when set, or a hint on your own profile.
+    /// The owner changes it from the options menu.
     @ViewBuilder
     private var bioSection: some View {
         VStack(spacing: 6) {
@@ -516,50 +569,19 @@ struct ProfileBodyView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
-
-            if viewModel.isOwnProfile {
-                Button {
-                    isEditingBio = true
-                } label: {
-                    Text(viewModel.bio.isEmpty ? "Add Bio" : "Edit Bio")
-                        .font(.subheadline)
-                }
-                .accessibilityIdentifier("EditBioButton")
-            }
         }
         .padding(.top, 4)
-        .sheet(isPresented: $isEditingBio) {
-            BioComposerView(viewModel: viewModel)
-        }
     }
 
-    /// The mood pill (issue #628) plus, on your own profile, the button that
-    /// opens the mood composer.
-    @ViewBuilder
-    private var moodSection: some View {
-        VStack(spacing: 6) {
-            if !viewModel.mood.isEmpty {
-                Text(viewModel.mood)
-                    .font(.subheadline)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.secondary.opacity(0.15)))
-                    .accessibilityLabel("Mood: \(viewModel.mood)")
-                    .accessibilityIdentifier("ProfileMood")
-            }
-            if viewModel.isOwnProfile {
-                Button {
-                    isEditingMood = true
-                } label: {
-                    Text(viewModel.mood.isEmpty ? "Set Mood" : "Change Mood")
-                        .font(.subheadline)
-                }
-                .accessibilityIdentifier("EditMoodButton")
-            }
-        }
-        .sheet(isPresented: $isEditingMood) {
-            MoodComposerView(viewModel: viewModel)
-        }
+    /// The mood pill (issue #628).
+    private var moodPill: some View {
+        Text(viewModel.mood)
+            .font(.subheadline)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(Color.secondary.opacity(0.15)))
+            .accessibilityLabel("Mood: \(viewModel.mood)")
+            .accessibilityIdentifier("ProfileMood")
     }
 
     /// The view for displaying the user's posts
@@ -668,6 +690,45 @@ struct ProfileBodyView: View {
 
 #Preview {
     ProfileView(user: User(username: "test", identityIsVerified: true), api: PreviewHelpers.api, keychainHelper: PreviewHelpers.keychainHelper)
+}
+
+/// The confirmations for deleting your own bio or mood from the options menu
+/// (issue #673), and the alert for a delete that failed.
+private struct DeleteProfileTextAlerts: ViewModifier {
+    @Binding var isConfirmingBioDelete: Bool
+    @Binding var isConfirmingMoodDelete: Bool
+    @Binding var errorMessage: String?
+    let deleteBio: () -> Void
+    let deleteMood: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Delete Bio?", isPresented: $isConfirmingBioDelete) {
+                Button("Delete", role: .destructive, action: deleteBio)
+                    .accessibilityIdentifier("ConfirmDeleteBioButton")
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Your bio will be removed from your profile.")
+            }
+            .alert("Delete Mood?", isPresented: $isConfirmingMoodDelete) {
+                Button("Delete", role: .destructive, action: deleteMood)
+                    .accessibilityIdentifier("ConfirmDeleteMoodButton")
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Your mood will be removed from your profile.")
+            }
+            .alert(
+                "Couldn't Delete",
+                isPresented: Binding(
+                    get: { errorMessage != nil },
+                    set: { if !$0 { errorMessage = nil } }
+                )
+            ) {
+                Button("OK") { errorMessage = nil }
+            } message: {
+                Text(errorMessage ?? "")
+            }
+    }
 }
 
 /// The composer sheet for editing your own bio (issue #380). A plain multi-line
