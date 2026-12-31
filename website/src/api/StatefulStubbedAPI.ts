@@ -367,6 +367,8 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
   private nextFollowRequestId = 1
   private sessions: SessionMock[] = []
   private loginCookies: LoginCookieMock[] = []
+  /** Stands in for the browser's HttpOnly remember-me cookie (issue #268). */
+  private rememberMeCookie: LoginCookieMock | null = null
   private twoFactorChallenges: TwoFactorChallengeMock[] = []
   private posts: PostMock[] = []
   private commentThreads: CommentThreadMock[] = []
@@ -533,21 +535,13 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     const sessionToken = newId()
     this.sessions.push({ managementToken: sessionToken, userId: user.id })
 
-    let seriesIdentifier: string | undefined
-    let loginCookieToken: string | undefined
-    if (body.remember_me) {
-      seriesIdentifier = newId()
-      loginCookieToken = newId()
-      this.loginCookies.push({ seriesIdentifier, token: loginCookieToken, userId: user.id })
-    }
+    this.setRememberMeCookie(user.id, Boolean(body.remember_me))
 
     this.setToken(sessionToken)
     return {
       session_management_token: sessionToken,
       user_id: user.id,
       username: user.username,
-      series_identifier: seriesIdentifier,
-      login_cookie_token: loginCookieToken,
       membership_number: user.membershipNumber,
     }
   }
@@ -578,21 +572,13 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     const sessionToken = newId()
     this.sessions.push({ managementToken: sessionToken, userId: user.id })
 
-    let seriesIdentifier: string | undefined
-    let loginCookieToken: string | undefined
-    if (body.remember_me) {
-      seriesIdentifier = newId()
-      loginCookieToken = newId()
-      this.loginCookies.push({ seriesIdentifier, token: loginCookieToken, userId: user.id })
-    }
+    this.setRememberMeCookie(user.id, Boolean(body.remember_me))
 
     this.setToken(sessionToken)
     return {
       session_management_token: sessionToken,
       user_id: user.id,
       username: user.username,
-      series_identifier: seriesIdentifier,
-      login_cookie_token: loginCookieToken,
       membership_number: user.membershipNumber,
     }
   }
@@ -712,39 +698,47 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     const sessionToken = newId()
     this.sessions.push({ managementToken: sessionToken, userId: user.id })
 
-    let seriesIdentifier: string | undefined
-    let loginCookieToken: string | undefined
-    if (body.remember_me) {
-      seriesIdentifier = newId()
-      loginCookieToken = newId()
-      this.loginCookies.push({ seriesIdentifier, token: loginCookieToken, userId: user.id })
-    }
+    this.setRememberMeCookie(user.id, Boolean(body.remember_me))
 
     this.setToken(sessionToken)
     return {
       session_management_token: sessionToken,
       user_id: user.id,
       username: user.username,
-      series_identifier: seriesIdentifier,
-      login_cookie_token: loginCookieToken,
       created_account: createdAccount,
       ...(createdAccount ? { membership_number: user.membershipNumber } : {}),
+    }
+  }
+
+  /** Drops the login this browser remembers and, if asked, remembers a new one. */
+  private setRememberMeCookie(userId: string, remember: boolean): void {
+    const previous = this.rememberMeCookie?.seriesIdentifier
+    this.loginCookies = this.loginCookies.filter((c) => c.seriesIdentifier !== previous)
+    this.rememberMeCookie = null
+    if (remember) {
+      const cookie = { seriesIdentifier: newId(), token: newId(), userId }
+      this.loginCookies.push(cookie)
+      this.rememberMeCookie = { ...cookie }
     }
   }
 
   async loginWithRememberMe(
     body: LoginWithRememberMeRequest,
   ): Promise<LoginWithRememberMeResponse> {
-    const cookie = this.loginCookies.find((c) => c.seriesIdentifier === body.series_identifier)
+    const sent = body.series_identifier
+      ? { seriesIdentifier: body.series_identifier, token: body.login_cookie_token }
+      : this.rememberMeCookie
+    const cookie = this.loginCookies.find((c) => c.seriesIdentifier === sent?.seriesIdentifier)
     if (!cookie) {
       throw new ApiError(400, 'Series identifier does not exist')
     }
-    if (cookie.token !== body.login_cookie_token) {
+    if (cookie.token !== sent?.token) {
       throw new ApiError(400, 'Login cookie token does not match')
     }
 
     // Rotate the cookie token.
     cookie.token = newId()
+    this.rememberMeCookie = { ...cookie }
 
     const oldSession = this.sessions.find(
       (s) => s.managementToken === body.session_management_token,
@@ -754,10 +748,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     this.sessions.push({ managementToken: newSessionToken, userId })
 
     this.setToken(newSessionToken)
-    return {
-      login_cookie_token: cookie.token,
-      session_management_token: newSessionToken,
-    }
+    return { session_management_token: newSessionToken }
   }
 
   async loginWithTwoFactor(body: LoginTwoFactorRequest): Promise<AuthResponse> {
@@ -792,21 +783,13 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     const sessionToken = newId()
     this.sessions.push({ managementToken: sessionToken, userId: user.id })
 
-    let seriesIdentifier: string | undefined
-    let loginCookieToken: string | undefined
-    if (challenge.rememberMe) {
-      seriesIdentifier = newId()
-      loginCookieToken = newId()
-      this.loginCookies.push({ seriesIdentifier, token: loginCookieToken, userId: user.id })
-    }
+    this.setRememberMeCookie(user.id, challenge.rememberMe)
 
     this.setToken(sessionToken)
     return {
       session_management_token: sessionToken,
       user_id: user.id,
       username: user.username,
-      series_identifier: seriesIdentifier,
-      login_cookie_token: loginCookieToken,
       membership_number: user.membershipNumber,
     }
   }
@@ -872,7 +855,8 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
   }
 
   async logout(): Promise<MessageResponse> {
-    this.requireUser()
+    const user = this.requireUser()
+    this.setRememberMeCookie(user.id, false)
     this.sessions = this.sessions.filter((s) => s.managementToken !== this.token)
     this.setToken(null)
     return { message: 'Logout successful' }

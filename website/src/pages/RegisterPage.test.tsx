@@ -265,6 +265,7 @@ test('greets the new member with their join number, then navigates to check-emai
   expect(vi.mocked(apiClient.setToken)).toHaveBeenCalledWith(null)
   expect(localStorageMock.removeItem).toHaveBeenCalledWith('session_token')
   expect(sessionStorageMock.removeItem).toHaveBeenCalledWith('session_token')
+  expect(localStorageMock.removeItem).toHaveBeenCalledWith('remembered')
   expect(localStorageMock.removeItem).toHaveBeenCalledWith('series_identifier')
   expect(localStorageMock.removeItem).toHaveBeenCalledWith('login_cookie_token')
   // Remembered for their first visit to /home, after verifying (issue #589).

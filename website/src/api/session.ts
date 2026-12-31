@@ -122,45 +122,58 @@ export function clearSession(): void {
     localStorage.removeItem(key)
     sessionStorage.removeItem(key)
   })
-  clearRememberMeTokens()
+  clearRemembered()
   // Acceptance belongs to the session that gave it; the next sign-in asks again.
   resetPrivacyPolicyAcceptance()
 }
 
-// "Remember Me" tokens persisted across browser restarts so the app can rotate
-// the session via the remember endpoint on startup (mirrors the native clients'
-// WelcomeScreen auto-login).
-//
-// NOTE: localStorage matches the existing session-token storage but is readable
-// by any script on the page (XSS-exposed). The hardened alternative is an
-// httpOnly+Secure+SameSite cookie set by the backend, so JS can never read these
-// long-lived credentials — that requires backend changes (the remember endpoint
-// would read the cookie instead of the JSON body, plus CSRF protection).
-const SERIES_IDENTIFIER_KEY = 'series_identifier'
-const LOGIN_COOKIE_TOKEN_KEY = 'login_cookie_token'
+// "Remember Me" credentials live in an HttpOnly cookie the backend sets, so no
+// script on the page can read them (issue #268). All that is stored here is
+// that there is one, so startup knows to rotate the session (see rememberMe.ts).
+const REMEMBERED_KEY = 'remembered'
 
-export interface RememberMeTokens {
-  seriesIdentifier: string
-  loginCookieToken: string
+// Where the credentials themselves were kept before issue #268.
+const LEGACY_SERIES_IDENTIFIER_KEY = 'series_identifier'
+const LEGACY_LOGIN_COOKIE_TOKEN_KEY = 'login_cookie_token'
+
+export interface LegacyRememberMeTokens {
+  series_identifier: string
+  login_cookie_token: string
 }
 
-export function saveRememberMeTokens(tokens: RememberMeTokens): void {
-  localStorage.setItem(SERIES_IDENTIFIER_KEY, tokens.seriesIdentifier)
-  localStorage.setItem(LOGIN_COOKIE_TOKEN_KEY, tokens.loginCookieToken)
+/** Records that the backend set a remember-me cookie, and drops any legacy tokens. */
+export function markRemembered(): void {
+  clearLegacyRememberMeTokens()
+  localStorage.setItem(REMEMBERED_KEY, '1')
 }
 
-export function loadRememberMeTokens(): RememberMeTokens | null {
-  const seriesIdentifier = localStorage.getItem(SERIES_IDENTIFIER_KEY)
-  const loginCookieToken = localStorage.getItem(LOGIN_COOKIE_TOKEN_KEY)
+export function isRemembered(): boolean {
+  return localStorage.getItem(REMEMBERED_KEY) !== null
+}
+
+/** Tokens an older version of the site left in localStorage, if any. */
+export function loadLegacyRememberMeTokens(): LegacyRememberMeTokens | null {
+  const seriesIdentifier = localStorage.getItem(LEGACY_SERIES_IDENTIFIER_KEY)
+  const loginCookieToken = localStorage.getItem(LEGACY_LOGIN_COOKIE_TOKEN_KEY)
   if (!seriesIdentifier || !loginCookieToken) {
     // If either key is missing, treat any partial state as stale.
-    clearRememberMeTokens()
+    clearLegacyRememberMeTokens()
     return null
   }
-  return { seriesIdentifier, loginCookieToken }
+  return { series_identifier: seriesIdentifier, login_cookie_token: loginCookieToken }
 }
 
-export function clearRememberMeTokens(): void {
-  localStorage.removeItem(SERIES_IDENTIFIER_KEY)
-  localStorage.removeItem(LOGIN_COOKIE_TOKEN_KEY)
+function clearLegacyRememberMeTokens(): void {
+  localStorage.removeItem(LEGACY_SERIES_IDENTIFIER_KEY)
+  localStorage.removeItem(LEGACY_LOGIN_COOKIE_TOKEN_KEY)
+}
+
+/**
+ * Stops startup from using the remember-me cookie. Only the backend can clear
+ * the cookie itself (logging out does); one left behind is no use alone, as the
+ * remember endpoint also needs a live session token for the same account.
+ */
+export function clearRemembered(): void {
+  localStorage.removeItem(REMEMBERED_KEY)
+  clearLegacyRememberMeTokens()
 }

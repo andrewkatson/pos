@@ -429,6 +429,9 @@ class Fields:
     user_id = "user_id"
     series_identifier = "series_identifier"
     login_cookie_token = "login_cookie_token"
+    # Set by the website to keep the remember-me credentials in an HttpOnly
+    # cookie instead of the JSON body (issue #268).
+    remember_me_cookie = "remember_me_cookie"
     session_management_token = "session_management_token"
     post_identifier = "post_identifier"
     image_url = "image_url"
@@ -605,6 +608,13 @@ class Fields:
 # Lengths of things
 LEN_LOGIN_COOKIE_TOKEN = 32
 LEN_SESSION_MANAGEMENT_TOKEN = 32
+
+# The website's remember-me cookie (issue #268), holding
+# "<series identifier>.<login cookie token>". Browsers only accept a __Host-
+# name from the API host itself, over HTTPS, so no sibling subdomain can plant
+# one. Every remember-me login renews the year.
+REMEMBER_ME_COOKIE_NAME = "__Host-remember_me"
+REMEMBER_ME_COOKIE_MAX_AGE_SECONDS = 365 * 24 * 60 * 60
 
 # Size of post batches
 POST_BATCH_SIZE = 10
