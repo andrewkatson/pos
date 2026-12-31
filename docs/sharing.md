@@ -134,8 +134,11 @@ backend links to the image at `FRONTEND_BASE_URL`, so deploy the website before
 the backend when adding or renaming it.
 
 The generic site card is served with a **200**, the one exception to the 404 rule
-above. Messages shows no card at all for an error status. Hidden and nonexistent
-items still get identical responses, and the card is marked `noindex`.
+above. Messages shows no card at all for an error status. Its `og:url` is the link
+that was shared, not the home page, so tapping the card still opens the item for
+someone allowed to see it. That URL comes from the request alone, so hidden and
+nonexistent items still get otherwise identical responses. The card is also marked
+`noindex`, as a backstop.
 
 A shared profile link, `https://smiling.social/profile/<username>`, unfurls the
 same way (issue #510): the card is the username, the bio (or a generic

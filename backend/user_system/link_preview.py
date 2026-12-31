@@ -118,14 +118,20 @@ def render_post_preview(*, title, description, canonical_url, image_url, og_type
 """
 
 
-def render_missing_preview(*, site_url):
+def render_missing_preview(*, site_url, shared_url):
     """The document served when a shared link points at a post or profile that is
     gone, hidden, or not public. It is deliberately indistinguishable from the
     never-existed case — a crawler must not be able to probe moderation state —
     and carries no post-specific tags.
 
     It is served with a 200, because Messages drops the whole card on an error
-    status (issue #590); `noindex` keeps search engines from indexing it."""
+    status (issue #590); `noindex` is a backstop against a search engine indexing
+    it.
+
+    `shared_url` is the link as it was shared. Apple's previews take the card's
+    address from `og:url`, so naming the home page there would send a friend who
+    may see the post to the wrong place. It must be built from the request alone,
+    never from a stored value, or it would reveal that the item exists."""
     image_url = site_image_url(site_url)
     tags = [
         ('name', 'description', SITE_DESCRIPTION),
@@ -133,7 +139,7 @@ def render_missing_preview(*, site_url):
         ('property', 'og:site_name', SITE_NAME),
         ('property', 'og:title', SITE_NAME),
         ('property', 'og:description', SITE_DESCRIPTION),
-        ('property', 'og:url', site_url),
+        ('property', 'og:url', shared_url),
         ('property', 'og:image', image_url),
         ('name', 'twitter:card', 'summary_large_image'),
         ('name', 'twitter:image', image_url),
