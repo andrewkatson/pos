@@ -51,13 +51,15 @@ jobs:
       id: plan
       run: python -m tools.update_models plan "$PLAN"
 
+    - name: Install what the classifiers need
+      if: steps.plan.outputs.replacements > 0 && env.HAS_OPENROUTER_KEY == 'true'
+      run: pip install openai Pillow
+
     - name: Try the replacements
       if: steps.plan.outputs.replacements > 0 && env.HAS_OPENROUTER_KEY == 'true'
       env:
         OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-      run: |
-        pip install openai Pillow
-        python -m tools.update_models probe "$PLAN"
+      run: python -m tools.update_models probe "$PLAN"
 
     - name: Get a token for the bot
       id: token
