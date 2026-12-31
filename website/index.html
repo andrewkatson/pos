@@ -3,18 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Vibes</title>
     <!--
       Site-level link preview (issue #381). This is a client-only SPA, so a
       crawler never runs the router and every path it fetches from S3 returns
       this same document — these tags are what a link to the site itself
-      unfurls as.
+      unfurls as. The image URL must be absolute and a PNG: previews resolve
+      neither relative URLs nor SVGs reliably (issue #590).
 
-      A *post* link (https://smiling.social/post/<id>) needs the post's own
-      title and image, which cannot come from a static file. CloudFront routes
-      crawler user-agents for /post/* to the backend's preview endpoint
-      instead; see website/cloudfront/link-preview.js.
+      A post or profile link needs its own title and image, which cannot come
+      from a static file. CloudFront routes crawler user-agents for /post/* and
+      /profile/* to the backend's preview endpoints instead; see
+      website/cloudfront/link-preview.js.
     -->
     <meta
       name="description"
@@ -28,7 +30,13 @@
       content="A positivity-only social network. Share what made your day better."
     />
     <meta property="og:url" content="https://smiling.social/" />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content="https://smiling.social/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The Vibes smiley logo" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://smiling.social/og-image.png" />
     <meta name="twitter:title" content="Vibes" />
     <meta
       name="twitter:description"

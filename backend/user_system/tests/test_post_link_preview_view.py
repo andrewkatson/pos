@@ -112,15 +112,15 @@ class PostLinkPreviewViewTests(PositiveOnlySocialTestCase):
         # The image URL comes off the post, not a placeholder.
         self.assertIn(self.post.image_url.rsplit('/', 1)[-1], image)
 
-    def test_text_only_post_degrades_to_a_summary_card(self):
-        """A text-only post (#307) has no image, so there is no large-image card
-        to render and no empty og:image tag to emit."""
+    def test_text_only_post_uses_the_branded_image(self):
+        """A text-only post (#307) has no image of its own; without a fallback
+        it would show in Messages as a bare box (issue #590)."""
         Post.objects.filter(pk=self.post.pk).update(image_url=None)
 
         html = self._html()
 
-        self.assertEqual(meta_content(html, 'name', 'twitter:card'), 'summary')
-        self.assertIsNone(meta_content(html, 'property', 'og:image'))
+        self.assertEqual(meta_content(html, 'name', 'twitter:card'), 'summary_large_image')
+        self.assertEqual(meta_content(html, 'property', 'og:image'), 'https://smiling.social/og-image.png')
 
     def test_caption_markup_is_escaped(self):
         """A caption is user text; it must not be able to close the meta tag or
@@ -154,11 +154,14 @@ class PostLinkPreviewViewTests(PositiveOnlySocialTestCase):
     # =========================================================================
 
     def _assert_generic_card(self):
-        html = self._html(expected_status=404)
+        # A 200: Messages drops the card entirely on an error status (#590).
+        html = self._html()
 
         self.assertEqual(meta_content(html, 'property', 'og:title'), link_preview.SITE_NAME)
         self.assertEqual(meta_content(html, 'property', 'og:type'), 'website')
-        self.assertIsNone(meta_content(html, 'property', 'og:image'))
+        # The branded image, never the post's own.
+        self.assertEqual(meta_content(html, 'property', 'og:image'), 'https://smiling.social/og-image.png')
+        self.assertEqual(meta_content(html, 'name', 'robots'), 'noindex')
         # Nothing about the post leaks — not even its id.
         self.assertNotIn(str(self.post_identifier), html)
 
@@ -183,7 +186,7 @@ class PostLinkPreviewViewTests(PositiveOnlySocialTestCase):
 
         response = self.client.get(url)
 
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 200)
         self.assertIn('no longer available', response.content.decode('utf-8'))
 
     def test_hidden_and_missing_posts_are_indistinguishable(self):

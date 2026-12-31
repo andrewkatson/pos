@@ -80,12 +80,18 @@ class PublicProfileViewTests(PositiveOnlySocialTestCase):
 
     def _assert_profile_hidden(self, message):
         """Every public endpoint for this profile reports it as not found."""
-        for url in (self.details_url, self.posts_url, self.preview_url):
+        for url in (self.details_url, self.posts_url):
             self.assertEqual(self.client.get(url).status_code, 404, msg=f"{message}: {url}")
+        # The preview is always a 200 (#590), so compare it with the card an
+        # unregistered name gets.
+        self.assertEqual(self.client.get(self.preview_url).content,
+                         self.client.get(self._preview_url('nobody_here_at_all')).content,
+                         msg=message)
 
     def _assert_profile_visible(self, message):
-        for url in (self.details_url, self.posts_url, self.preview_url):
+        for url in (self.details_url, self.posts_url):
             self.assertEqual(self.client.get(url).status_code, 200, msg=f"{message}: {url}")
+        self.assertIn(self.owner['username'], self._preview_html(), msg=message)
 
     def _set_avatar(self, user):
         url = f'https://test-bucket.s3.amazonaws.com/{user.id}/avatar.jpeg'
@@ -314,9 +320,12 @@ class PublicProfileViewTests(PositiveOnlySocialTestCase):
 
     def test_unregistered_username_is_not_found(self):
         for url in (self._details_url('nobody_here_at_all'),
-                    self._posts_url('nobody_here_at_all'),
-                    self._preview_url('nobody_here_at_all')):
+                    self._posts_url('nobody_here_at_all')):
             self.assertEqual(self.client.get(url).status_code, 404, msg=url)
+        # The preview is the generic site card, not an error (#590).
+        response = self.client.get(self._preview_url('nobody_here_at_all'))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('nobody_here_at_all', response.content.decode('utf-8'))
 
     def test_hidden_and_missing_profiles_are_indistinguishable(self):
         """Neither a shadow ban nor a minor's account can be confirmed by name."""
@@ -377,11 +386,11 @@ class PublicProfileViewTests(PositiveOnlySocialTestCase):
         self.assertEqual(_meta_content(html, 'property', 'og:type'), 'profile')
         self.assertEqual(_meta_content(html, 'property', 'og:site_name'), link_preview.SITE_NAME)
 
-    def test_preview_without_a_bio_uses_the_site_blurb(self):
+    def test_preview_without_a_bio_uses_the_profile_blurb(self):
         html = self._preview_html()
 
         self.assertEqual(_meta_content(html, 'property', 'og:description'),
-                         link_preview.DEFAULT_DESCRIPTION)
+                         link_preview.DEFAULT_PROFILE_DESCRIPTION)
 
     def test_preview_image_is_the_profile_photo(self):
         avatar = self._set_avatar(self.owner_user)
@@ -390,11 +399,11 @@ class PublicProfileViewTests(PositiveOnlySocialTestCase):
         self.assertEqual(_meta_content(html, 'property', 'og:image'), get_compressed_image_url(avatar))
         self.assertEqual(_meta_content(html, 'name', 'twitter:card'), 'summary_large_image')
 
-    def test_preview_without_a_photo_degrades_to_a_summary_card(self):
+    def test_preview_without_a_photo_uses_the_branded_image(self):
         html = self._preview_html()
 
-        self.assertIsNone(_meta_content(html, 'property', 'og:image'))
-        self.assertEqual(_meta_content(html, 'name', 'twitter:card'), 'summary')
+        self.assertEqual(_meta_content(html, 'property', 'og:image'), 'https://smiling.social/og-image.png')
+        self.assertEqual(_meta_content(html, 'name', 'twitter:card'), 'summary_large_image')
 
     def test_preview_escapes_bio_markup(self):
         PositiveOnlySocialUser.objects.filter(pk=self.owner_user.pk).update(
@@ -412,10 +421,11 @@ class PublicProfileViewTests(PositiveOnlySocialTestCase):
     def test_non_public_profile_gets_the_generic_card(self):
         UserBan.objects.create(user=self.owner_user, ban_type=BAN_TYPE_SHADOW)
 
-        html = self._preview_html(expected_status=404)
+        html = self._preview_html()
 
         self.assertEqual(_meta_content(html, 'property', 'og:type'), 'website')
         self.assertEqual(_meta_content(html, 'property', 'og:title'), link_preview.SITE_NAME)
+        self.assertEqual(_meta_content(html, 'property', 'og:image'), 'https://smiling.social/og-image.png')
         # Nothing about the account leaks — not even its name.
         self.assertNotIn(self.owner['username'], html)
 
