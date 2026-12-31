@@ -123,10 +123,14 @@ class TestClassifiers(PositiveOnlySocialTestCase):
 
     @patch.dict(os.environ, {}, clear=True)
     def test_model_for_uses_defaults(self):
-        self.assertEqual(model_for(API_GEMMA), 'google/gemma-4-26b-a4b-it')
-        self.assertEqual(model_for(API_MISTRAL), 'mistralai/mistral-small-2603')
-        self.assertEqual(model_for(API_OPENAI), 'openai/gpt-6-luna')
-        self.assertEqual(model_for(API_CLAUDE), 'anthropic/claude-haiku-5.5')
+        # The IDs themselves live in default_models.json, which the model bot
+        # edits, so check the vendor rather than repeating them. The privacy
+        # policy names these vendors: changing one means updating the policy.
+        vendors = {API_GEMMA: 'google/gemma-', API_OPENAI: 'openai/',
+                   API_CLAUDE: 'anthropic/claude-', API_MISTRAL: 'mistralai/'}
+        self.assertEqual(set(vendors), set(CASCADE_ORDER))
+        for api, vendor in vendors.items():
+            self.assertTrue(model_for(api).startswith(vendor), model_for(api))
 
     @patch.dict(os.environ, {}, clear=True)
     def test_default_models_are_distinct_paid_slugs(self):
@@ -169,7 +173,7 @@ class TestClassifiers(PositiveOnlySocialTestCase):
     def test_model_for_env_override(self):
         # Swapping a model behind a tier is a config change, not a code change.
         self.assertEqual(model_for(API_GEMMA), 'vendor/some-other-model')
-        self.assertEqual(model_for(API_MISTRAL), 'mistralai/mistral-small-2603')
+        self.assertTrue(model_for(API_MISTRAL).startswith('mistralai/'))
 
     # ------------------------------------------------------------------ #
     # Text classifier – testing mode                                       #
