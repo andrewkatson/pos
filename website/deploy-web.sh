@@ -42,7 +42,16 @@
 #     [--bucket smiling-social-web] \
 #     [--distribution-id EMS8KP5TZ1KB3] \
 #     [--api-base-url https://api.smiling.social/user_index] \
+#     [--env-file /var/www/smiling-social/web-deploy.env] \
+#     [--allow-missing-config] \
 #     [--skip-invalidation]
+#
+# Build settings (VITE_GOOGLE_CLIENT_ID, VITE_FIREBASE_*, and optionally
+# ANDROID_SHA256_CERT_FINGERPRINTS) are baked into each build, so every deploy
+# needs them. They are read from --env-file, a file of NAME="value" lines kept
+# outside the repo. Anything already exported wins over the file. A missing
+# setting stops the deploy unless --allow-missing-config is given, because the
+# site would go live without Google sign-in or web push.
 ###############################################################################
 
 set -euo pipefail
@@ -57,12 +66,17 @@ BUCKET="smiling-social-web"
 DISTRIBUTION_ID="EMS8KP5TZ1KB3"
 API_BASE_URL="https://api.smiling.social/user_index"
 SKIP_INVALIDATION="false"
+ENV_FILE="/var/www/smiling-social/web-deploy.env"
+ENV_FILE_GIVEN="false"
+ALLOW_MISSING_CONFIG="false"
 
 while [[ $# -gt 0 ]]; do
     case $1 in
         --bucket)             BUCKET="$2"; shift 2 ;;
         --distribution-id)    DISTRIBUTION_ID="$2"; shift 2 ;;
         --api-base-url)       API_BASE_URL="$2"; shift 2 ;;
+        --env-file)           ENV_FILE="$2"; ENV_FILE_GIVEN="true"; shift 2 ;;
+        --allow-missing-config) ALLOW_MISSING_CONFIG="true"; shift ;;
         --skip-invalidation)  SKIP_INVALIDATION="true"; shift ;;
         --help)
             grep '^#' "$0" | sed 's/^# \{0,1\}//'
@@ -70,6 +84,36 @@ while [[ $# -gt 0 ]]; do
         *) print_error "Unknown option: $1"; exit 1 ;;
     esac
 done
+
+# Load the build settings before the cd below, so a relative --env-file works.
+if [ -f "$ENV_FILE" ]; then
+    print_status "Loading build settings from $ENV_FILE ..."
+    ALREADY_EXPORTED="$(export -p)"
+    set -a
+    # shellcheck source=/dev/null
+    . "$ENV_FILE"
+    set +a
+    eval "$ALREADY_EXPORTED"
+elif [ "$ENV_FILE_GIVEN" = "true" ]; then
+    print_error "--env-file $ENV_FILE does not exist."
+    exit 1
+fi
+
+MISSING=""
+for name in VITE_GOOGLE_CLIENT_ID VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN \
+    VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_MESSAGING_SENDER_ID VITE_FIREBASE_APP_ID \
+    VITE_FIREBASE_VAPID_KEY; do
+    [ -n "${!name:-}" ] || MISSING="$MISSING $name"
+done
+if [ -n "$MISSING" ]; then
+    if [ "$ALLOW_MISSING_CONFIG" = "true" ]; then
+        print_warning "Deploying without:$MISSING. Google sign-in or web push will be off."
+    else
+        print_error "Missing build settings:$MISSING"
+        print_error "Add them to $ENV_FILE or export them. To deploy without Google sign-in or web push, pass --allow-missing-config."
+        exit 1
+    fi
+fi
 
 # Run from the website/ dir regardless of where the script was invoked.
 cd "$(dirname "$0")"
@@ -81,14 +125,13 @@ print_status "Installing dependencies (npm ci)..."
 npm ci
 
 print_status "Building SPA with VITE_API_BASE_URL=$API_BASE_URL ..."
-# Web push (issues #342/#343) is opt-in: export the VITE_FIREBASE_* vars (public
-# Firebase Web config + VAPID key) in the deploy environment to enable it. When
-# they are unset the build still succeeds and push is simply a no-op client-side.
+# Web push (issues #342/#343) needs the VITE_FIREBASE_* vars (public Firebase Web
+# config + VAPID key). With --allow-missing-config the build succeeds without
+# them and push is simply a no-op client-side.
 #
-# Google sign-in (issue #10) is opt-in the same way: export VITE_GOOGLE_CLIENT_ID
-# (the *web* OAuth client ID from the Google Cloud console — public, and it must
-# also appear in the backend's GOOGLE_OAUTH_CLIENT_IDS) to show the Google
-# button. Unset, the button simply isn't rendered.
+# Google sign-in (issue #10) needs VITE_GOOGLE_CLIENT_ID (the *web* OAuth client
+# ID from the Google Cloud console — public, and it must also appear in the
+# backend's GOOGLE_OAUTH_CLIENT_IDS). Without it the button isn't rendered.
 VITE_API_BASE_URL="$API_BASE_URL" \
   VITE_GOOGLE_CLIENT_ID="${VITE_GOOGLE_CLIENT_ID:-}" \
   VITE_FIREBASE_API_KEY="${VITE_FIREBASE_API_KEY:-}" \
@@ -173,9 +216,14 @@ fi
 # cloudfront:GetDistributionConfig, which a deploy role may not carry, and a
 # missing permission must not fail an otherwise good deploy.
 print_status "Checking SPA routing (403/404 -> /index.html) on $DISTRIBUTION_ID ..."
-SPA_ERRORS="$(aws cloudfront get-distribution-config --id "$DISTRIBUTION_ID" \
+if ! SPA_ERRORS="$(aws cloudfront get-distribution-config --id "$DISTRIBUTION_ID" \
     --query "DistributionConfig.CustomErrorResponses.Items[?ResponsePagePath=='/index.html' && ResponseCode=='200'].ErrorCode" \
-    --output text 2>/dev/null || true)"
+    --output text 2>/dev/null)"; then
+    print_warning "Could not read the distribution config (cloudfront:GetDistributionConfig may not be allowed), so SPA routing was not checked."
+    SPA_ERRORS="403 404"
+fi
+# --output text separates the codes with tabs.
+SPA_ERRORS="${SPA_ERRORS//$'\t'/ }"
 for code in 403 404; do
     case " $SPA_ERRORS " in
         *" $code "*) ;;
