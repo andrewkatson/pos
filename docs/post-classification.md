@@ -10,7 +10,7 @@ All non-prefilter classifier calls go through **OpenRouter** (issue #393), an
 OpenAI-compatible gateway reached with a single `OPENROUTER_API_KEY`. The
 cascade consults models in a fixed priority order, cheapest first by
 OpenRouter's per-token price: `gemma`, then `openai` (ChatGPT), then `claude`,
-with `mistral` (Mistral Small 4, the priciest default) only as a last resort. Clear content is
+with `mistral` (Mistral Small, the priciest default) only as a last resort. Clear content is
 usually settled by the cheapest tier and only ambiguous content escalates to
 the others. The cascade decides by the third usable score, so on the normal path
 only the first three tiers are consulted. The fourth tier is a genuine last
@@ -24,9 +24,10 @@ each tier is overridable per deploy via `OPENROUTER_MODEL_GEMMA` / `_OPENAI` /
 `backend/user_system/classifiers/classifier_utils.py`), so swapping models is a
 config change, not a code change.
 
-The defaults (refreshed in issues #618 and #636) are
-`google/gemma-4-26b-a4b-it`, `openai/gpt-6-luna`,
-`anthropic/claude-haiku-5.5` and `mistralai/mistral-small-2603`. All four accept images, so the text and image
+The defaults (refreshed in issues #618 and #636) and their prices are listed in
+`backend/user_system/classifiers/default_models.json`. The
+[model bot](#keeping-the-models-current) proposes a replacement when OpenRouter
+retires one. All four accept images, so the text and image
 cascades use the same tiers. Every call asks OpenRouter to turn reasoning off
 (`reasoning: {effort: "none"}`). Reasoning tokens count against the
 16-token reply budget, so a model that thinks by default would often return an
@@ -209,3 +210,43 @@ worst case); moving them to the same async flow is a tracked follow-up. Edits to
 a caption or a comment are classified inline the same way, and a rejected edit
 keeps the original rather than hiding anything (see
 [Editing captions and comments](navigation-and-post-actions.md#editing-captions-and-comments-issue-462)).
+
+## Keeping the models current
+
+OpenRouter retires models, and a tier whose model is gone fails on every call.
+A daily job (issue #551, `.github/workflows/update-models.yml`, which runs
+`backend/tools/update_models.py`) compares each default on `dev` with
+OpenRouter's public model and ZDR lists. A tier needs a new model when its
+current one:
+
+- is no longer listed, or has an `expiration_date`
+- no longer accepts images, or makes reasoning mandatory
+- has no ZDR endpoint left
+
+The replacement is the newest model of the **same family** (Gemma, GPT Luna,
+Claude Haiku or Mistral Small) that passes the same checks, preferring one with
+a `safety_retention: false` endpoint. The bot opens one PR per tier against
+`dev`, editing only `default_models.json`. The PR warns when the
+cheapest-first order no longer holds. It never merges anything, and never
+changes vendor, because the privacy policy names them. If the family has no
+usable model, or the best one costs more than twice the recorded price, it
+opens an issue instead.
+
+When the `OPENROUTER_API_KEY` repo secret is set, the bot first runs the new
+model on a few fixed text and image samples through the real classifier prompts
+and puts the scores in the PR. This is a smoke test, not an evaluation.
+
+Closing a bot PR without merging rejects that replacement: it is not proposed
+again, though a different one can be. Closing a bot issue likewise silences it.
+The bot does not see `OPENROUTER_MODEL_*` overrides on a server. To fix
+production before a merged replacement is deployed, set the tier's override.
+
+Setup, in the repo's Actions secrets:
+
+- `MODEL_BOT_CLIENT_ID` and `MODEL_BOT_PRIVATE_KEY`: a GitHub App installed on
+  this repo with read and write access to Contents, Pull requests and Issues.
+  PRs opened with the built-in Actions token would not start CI normally.
+- `OPENROUTER_API_KEY` (optional): a key with a low spending cap.
+
+GitHub runs the schedule from `main`, so workflow changes take effect after a
+release. Run it by hand from the Actions tab; `dry_run` shows the plan only.

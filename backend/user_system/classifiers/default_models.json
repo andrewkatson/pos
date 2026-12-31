@@ -1,0 +1,30 @@
+{
+  "gemma": {
+    "model": "google/gemma-4-26b-a4b-it",
+    "usd_per_million_tokens": {
+      "prompt": 0.045,
+      "completion": 0.221
+    }
+  },
+  "openai": {
+    "model": "openai/gpt-6-luna",
+    "usd_per_million_tokens": {
+      "prompt": 0.1,
+      "completion": 0.5
+    }
+  },
+  "claude": {
+    "model": "anthropic/claude-haiku-5.5",
+    "usd_per_million_tokens": {
+      "prompt": 0.1,
+      "completion": 0.5
+    }
+  },
+  "mistral": {
+    "model": "mistralai/mistral-small-2603",
+    "usd_per_million_tokens": {
+      "prompt": 0.15,
+      "completion": 0.6
+    }
+  }
+}
