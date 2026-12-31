@@ -56,13 +56,6 @@ struct Positive_Only_SocialApp: App {
         _authManager = StateObject(wrappedValue: manager)
     }
     
-    // The terms, opened from the re-accept alert (issue #632). SwiftUI clears
-    // `showingUpdatedTerms` as the sheet starts closing, too early to present
-    // the alert again, so `isReadingUpdatedTerms` holds the alert back until
-    // the sheet has gone.
-    @State private var showingUpdatedTerms = false
-    @State private var isReadingUpdatedTerms = false
-
     var body: some Scene {
         WindowGroup {
             // If logged in, show HomeView. Otherwise, show WelcomeView.
@@ -71,49 +64,24 @@ struct Positive_Only_SocialApp: App {
                     HomeView(api: api, keychainHelper: keychainHelper)
                         .environmentObject(authManager) // Make the manager available to all subviews
                         // Ask the backend whether this member has already
-                        // accepted the current privacy policy (issue #620);
-                        // re-runs for every new session.
+                        // accepted the current terms and privacy policy (issue
+                        // #620); re-runs for every new session.
                         .task(id: authManager.session?.sessionToken) {
-                            // A session that ended with the terms sheet open
-                            // must not leave the next one's alert held back.
-                            isReadingUpdatedTerms = false
-                            showingUpdatedTerms = false
                             await authManager.checkPrivacyPolicyAcceptance(api: api)
                         }
                         // Re-accept the terms and privacy policy on opening the
-                        // app (issues #620/#632) unless the current version is
-                        // already on record. There is no way
-                        // to dismiss it without choosing: the setter ignores
-                        // SwiftUI's dismissal, and each button clears the flag
-                        // itself.
-                        .alert(GVOAppConstants.policiesUpdatedTitle, isPresented: Binding(
-                            get: { authManager.needsPrivacyPolicyAcceptance && !isReadingUpdatedTerms },
-                            set: { _ in }
-                        )) {
-                            Button("Accept") {
-                                authManager.acceptPrivacyPolicy(recordingWith: api)
-                            }
-                            .accessibilityIdentifier("AcceptPrivacyPolicyButton")
-                            // The terms are too long for the alert. Their sheet
-                            // covers the app in its place, and the alert comes
-                            // back once the sheet has closed.
-                            Button("Read Terms of Service") {
-                                isReadingUpdatedTerms = true
-                                showingUpdatedTerms = true
-                            }
-                            .accessibilityIdentifier("ReacceptTermsButton")
-                            Button("Log Out", role: .cancel) {
-                                declinePrivacyPolicy()
-                            }
-                            .accessibilityIdentifier("DeclinePrivacyPolicyButton")
-                        } message: {
-                            Text(GVOAppConstants.policiesUpdatedIntro + "\n\n" + GVOAppConstants.privacyPolicyText)
-                        }
-                        .sheet(isPresented: $showingUpdatedTerms, onDismiss: {
-                            isReadingUpdatedTerms = false
-                        }) {
-                            TermsOfServiceView()
-                        }
+                        // app (issues #620/#632), unless the current version is
+                        // on record. Applied inside the signed-in branch so its
+                        // state lives and dies with the session.
+                        .modifier(PolicyAgreementPrompt(
+                            title: GVOAppConstants.policiesUpdatedTitle,
+                            message: GVOAppConstants.policiesUpdatedIntro,
+                            agreeLabel: "Accept",
+                            declineLabel: "Log Out",
+                            isPresented: authManager.needsPrivacyPolicyAcceptance,
+                            onAgree: { authManager.acceptPrivacyPolicy(recordingWith: api) },
+                            onDecline: { declinePolicies() }
+                        ))
                 } else {
                     WelcomeView(api: api, keychainHelper: keychainHelper)
                         .environmentObject(authManager)
@@ -142,7 +110,7 @@ struct Positive_Only_SocialApp: App {
     /// Declining the updated policies signs the user out (issue #620). The local
     /// session goes first so the alert closes at once; telling the backend is
     /// best-effort, the same as Settings' logout.
-    private func declinePrivacyPolicy() {
+    private func declinePolicies() {
         let sessionToken = authManager.session?.sessionToken
         authManager.logout()
         guard let sessionToken else { return }

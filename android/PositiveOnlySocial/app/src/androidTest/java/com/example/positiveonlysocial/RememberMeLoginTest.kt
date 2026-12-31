@@ -122,6 +122,7 @@ class RememberMeLoginTest {
             }
             assertEquals(testUsername, PushNavigator.pendingProfileUsername.value)
 
+            composeTestRule.readBothPolicies()
             composeTestRule.onNodeWithText("Accept").performClick()
             composeTestRule.waitUntil(timeoutMillis = 10_000) {
                 PushNavigator.pendingProfileUsername.value == null
@@ -171,6 +172,7 @@ class RememberMeLoginTest {
         composeTestRule.waitUntil(timeoutMillis = 10_000) {
             composeTestRule.onAllNodesWithText("Terms and Privacy Policy Updated").fetchSemanticsNodes().isNotEmpty()
         }
+        composeTestRule.readBothPolicies()
         composeTestRule.onNodeWithText("Accept").performClick()
         composeTestRule.waitUntil(timeoutMillis = 10_000) {
             composeTestRule.onAllNodesWithText("Terms and Privacy Policy Updated").fetchSemanticsNodes().isEmpty()
@@ -225,8 +227,9 @@ class RememberMeLoginTest {
 
         composeTestRule.onNodeWithText("Register").performClick()
 
-        // Privacy Policy dialog.
+        // Terms and privacy policy dialog.
         composeTestRule.onNodeWithText("Terms and Privacy Policy").assertExists()
+        composeTestRule.readBothPolicies()
         composeTestRule.onNodeWithText("Agree").performClick()
 
         // A brand new account is greeted with its membership number (issue

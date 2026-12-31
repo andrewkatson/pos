@@ -85,7 +85,7 @@ import Foundation
     // policy and terms. LoginView asks, then retries with consent.
     static let policyAcceptanceRequiredError = "policy_acceptance_required"
     static let googleSignUpConsentTitle = "Create your account"
-    static let googleSignUpConsentIntro = "There's no Vibes account for that Google account yet. Signing in will create one. By creating an account you agree to our Terms of Service and this Privacy Policy:"
+    static let googleSignUpConsentIntro = "There's no Vibes account for that Google account yet. Signing in will create one, so please read our Terms of Service and Privacy Policy to the end and agree to them first."
     static let encodingError = "Failed to encode the request body: "
     static let emptyString = ""
     static let get = "GET"
@@ -282,10 +282,10 @@ import Foundation
 
     /// Shown by Register before it creates an account (issue #632).
     static let registerPoliciesTitle = "Terms and Privacy Policy"
-    static let registerPoliciesIntro = "By creating an account you agree to our Terms of Service and this Privacy Policy:"
+    static let registerPoliciesIntro = "Please read our Terms of Service and Privacy Policy to the end. You need to agree to both to create an account."
     /// The re-accept prompt shown on opening the app (issues #620/#632).
     static let policiesUpdatedTitle = "Terms and Privacy Policy Updated"
-    static let policiesUpdatedIntro = "Please review our Terms of Service and Privacy Policy. You need to accept both to keep using Vibes."
+    static let policiesUpdatedIntro = "We've updated our Terms of Service and Privacy Policy. Please read both to the end and accept them to keep using Vibes."
     /// Version of `privacyPolicyText` *and* the terms of service, as the date
     /// of the last material change to either. Sent as `policy_version` whenever
     /// the user agrees to them, so the backend records the version this build

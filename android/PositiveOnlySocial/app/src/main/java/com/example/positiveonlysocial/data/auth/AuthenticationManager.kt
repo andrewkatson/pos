@@ -77,7 +77,7 @@ class AuthenticationManager(
     // Backing property for needsPrivacyPolicyAcceptance
     private val _needsPrivacyPolicyAcceptance = MutableStateFlow(false)
     /**
-     * Whether the signed-in user still has to accept the privacy policy before
+     * Whether the signed-in user still has to accept the policies (terms and privacy) before
      * using the app (issue #620). Drives the re-accept dialog.
      *
      * Every opening of the app while signed in, and every fresh login, starts a

@@ -11,8 +11,7 @@ import {
 } from '../auth/privacyPolicyConsent'
 import { POLICY_VERSION } from '../privacyPolicy'
 import { isPublicPath } from '../publicPaths'
-import Modal from './Modal'
-import PolicyTexts from './PolicyTexts'
+import PolicyAgreementDialog from './PolicyAgreementDialog'
 
 /**
  * Routes reached while signed out, or while signing in or out. The gate never
@@ -99,31 +98,15 @@ function PrivacyPolicyReacceptGate({ children }: { children: ReactNode }) {
         {children}
       </div>
       {open && (
-        <Modal
+        <PolicyAgreementDialog
           title="Terms and Privacy Policy Updated"
-          body="Please review our Terms of Service and Privacy Policy. You need to accept both to keep using Vibes."
-        >
-          <PolicyTexts />
-          <div className="modal__actions">
-            <button
-              type="button"
-              className="modal__cancel"
-              onClick={handleLogOut}
-              disabled={isLoggingOut}
-            >
-              Log Out
-            </button>
-            <button
-              type="button"
-              className="modal__confirm"
-              onClick={handleAccept}
-              disabled={isLoggingOut}
-              autoFocus
-            >
-              Accept
-            </button>
-          </div>
-        </Modal>
+          body="We've updated our Terms of Service and Privacy Policy. Please read both and accept them to keep using Vibes."
+          agreeLabel="Accept"
+          declineLabel="Log Out"
+          onAgree={handleAccept}
+          onDecline={handleLogOut}
+          disabled={isLoggingOut}
+        />
       )}
     </>
   )

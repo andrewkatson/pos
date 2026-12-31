@@ -65,12 +65,12 @@ unparseable flag is an ordinary `Invalid fields [ACCEPTED_POLICIES]` error.
 
 Clients handle the code the same way everywhere: the first attempt never sends
 the flag; on `policy_acceptance_required` the login screen holds the ID token,
-shows a "Create your account" confirmation with the privacy policy text and the
-terms one tap away (the website links both in a new tab; iOS and Android open
-their in-app terms sheet/dialog over it), and on "Agree" retries with the same
+shows a "Create your account" confirmation, whose Agree button unlocks once the
+terms and the privacy policy have each been opened and
+[scrolled to the end](accounts.md#terms-of-service-issue-493), and on "Agree" retries with the same
 token plus the flag and `policy_version`. Google's ID tokens are valid for an hour, so the retry
 needs no second trip through Google. Cancelling discards the token and creates
-nothing. The website's register page already shows both texts before
+nothing. The website's register page already asks for agreement to both texts before
 its Google button does anything, so it sends the flag on its first and only
 attempt.
 

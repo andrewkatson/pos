@@ -78,7 +78,7 @@ object Constants {
     const val POLICY_ACCEPTANCE_REQUIRED = "policy_acceptance_required"
     const val GOOGLE_SIGN_UP_CONSENT_TITLE = "Create your account"
     const val GOOGLE_SIGN_UP_CONSENT_INTRO =
-        "There's no Vibes account for that Google account yet. Signing in will create one. By creating an account you agree to our Terms of Service and this Privacy Policy:"
+        "There's no Vibes account for that Google account yet. Signing in will create one, so please read our Terms of Service and Privacy Policy to the end and agree to them first."
 
     // Support address shown under "Contact Us" in Settings for feedback and help
     // (issue #194). Distinct from the user's own contact info, which is loaded
@@ -143,12 +143,12 @@ object Constants {
     /** Shown by Register before it creates an account (issue #632). */
     const val REGISTER_POLICIES_TITLE = "Terms and Privacy Policy"
     const val REGISTER_POLICIES_INTRO =
-        "By creating an account you agree to our Terms of Service and this Privacy Policy:"
+        "Please read our Terms of Service and Privacy Policy to the end. You need to agree to both to create an account."
 
     /** The re-accept prompt shown on opening the app (issues #620/#632). */
     const val POLICIES_UPDATED_TITLE = "Terms and Privacy Policy Updated"
     const val POLICIES_UPDATED_INTRO =
-        "Please review our Terms of Service and Privacy Policy. You need to accept both to keep using Vibes."
+        "We've updated our Terms of Service and Privacy Policy. Please read both to the end and accept them to keep using Vibes."
 
     // Version of PRIVACY_POLICY_TEXT *and* the terms of service, as the date of
     // the last material change to either. Sent as `policy_version` whenever the

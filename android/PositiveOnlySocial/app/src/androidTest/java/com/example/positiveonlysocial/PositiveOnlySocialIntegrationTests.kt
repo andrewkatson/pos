@@ -86,6 +86,7 @@ class PositiveOnlySocialIntegrationTests {
         composeTestRule.waitUntil(timeoutMillis = 10_000) {
             composeTestRule.onAllNodesWithText("Terms and Privacy Policy Updated").fetchSemanticsNodes().isNotEmpty()
         }
+        composeTestRule.readBothPolicies()
         composeTestRule.onNodeWithText("Accept").performClick()
         composeTestRule.waitUntil(timeoutMillis = 10_000) {
             composeTestRule.onAllNodesWithText("Terms and Privacy Policy Updated").fetchSemanticsNodes().isEmpty()
@@ -196,6 +197,7 @@ class PositiveOnlySocialIntegrationTests {
 
         // Privacy Policy Dialog
         composeTestRule.onNodeWithText("Terms and Privacy Policy").assertExists()
+        composeTestRule.readBothPolicies()
         composeTestRule.onNodeWithText("Agree").performClick()
 
         // A brand new account is greeted with its membership number (issue
@@ -362,11 +364,10 @@ class PositiveOnlySocialIntegrationTests {
         composeTestRule.waitUntil(timeoutMillis = 10_000) {
             composeTestRule.onAllNodesWithText("Terms and Privacy Policy Updated").fetchSemanticsNodes().isNotEmpty()
         }
-        // The terms open on top of it and lead back to it (issue #632).
-        composeTestRule.onNodeWithText("Read Terms of Service").performScrollTo().performClick()
-        composeTestRule.onNodeWithText("Terms of Service").assertExists()
+        // Opening a text and closing it unread leads back to it, still locked (#632).
+        composeTestRule.onNodeWithTag("ReadTermsButton").performScrollTo().performClick()
         composeTestRule.onNodeWithText("Ok").performClick()
-        composeTestRule.onNodeWithText("Terms and Privacy Policy Updated").assertExists()
+        composeTestRule.onNodeWithTag("AgreePoliciesButton").assertIsNotEnabled()
 
         composeTestRule.onNodeWithText("Log Out").performClick()
 
@@ -404,6 +405,7 @@ class PositiveOnlySocialIntegrationTests {
             composeTestRule.onAllNodes(hasText("Follow") and hasClickAction()).assertCountEquals(0)
 
             // Accepting replays it.
+            composeTestRule.readBothPolicies()
             composeTestRule.onNodeWithText("Accept").performClick()
             composeTestRule.waitUntil(timeoutMillis = 10_000) {
                 composeTestRule.onAllNodes(hasText("Follow") and hasClickAction())

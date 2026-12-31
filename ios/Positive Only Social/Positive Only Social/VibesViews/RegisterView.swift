@@ -30,13 +30,9 @@ struct RegisterView: View {
     @State private var errorMessage: String?
     @State private var showingErrorAlert = false
     @State private var showingPolicies = false
-    // The terms are accepted in the same alert as the privacy policy; this sheet
-    // is how they can be read first, since a signed-out user cannot reach
-    // Settings (issue #493).
+    // The terms can be read before filling in the form, since a signed-out user
+    // cannot reach Settings (issue #493).
     @State private var showingTermsOfService = false
-    // Set while the terms were opened from the agreement alert, which comes
-    // back once they close (issue #632).
-    @State private var returnsToPolicies = false
 
     // Optional positive interests collected during sign-up (issues #446/#35),
     // sent along in the register call since the account has no session yet.
@@ -226,23 +222,19 @@ struct RegisterView: View {
             } message: {
                 Text(errorMessage ?? "An unknown error occurred.")
             }
-            .alert(GVOAppConstants.registerPoliciesTitle, isPresented: $showingPolicies) {
-                Button("Agree") {
+            .modifier(PolicyAgreementPrompt(
+                title: GVOAppConstants.registerPoliciesTitle,
+                message: GVOAppConstants.registerPoliciesIntro,
+                agreeLabel: "Agree",
+                declineLabel: "Cancel",
+                isPresented: showingPolicies,
+                onAgree: {
+                    showingPolicies = false
                     register()
-                }
-                Button("Read Terms of Service") {
-                    returnsToPolicies = true
-                    showingTermsOfService = true
-                }
-                Button("Cancel", role: .cancel) { }
-            } message: {
-                Text(GVOAppConstants.registerPoliciesIntro + "\n\n" + GVOAppConstants.privacyPolicyText)
-            }
-            .sheet(isPresented: $showingTermsOfService, onDismiss: {
-                guard returnsToPolicies else { return }
-                returnsToPolicies = false
-                showingPolicies = true
-            }) {
+                },
+                onDecline: { showingPolicies = false }
+            ))
+            .sheet(isPresented: $showingTermsOfService) {
                 TermsOfServiceView()
             }
         }

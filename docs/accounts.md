@@ -288,16 +288,23 @@ their own copy the way they already ship the privacy policy:
 
 The section list is duplicated per client, exactly as `privacyPolicyText` /
 `PRIVACY_POLICY_TEXT` already are — there is no endpoint serving policy text —
-so a wording change has to be made in all three places. The privacy policy is a
-single paragraph and fits an alert; the terms run to ten sections, so on both
-mobile clients they get a scrollable sheet/dialog rather than an alert.
+so a wording change has to be made in all three places. Both texts open in a
+scrollable sheet/dialog on the mobile clients rather than sitting in an alert.
 
 **Registering means agreeing to both texts explicitly** (issue #632). On every
 client, Register puts up a "Terms and Privacy Policy" confirmation, and only its
-**Agree** button creates the account. The website shows both texts in full in
-the dialog (`PolicyTexts`); iOS and Android show the privacy policy with a "Read
-Terms of Service" button that opens the terms and then returns to the
-confirmation. The register screens also carry a "By creating an account you
+**Agree** button creates the account. The confirmation itself holds a short
+message and two buttons, "Read Terms of Service" and "Read Privacy Policy"; each
+opens that text and leads back to it. **Agree stays disabled until both texts
+have been scrolled to the end.** A text short enough to fit without scrolling
+counts once it is opened, and one that has been read stays read (its button
+gets a ✓) until the confirmation closes. All three agreement prompts — Register,
+Google sign-up and the [re-accept prompt](#terms-and-privacy-policy-re-accept-issues-620-and-632)
+— are the same component: `PolicyAgreementDialog` on the website and Android,
+`PolicyAgreementPrompt` on iOS. The reading requirement is the client's; the
+backend only sees that the user agreed.
+
+The register screens also carry a "By creating an account you
 agree to our Terms of Service" line with the terms one tap away, since a
 signed-out user cannot reach Settings.
 
@@ -306,8 +313,8 @@ screens gate the form behind that confirmation. Google sign-in
 can create an account from the *login* screen too, which has no such step, so
 `login/google/` refuses to create one unless the client says the user agreed
 (`accepted_policies: true`); each login screen then shows a "Create your
-account" confirmation with the privacy policy and a way to read the terms, and
-retries once the user agrees. Existing members signing in are never asked. See
+account" confirmation that works the same way, and retries once the user agrees.
+Existing members signing in are never asked. See
 [consent before creating an account](authentication.md#signing-in-with-google)
 for the protocol.
 
@@ -351,10 +358,11 @@ waiting on the confirmation.
 
 Signed-in users are asked to accept the terms of service and privacy policy
 again when they open the app, so a change to either reaches people who agreed to
-an older version at signup. The prompt presents both texts the way Register does
-(in full on the website; on iOS and Android the terms are behind "Read Terms of
-Service", which returns to the prompt) under a "Terms and Privacy Policy
-Updated" title, and offers exactly two answers: **Accept**, which lets them carry on, or **Log Out**, which signs them
+an older version at signup. The prompt is titled "Terms and Privacy Policy
+Updated", says both have changed, and has the same two "Read" buttons as
+Register's confirmation. It offers exactly two answers: **Accept**, which is
+disabled until both texts have been scrolled to the end and then lets them carry
+on, or **Log Out**, which signs them
 out the same way Settings does (best-effort backend logout, then the local
 session is cleared). It can't be dismissed any other way — no Escape, back
 button, or tap outside — and nothing behind it is reachable: the website marks
@@ -387,7 +395,7 @@ user is simply asked again next time.
 | --- | --- | --- |
 | Website | Any signed-in page after a page load or a sign-in; not on the signed-out flows (`/`, `/login`, `/register`, email/reset pages, `/delete-account`) or the public legal/support pages | `website/src/auth/privacyPolicyConsent.ts` (`unknown` → `checking` → `accepted`/`needed`), driven and shown by `PrivacyPolicyReacceptGate` beside the routes |
 | iOS | Every login, including a launch that restores a saved session | `AuthenticationManager.isCheckingPrivacyPolicyAcceptance` / `needsPrivacyPolicyAcceptance`; `HomeView` runs `checkPrivacyPolicyAcceptance` and shows the alert |
-| Android | Every login; every fresh launch of the app's Activity while still signed in (the process can outlive it); and Android restoring the app in a new process after killing it, which also reloads the saved session the restored screens use | `AuthenticationManager.isCheckingPrivacyPolicyAcceptance` / `needsPrivacyPolicyAcceptance`; `NavGraph` runs `checkPrivacyPolicyAcceptance` and shows `PrivacyPolicyReacceptDialog` above every destination |
+| Android | Every login; every fresh launch of the app's Activity while still signed in (the process can outlive it); and Android restoring the app in a new process after killing it, which also reloads the saved session the restored screens use | `AuthenticationManager.isCheckingPrivacyPolicyAcceptance` / `needsPrivacyPolicyAcceptance`; `NavGraph` runs `checkPrivacyPolicyAcceptance` and shows `PolicyAgreementDialog` above every destination |
 
 The check's answer lives in memory and is dropped on logout (including a ban or
 unverified-email sign-out), so reopening the app or signing in again checks

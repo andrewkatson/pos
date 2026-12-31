@@ -13,7 +13,7 @@ import RequirementHints from '../auth/RequirementHints'
 import { getPasswordRequirements, getUsernameRequirements, allMet } from '../auth/requirements'
 import { MAX_FREEFORM_INTERESTS } from '../api/interestVocabulary'
 import InterestPicker from '../components/InterestPicker'
-import PolicyTexts from '../components/PolicyTexts'
+import PolicyAgreementDialog from '../components/PolicyAgreementDialog'
 import type { InterestOption } from '../api/types'
 import { isTwoFactorRequired } from '../api/types'
 import { POLICY_VERSION } from '../privacyPolicy'
@@ -92,15 +92,6 @@ function RegisterPage() {
   function removeFreeformInterest(term: string) {
     setFreeformInterests(prev => prev.filter(t => t !== term))
   }
-
-  useEffect(() => {
-    if (!showPolicies) return
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') setShowPolicies(false)
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [showPolicies])
 
   const usernameRequirements = getUsernameRequirements(username)
   const passwordRequirements = getPasswordRequirements(password)
@@ -279,46 +270,20 @@ function RegisterPage() {
       )}
 
       {showPolicies && (
-        <div className="modal-overlay">
-          <div
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="pp-title"
-            aria-describedby="pp-body"
-          >
-            <h2 className="modal__title" id="pp-title">
-              Terms and Privacy Policy
-            </h2>
-            <p className="modal__body" id="pp-body">
-              Please review our Terms of Service and Privacy Policy. You need to agree to both to
-              create an account.
-            </p>
-            <PolicyTexts />
-            <div className="modal__actions">
-              <button
-                type="button"
-                className="modal__cancel"
-                onClick={() => {
-                  setShowPolicies(false)
-                  // Declining consent discards the Google credential rather
-                  // than leaving it primed for the next confirmation.
-                  setPendingGoogleToken(null)
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="modal__confirm"
-                onClick={pendingGoogleToken ? handleGoogleSignUp : handleRegister}
-                autoFocus
-              >
-                Agree
-              </button>
-            </div>
-          </div>
-        </div>
+        <PolicyAgreementDialog
+          title="Terms and Privacy Policy"
+          body="Please read our Terms of Service and Privacy Policy. You need to agree to both to create an account."
+          agreeLabel="Agree"
+          declineLabel="Cancel"
+          onAgree={pendingGoogleToken ? handleGoogleSignUp : handleRegister}
+          onDecline={() => {
+            setShowPolicies(false)
+            // Declining consent discards the Google credential rather than
+            // leaving it primed for the next confirmation.
+            setPendingGoogleToken(null)
+          }}
+          escapeDeclines
+        />
       )}
 
       <div className="auth-card">
@@ -358,7 +323,7 @@ function RegisterPage() {
             if (!isFormValid) return
             // Whatever the modal is about to confirm, it is this form — drop any
             // Google credential still held from an abandoned attempt so the
-            // shared "Ok" button can't run the wrong one.
+            // shared "Agree" button can't run the wrong one.
             setPendingGoogleToken(null)
             setShowPolicies(true)
           }}

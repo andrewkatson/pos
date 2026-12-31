@@ -259,7 +259,7 @@ export interface RequestEmailChangeResponse {
   message: string
 }
 
-/** `POST /policies/accept/`: the user accepted the privacy policy re-accept prompt. */
+/** `POST /policies/accept/`: the user accepted the terms and privacy policy re-accept prompt. */
 export interface AcceptPoliciesRequest {
   /** The version (POLICY_VERSION) of the policies the user was shown. */
   policy_version: string

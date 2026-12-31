@@ -618,7 +618,7 @@ export class ApiClient implements PositiveOnlySocialAPI {
     return this.request<MessageResponse>('POST', '/verify-email-change/', { body })
   }
 
-  /** Records that the signed-in user accepted the privacy policy (issue #620). */
+  /** Records that the signed-in user accepted the terms and privacy policy (issue #620). */
   acceptPolicies(body: AcceptPoliciesRequest): Promise<AcceptPoliciesResponse> {
     return this.request<AcceptPoliciesResponse>('POST', '/policies/accept/', { body, auth: true })
   }
