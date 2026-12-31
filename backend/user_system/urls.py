@@ -227,8 +227,8 @@ urlpatterns = [
     # who has no account. They serve only public, approved, non-shadow-banned
     # content whose author is not a verified minor — an account that never
     # verified an age has an unknown one and stays in the general pool, so
-    # "not a verified minor" is the rule, not "an adult". Everything else 404s
-    # exactly like a missing post. See the PUBLIC SHARE VIEWS section in views.py.
+    # "not a verified minor" is the rule, not "an adult". Everything else answers
+    # exactly like a missing post: a 404, or the generic card from a preview. See the PUBLIC SHARE VIEWS section in views.py.
 
     # GET /public/posts/<uuid:post_identifier>/details/
     path('public/posts/<uuid:post_identifier>/details/', views.get_public_post_details,
@@ -249,8 +249,8 @@ urlpatterns = [
 
     # A shared https://smiling.social/profile/<username> link (issue #510): the
     # profile header, the user's public post grid, and the crawler preview. An
-    # account that is shadow banned or a verified minor 404s like an
-    # unregistered name; see the "Shared profiles" notes in views.py.
+    # account that is shadow banned or a verified minor answers like
+    # an unregistered name (a 404, or the generic card from the preview); see the "Shared profiles" notes in views.py.
 
     # GET /public/profiles/<str:username>/details/
     path('public/profiles/<str:username>/details/', views.get_public_profile_details,

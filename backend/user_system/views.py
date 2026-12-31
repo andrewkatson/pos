@@ -9,6 +9,7 @@ import unicodedata
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, date, timedelta
+from urllib.parse import quote
 
 from functools import wraps
 
@@ -5134,7 +5135,8 @@ def get_comments_for_thread(request, comment_thread_identifier, batch):
 # browser, a signed-out one, and Slack's crawler all get identical bytes. That
 # makes the public surface exactly: not hidden, not pending, not a
 # final-rejection tombstone, author not shadow banned, `audience` public, and
-# author not a verified minor. Anything else is reported as 404, the same as a
+# author not a verified minor. Anything else is reported as 404 (or, from the
+# preview endpoints, the generic site card), the same as a
 # post that never existed, so the endpoints cannot be used to probe moderation
 # state or enumerate restricted-audience posts.
 #
@@ -5186,7 +5188,7 @@ def _get_public_post(post_identifier):
     """The post behind a shared link, or None when it is missing or not public.
 
     Collapsing "no such post" and "not publicly visible" into one None is the
-    point: callers turn both into the same 404."""
+    point: callers turn both into the same 404 (or generic preview card)."""
     if not is_valid_pattern(post_identifier, Patterns.uuid4):
         return None
     post = get_post_with_identifier(post_identifier)
@@ -5318,9 +5320,10 @@ def get_post_link_preview(request, post_identifier):
     crawler user-agents here instead (see `website/cloudfront/link-preview.js`),
     and this returns a tiny meta-only document describing the post.
 
-    A post that is missing or not publicly visible gets the generic site card
-    with a 404 status rather than an error page, so a crawler unfurls something
-    sane and cannot tell the two cases apart.
+    A post that is missing or not publicly visible gets the generic site card,
+    so a crawler cannot tell the two cases apart. The status is 200 rather than
+    404 because Messages shows no card at all for an error (issue #590). A post
+    with no photo gets the site's branded image.
 
     The response is cached only briefly: `og:image` is a CloudFront-signed URL
     that expires, so a long-lived cached document would eventually hand crawlers
@@ -5335,9 +5338,10 @@ def get_post_link_preview(request, post_identifier):
         # problem worth paging anyone about.
         logger.info(f"Post link preview: Post {post_identifier} not publicly visible")
         response = HttpResponse(
-            link_preview.render_missing_preview(site_url=settings.FRONTEND_BASE_URL),
+            link_preview.render_missing_preview(
+                site_url=settings.FRONTEND_BASE_URL,
+                shared_url=_post_canonical_url(post_identifier)),
             content_type='text/html; charset=utf-8',
-            status=404,
         )
     else:
         response = HttpResponse(
@@ -5345,7 +5349,8 @@ def get_post_link_preview(request, post_identifier):
                 title=f"{post.author.username} on {link_preview.SITE_NAME}",
                 description=link_preview.truncate_description(post.caption),
                 canonical_url=_post_canonical_url(post.post_identifier),
-                image_url=sign_compressed_url(post.image_url),
+                image_url=(sign_compressed_url(post.image_url)
+                           or link_preview.site_image_url(settings.FRONTEND_BASE_URL)),
             ),
             content_type='text/html; charset=utf-8',
         )
@@ -5365,8 +5370,8 @@ def get_post_link_preview(request, post_identifier):
 # not a verified minor. Its grid is `visible_posts` for the same viewer, so it
 # holds exactly the posts the public post endpoint would serve individually —
 # a shared profile can never show a post its own link would 404. A profile that
-# is not public 404s exactly like a username that was never registered, so
-# these cannot be used to confirm a shadow ban or find a minor's account.
+# is not public answers exactly like a username that was never registered (a 404,
+# or the generic card from the preview endpoint), so these cannot be used to confirm a shadow ban or find a minor's account.
 #
 # Nothing per-viewer is serialized: no is_following / follow_category /
 # is_blocked (nobody to have them) and none of the owner-only photo-review
@@ -5374,7 +5379,8 @@ def get_post_link_preview(request, post_identifier):
 
 def _get_public_profile_user(username):
     """The account behind a shared profile link, or None when it is missing or
-    not public. Both collapse into one None so callers return the same 404."""
+    not public. Both collapse into one None so callers return the same 404 (or
+    generic preview card)."""
     if not is_valid_pattern(username, Patterns.username):
         return None
     profile_user = get_user_by_handle(username)
@@ -5491,27 +5497,30 @@ def get_profile_link_preview(request, username):
 
     The profile counterpart of get_post_link_preview: CloudFront routes
     link-preview crawlers fetching `https://smiling.social/profile/<username>`
-    here. The card is the username, the bio (or the generic site line when there
-    is none) and the profile photo. A profile that is missing or not public gets
-    the generic site card with a 404, indistinguishable from an unregistered
-    name.
+    here. The card is the username, the bio (or a generic profile line when there
+    is none) and the profile photo (or the site's branded image). A profile that
+    is missing or not public gets the generic site card, indistinguishable from
+    an unregistered name.
     """
     logger.info("Endpoint get_profile_link_preview invoked by IP")
     profile_user = _get_public_profile_user(username)
     if profile_user is None:
         logger.info(f"Profile link preview: profile {username} not publicly visible")
         response = HttpResponse(
-            link_preview.render_missing_preview(site_url=settings.FRONTEND_BASE_URL),
+            link_preview.render_missing_preview(
+                site_url=settings.FRONTEND_BASE_URL,
+                shared_url=_profile_canonical_url(quote(username, safe=''))),
             content_type='text/html; charset=utf-8',
-            status=404,
         )
     else:
         response = HttpResponse(
             link_preview.render_post_preview(
                 title=f"{profile_user.username} on {link_preview.SITE_NAME}",
-                description=link_preview.truncate_description(profile_user.bio),
+                description=link_preview.truncate_description(
+                    profile_user.bio, default=link_preview.DEFAULT_PROFILE_DESCRIPTION),
                 canonical_url=_profile_canonical_url(profile_user.username),
-                image_url=sign_compressed_url(profile_user.profile_image_url),
+                image_url=(sign_compressed_url(profile_user.profile_image_url)
+                           or link_preview.site_image_url(settings.FRONTEND_BASE_URL)),
                 og_type='profile',
             ),
             content_type='text/html; charset=utf-8',
