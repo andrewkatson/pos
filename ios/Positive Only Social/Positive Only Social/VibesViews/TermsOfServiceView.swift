@@ -2,9 +2,10 @@
 //  TermsOfServiceView.swift
 //  Positive Only Social
 //
-//  The terms of service (issue #493), shown as a sheet from Settings and from
-//  the register screen. The privacy policy fits in an alert; the terms run to
-//  ten sections, so they get a scrollable screen instead. Same text as
+//  The terms of service (issue #493), shown as a sheet from Settings, the
+//  register screen, and the prompts that ask the user to agree to them. The
+//  privacy policy fits in an alert; the terms run to ten sections, so they get
+//  a scrollable screen instead. Same text as
 //  https://smiling.social/terms-of-service.
 //
 

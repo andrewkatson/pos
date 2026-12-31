@@ -89,7 +89,7 @@ object Constants {
     data class TermsSection(val heading: String, val body: String)
 
     /** Shown above the terms so a reader can tell which version they accepted. */
-    const val TERMS_OF_SERVICE_LAST_UPDATED = "August 13, 2026"
+    const val TERMS_OF_SERVICE_LAST_UPDATED = "December 31, 2026"
 
     /**
      * The terms of service, mirroring `website/src/termsOfService.ts` and
@@ -132,7 +132,7 @@ object Constants {
         ),
         TermsSection(
             "Changes to these terms",
-            "These terms will change as the service does. The date above marks the current version, and continuing to use Vibes after an update means you accept the updated terms."
+            "These terms will change as the service does. The date above marks the current version. When we make a material change, we will ask you to accept the updated terms before you carry on using Vibes."
         ),
         TermsSection(
             "Contact",
@@ -140,9 +140,15 @@ object Constants {
         ),
     )
 
-    /** Lead-in for the re-accept prompt shown on opening the app (issue #620). */
-    const val PRIVACY_POLICY_UPDATED_INTRO =
-        "Please review our Privacy Policy. You need to accept it to keep using Vibes."
+    /** Shown by Register before it creates an account (issue #632). */
+    const val REGISTER_POLICIES_TITLE = "Terms and Privacy Policy"
+    const val REGISTER_POLICIES_INTRO =
+        "By creating an account you agree to our Terms of Service and this Privacy Policy:"
+
+    /** The re-accept prompt shown on opening the app (issues #620/#632). */
+    const val POLICIES_UPDATED_TITLE = "Terms and Privacy Policy Updated"
+    const val POLICIES_UPDATED_INTRO =
+        "Please review our Terms of Service and Privacy Policy. You need to accept both to keep using Vibes."
 
     // Version of PRIVACY_POLICY_TEXT *and* the terms of service, as the date of
     // the last material change to either. Sent as `policy_version` whenever the
@@ -150,7 +156,7 @@ object Constants {
     // actually showed. Bump it with any material change to either text, together
     // with POLICY_VERSION in backend/user_system/constants.py and the website
     // and iOS copies.
-    const val POLICY_VERSION = "2026-12-08"
+    const val POLICY_VERSION = "2026-12-31"
     const val PRIVACY_POLICY_TEXT =
         "We collect your username, email address, and password for authentication; your password is stored as a salted hash, never in plain text. We do not store your date of birth itself, only whether you are an adult and whether your identity has been verified, derived from it at signup. We store your posts, comments, and related metadata such as like counts and reports. We also track follower/following relationships and blocked users to maintain the social environment, and the IP address of your login sessions and known devices so we can alert you to logins from a new device. To enforce our content guidelines, the content you submit (post captions and images, comments, and your username, bio, a mood you write yourself, profile photo, and interests) is sent to third-party AI providers for automated moderation and topic categorization: Google (Gemma), OpenAI (ChatGPT), Anthropic (Claude), and Mistral AI (Mistral), reached through the OpenRouter gateway. Your email address, password, date of birth, and IP address are not attached to these requests, but the content is sent as written, so any personal information you include in it is sent too. If you sign up with Google, the username we generate from the part of your email address before the @ is checked the same way."
 }

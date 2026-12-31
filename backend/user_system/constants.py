@@ -309,7 +309,7 @@ POLICY_ACCEPTANCE_REQUIRED = "policy_acceptance_required"
 # and the matching constant on each client (website/src/privacyPolicy.ts,
 # GVOAppConstants.policyVersion, Constants.POLICY_VERSION), with every material
 # change, so accounts that agreed to an older version can be told apart.
-POLICY_VERSION = "2026-12-08"
+POLICY_VERSION = "2026-12-31"
 
 # A Google account carries no username, so the first sign-in generates one from
 # the email local part. Generated names must still satisfy Patterns.username
@@ -570,7 +570,8 @@ class Fields:
     # The version the signed-in user last agreed to, as recorded in
     # PositiveOnlySocialUser.policies_accepted_version; null when nothing is on
     # record. Returned by me/ and policies/accept/ so clients can skip the
-    # privacy-policy re-accept prompt (issue #620) when it is current.
+    # terms and privacy-policy re-accept prompt (issues #620/#632) when it is
+    # current.
     policies_accepted_version = "policies_accepted_version"
     totp_code = "totp_code"
     recovery_code = "recovery_code"

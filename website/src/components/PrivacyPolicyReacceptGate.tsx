@@ -9,9 +9,10 @@ import {
   markPrivacyPolicyAccepted,
   subscribeToPrivacyPolicyAcceptance,
 } from '../auth/privacyPolicyConsent'
-import { POLICY_VERSION, PRIVACY_POLICY_TEXT } from '../privacyPolicy'
+import { POLICY_VERSION } from '../privacyPolicy'
 import { isPublicPath } from '../publicPaths'
 import Modal from './Modal'
+import PolicyTexts from './PolicyTexts'
 
 /**
  * Routes reached while signed out, or while signing in or out. The gate never
@@ -38,8 +39,8 @@ function isSignedOutFlowPath(pathname: string): boolean {
 }
 
 /**
- * Asks a signed-in user to accept the privacy policy again before using the app
- * (issue #620), unless the backend already records an acceptance of this
+ * Asks a signed-in user to accept the terms of service and privacy policy again
+ * before using the app (issues #620/#632), unless the backend already records an acceptance of this
  * build's POLICY_VERSION (or a newer one). It wraps the routes so it covers
  * every authenticated page. The dialog can't be dismissed: the only ways out
  * are accepting it, which the backend records, or logging out.
@@ -99,19 +100,10 @@ function PrivacyPolicyReacceptGate({ children }: { children: ReactNode }) {
       </div>
       {open && (
         <Modal
-          title="Privacy Policy Updated"
-          body="Please review our Privacy Policy. You need to accept it to keep using Vibes."
+          title="Terms and Privacy Policy Updated"
+          body="Please review our Terms of Service and Privacy Policy. You need to accept both to keep using Vibes."
         >
-          {/* Scrolls on its own so a short screen or enlarged text can't push
-              the two buttons out of reach. Focusable so it scrolls by keyboard. */}
-          <div
-            className="privacy-reaccept__policy"
-            role="region"
-            aria-label="Privacy Policy"
-            tabIndex={0}
-          >
-            <p className="modal__body">{PRIVACY_POLICY_TEXT}</p>
-          </div>
+          <PolicyTexts />
           <div className="modal__actions">
             <button
               type="button"

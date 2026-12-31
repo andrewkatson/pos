@@ -49,7 +49,7 @@ is answered. Finishing returns to Profile; skipping stays on the current tab.
   answering doesn't, so it is offered again next time.
 - **Again.** Settings → **Take the Tour** starts it at the first step, for
   everyone.
-- **After the privacy policy.** It waits for the re-accept check (issue #620),
+- **After the terms and privacy policy.** It waits for the re-accept check (issue #620),
   so the two never stack.
 
 Whether it is still owed is kept on the device (localStorage, `UserDefaults`,
@@ -282,9 +282,9 @@ their own copy the way they already ship the privacy policy:
 
 | Surface | Text | Where it is shown |
 | --- | --- | --- |
-| Website | `website/src/termsOfService.ts` | `/terms-of-service` page, Settings modal |
-| iOS | `GVOAppConstants.termsOfServiceSections` | `TermsOfServiceView` sheet, from Settings and Register |
-| Android | `Constants.TERMS_OF_SERVICE_SECTIONS` | `TermsOfServiceDialog`, from Settings and Register |
+| Website | `website/src/termsOfService.ts` | `/terms-of-service` page, Settings modal, Register and re-accept dialogs |
+| iOS | `GVOAppConstants.termsOfServiceSections` | `TermsOfServiceView` sheet, from Settings, Register, and the re-accept and Google sign-up prompts |
+| Android | `Constants.TERMS_OF_SERVICE_SECTIONS` | `TermsOfServiceDialog`, from Settings, Register, and the re-accept and Google sign-up prompts |
 
 The section list is duplicated per client, exactly as `privacyPolicyText` /
 `PRIVACY_POLICY_TEXT` already are — there is no endpoint serving policy text —
@@ -292,14 +292,17 @@ so a wording change has to be made in all three places. The privacy policy is a
 single paragraph and fits an alert; the terms run to ten sections, so on both
 mobile clients they get a scrollable sheet/dialog rather than an alert.
 
-On mobile, registering is the acceptance: the register screen carries the same
-"By creating an account you agree to our Terms of Service" line the website
-does, with the terms one tap away, since a signed-out user cannot reach
-Settings. The privacy policy stays the confirmation dialog that Register already
-puts up on both clients.
+**Registering means agreeing to both texts explicitly** (issue #632). On every
+client, Register puts up a "Terms and Privacy Policy" confirmation, and only its
+**Agree** button creates the account. The website shows both texts in full in
+the dialog (`PolicyTexts`); iOS and Android show the privacy policy with a "Read
+Terms of Service" button that opens the terms and then returns to the
+confirmation. The register screens also carry a "By creating an account you
+agree to our Terms of Service" line with the terms one tap away, since a
+signed-out user cannot reach Settings.
 
 **No account is created without that agreement, on any path.** The register
-screens gate the form behind the privacy-policy confirmation. Google sign-in
+screens gate the form behind that confirmation. Google sign-in
 can create an account from the *login* screen too, which has no such step, so
 `login/google/` refuses to create one unless the client says the user agreed
 (`accepted_policies: true`); each login screen then shows a "Create your
@@ -311,7 +314,7 @@ for the protocol.
 **When and to what each member agreed** is recorded in
 `PositiveOnlySocialUser.policies_accepted_time` and
 `policies_accepted_version` — at account creation, and again each time a
-member accepts the [re-accept prompt](#privacy-policy-re-accept-issue-620). The
+member accepts the [re-accept prompt](#terms-and-privacy-policy-re-accept-issues-620-and-632). The
 version is the date of the copy the client displayed, which each client sends as
 `policy_version` from its own constant:
 
@@ -323,8 +326,9 @@ version is the date of the copy the client displayed, which each client sends as
 | Android | `Constants.POLICY_VERSION` |
 
 Bump all four to the date of any material change to the privacy policy or the
-terms, in the same change as the new text, so accounts that agreed to an older
-version can be told apart.
+terms, in the same change as the new text. One version covers both texts, so a
+change to either asks every member to accept both again. A terms change also
+updates the "Last updated" date each client shows above them.
 Google sign-ups always record it; password registrations record it when the
 client sends `accepted_policies`, which every current client does. Accounts
 from before this field existed have it null until the member accepts the
@@ -341,19 +345,20 @@ carries a
 "By creating an account you agree to our Terms of Service and Privacy Policy"
 line covering both the form and the Google button; its links open in a new tab
 so reading them cannot discard a half-filled form or a Google credential still
-waiting on the privacy-policy confirmation.
+waiting on the confirmation.
 
-## Privacy policy re-accept (issue #620)
+## Terms and privacy policy re-accept (issues #620 and #632)
 
-Signed-in users are asked to accept the privacy policy again when they open the
-app, so a change to the policy reaches people who agreed to an older version at
-signup. The prompt shows the current policy text (the same per-client copy
-Register shows) under a "Privacy Policy Updated" title, and offers exactly two
-choices: **Accept**, which lets them carry on, or **Log Out**, which signs them
+Signed-in users are asked to accept the terms of service and privacy policy
+again when they open the app, so a change to either reaches people who agreed to
+an older version at signup. The prompt presents both texts the way Register does
+(in full on the website; on iOS and Android the terms are behind "Read Terms of
+Service", which returns to the prompt) under a "Terms and Privacy Policy
+Updated" title, and offers exactly two answers: **Accept**, which lets them carry on, or **Log Out**, which signs them
 out the same way Settings does (best-effort backend logout, then the local
 session is cleared). It can't be dismissed any other way — no Escape, back
 button, or tap outside — and nothing behind it is reachable: the website marks
-the page behind it `inert`, and the policy scrolls inside the dialog so both
+the page behind it `inert`, and the texts scroll inside the dialog so both
 buttons stay on screen. On Android the prompt appears once the user is inside
 the signed-in app (never over Welcome or the other sign-in screens, so it can't
 interrupt a remember-me restore), and shared links and notification taps —
@@ -365,8 +370,10 @@ the dialog up (buttons disabled) until the local session is gone.
 "open" (below) starts a check: the client reads `policies_accepted_version` from
 `GET /me/` and asks only when it is null or older than the version the client
 bundles (the table above). Versions are `YYYY-MM-DD` dates and compare as
-strings, so someone who accepted a newer copy on a more up-to-date client isn't
-asked about an older build's. If the check fails (network error, stale session)
+strings. Version 2026-12-31 is the first whose prompts present the terms as well
+as the privacy policy, so every earlier member is asked once. Someone who
+accepted a newer copy on a more up-to-date client isn't asked about an older
+build's. If the check fails (network error, stale session)
 the client asks, since that's the safe answer. While the check is in flight the
 prompt isn't shown, but nothing behind it is usable either: the website keeps
 the page `inert`, and Android holds shared links and notification taps. **Accept**
@@ -391,7 +398,7 @@ someone already using the app and keeps the answer they gave. (Android's
 in" when the app is reopened, so the check keys off the login, not that flag,
 and runs only once the user is inside the signed-in app, with the session
 Welcome's restore settled on.) A check still in flight when the session changes
-is discarded. A sign-in that follows the user agreeing to the policy counts as
+is discarded. A sign-in that follows the user agreeing to both texts counts as
 accepting, so a new member isn't asked twice on landing in the app: the
 website's Google sign-up from Register, and on every client the Google sign-in
 that creates an account after its consent dialog — the backend records both

@@ -7,7 +7,8 @@ import {
   hasAcceptedPrivacyPolicy,
   resetPrivacyPolicyAcceptance,
 } from '../auth/privacyPolicyConsent'
-import { POLICY_VERSION } from '../privacyPolicy'
+import { POLICY_VERSION, PRIVACY_POLICY_TEXT } from '../privacyPolicy'
+import { TERMS_OF_SERVICE_SECTIONS } from '../termsOfService'
 
 vi.mock('../api/client', () => ({
   apiClient: {
@@ -211,14 +212,19 @@ test('register button enabled when form is fully valid', async () => {
   expect(screen.getByRole('button', { name: 'Register' })).toBeEnabled()
 })
 
-test('clicking Register opens the privacy policy modal', async () => {
+test('clicking Register opens the terms and privacy policy modal', async () => {
   renderRegisterPage()
   await fillValidForm()
   await userEvent.click(screen.getByRole('button', { name: 'Register' }))
-  expect(screen.getByRole('dialog', { name: 'Privacy Policy' })).toBeInTheDocument()
+  expect(screen.getByRole('dialog', { name: 'Terms and Privacy Policy' })).toBeInTheDocument()
+  // Both texts are shown in full, since agreeing covers both (issue #632).
+  expect(screen.getByText(PRIVACY_POLICY_TEXT)).toBeInTheDocument()
+  for (const section of TERMS_OF_SERVICE_SECTIONS) {
+    expect(screen.getByText(section.body)).toBeInTheDocument()
+  }
 })
 
-test('Cancel button closes the privacy policy modal', async () => {
+test('Cancel button closes the terms and privacy policy modal', async () => {
   renderRegisterPage()
   await fillValidForm()
   await userEvent.click(screen.getByRole('button', { name: 'Register' }))
@@ -226,7 +232,7 @@ test('Cancel button closes the privacy policy modal', async () => {
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
 
-test('Escape key closes the privacy policy modal', async () => {
+test('Escape key closes the terms and privacy policy modal', async () => {
   renderRegisterPage()
   await fillValidForm()
   await userEvent.click(screen.getByRole('button', { name: 'Register' }))
@@ -239,7 +245,7 @@ test('shows error banner on failed registration', async () => {
   renderRegisterPage()
   await fillValidForm()
   await userEvent.click(screen.getByRole('button', { name: 'Register' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Ok' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Agree' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Username already taken')
 })
 
@@ -253,7 +259,7 @@ test('greets the new member with their join number, then navigates to check-emai
   renderRegisterPage()
   await fillValidForm()
   await userEvent.click(screen.getByRole('button', { name: 'Register' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Ok' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Agree' }))
 
   // The "You're member #n!" welcome greets them before they leave the page (#198).
   const welcome = await screen.findByRole('dialog', { name: /Welcome to Vibes/ })
@@ -288,7 +294,7 @@ test('includes picked interests in the register call', async () => {
   await userEvent.type(screen.getByRole('textbox', { name: 'Add your own' }), 'jazz')
   await userEvent.click(screen.getByRole('button', { name: 'Add' }))
   await userEvent.click(screen.getByRole('button', { name: 'Register' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Ok' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Agree' }))
 
   expect(mockRegister).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -310,7 +316,7 @@ test('Escape dismisses the welcome modal and continues to check-email', async ()
   renderRegisterPage()
   await fillValidForm()
   await userEvent.click(screen.getByRole('button', { name: 'Register' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Ok' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Agree' }))
 
   await screen.findByRole('dialog', { name: /Welcome to Vibes/ })
   await userEvent.keyboard('{Escape}')
@@ -327,7 +333,7 @@ test('welcome greeting still appears (without a number) when none was assigned',
   renderRegisterPage()
   await fillValidForm()
   await userEvent.click(screen.getByRole('button', { name: 'Register' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Ok' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Agree' }))
 
   const welcome = await screen.findByRole('dialog', { name: /Welcome to Vibes/ })
   expect(welcome).toHaveTextContent("You're all set!")
@@ -348,7 +354,7 @@ test('a Google credential still has to pass the privacy policy gate', async () =
 
   // Accepting the policy is a condition of creating an account, and Google's
   // button can't be made to ask for it first — so it is asked afterwards.
-  expect(screen.getByRole('dialog', { name: 'Privacy Policy' })).toBeInTheDocument()
+  expect(screen.getByRole('dialog', { name: 'Terms and Privacy Policy' })).toBeInTheDocument()
   expect(mockLoginWithGoogle).not.toHaveBeenCalled()
 })
 
@@ -372,7 +378,7 @@ test('accepting the policy creates the account and greets the new member', async
   renderRegisterPage()
 
   await userEvent.click(screen.getByRole('button', { name: 'Sign up with Google' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Ok' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Agree' }))
 
   // The modal's Ok is the consent the backend requires before creating it.
   expect(mockLoginWithGoogle).toHaveBeenCalledWith({
@@ -395,7 +401,7 @@ test('a Google sign-up goes straight into the app, not to the check-email page',
   renderRegisterPage()
 
   await userEvent.click(screen.getByRole('button', { name: 'Sign up with Google' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Ok' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Agree' }))
   await userEvent.click(await screen.findByRole('button', { name: 'Continue' }))
 
   expect(screen.getByText('Home')).toBeInTheDocument()
@@ -416,7 +422,7 @@ test('an existing member who uses the Google sign-up button is not offered the t
   renderRegisterPage()
 
   await userEvent.click(screen.getByRole('button', { name: 'Sign up with Google' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Ok' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Agree' }))
   await screen.findByRole('button', { name: 'Continue' })
 
   expect(localStorageMock.setItem).not.toHaveBeenCalledWith('tutorial_pending:u1', '1')
@@ -433,7 +439,7 @@ test('the policy accepted during a Google sign-up satisfies the re-accept gate',
   renderRegisterPage()
 
   await userEvent.click(screen.getByRole('button', { name: 'Sign up with Google' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Ok' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Agree' }))
   await screen.findByRole('button', { name: 'Continue' })
 
   // Otherwise the brand-new member would be asked again on landing at /home
@@ -460,7 +466,7 @@ test('an existing 2FA account is pointed at the login page rather than stranded'
   renderRegisterPage()
 
   await userEvent.click(screen.getByRole('button', { name: 'Sign up with Google' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Ok' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Agree' }))
 
   // Only an existing account can owe a second factor, and the code step lives
   // on the login page.

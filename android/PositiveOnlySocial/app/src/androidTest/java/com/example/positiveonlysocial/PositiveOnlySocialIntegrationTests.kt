@@ -84,11 +84,11 @@ class PositiveOnlySocialIntegrationTests {
      */
     private fun acceptPrivacyPolicyUpdate() {
         composeTestRule.waitUntil(timeoutMillis = 10_000) {
-            composeTestRule.onAllNodesWithText("Privacy Policy Updated").fetchSemanticsNodes().isNotEmpty()
+            composeTestRule.onAllNodesWithText("Terms and Privacy Policy Updated").fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithText("Accept").performClick()
         composeTestRule.waitUntil(timeoutMillis = 10_000) {
-            composeTestRule.onAllNodesWithText("Privacy Policy Updated").fetchSemanticsNodes().isEmpty()
+            composeTestRule.onAllNodesWithText("Terms and Privacy Policy Updated").fetchSemanticsNodes().isEmpty()
         }
     }
 
@@ -103,7 +103,7 @@ class PositiveOnlySocialIntegrationTests {
         }
         composeTestRule.waitForIdle()
         assertFalse(auth.needsPrivacyPolicyAcceptance.value)
-        composeTestRule.onNodeWithText("Privacy Policy Updated").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Terms and Privacy Policy Updated").assertDoesNotExist()
     }
 
     private fun assertOnHomeView() {
@@ -195,8 +195,8 @@ class PositiveOnlySocialIntegrationTests {
         composeTestRule.onNodeWithText("Register").performClick()
 
         // Privacy Policy Dialog
-        composeTestRule.onNodeWithText("Privacy Policy").assertExists()
-        composeTestRule.onNodeWithText("Ok").performClick()
+        composeTestRule.onNodeWithText("Terms and Privacy Policy").assertExists()
+        composeTestRule.onNodeWithText("Agree").performClick()
 
         // A brand new account is greeted with its membership number (issue
         // #198). Dismiss the welcome dialog before continuing.
@@ -360,15 +360,21 @@ class PositiveOnlySocialIntegrationTests {
 
         // The re-accept dialog (issue #620) comes up over Home; Log Out declines it.
         composeTestRule.waitUntil(timeoutMillis = 10_000) {
-            composeTestRule.onAllNodesWithText("Privacy Policy Updated").fetchSemanticsNodes().isNotEmpty()
+            composeTestRule.onAllNodesWithText("Terms and Privacy Policy Updated").fetchSemanticsNodes().isNotEmpty()
         }
+        // The terms open on top of it and lead back to it (issue #632).
+        composeTestRule.onNodeWithText("Read Terms of Service").performScrollTo().performClick()
+        composeTestRule.onNodeWithText("Terms of Service").assertExists()
+        composeTestRule.onNodeWithText("Ok").performClick()
+        composeTestRule.onNodeWithText("Terms and Privacy Policy Updated").assertExists()
+
         composeTestRule.onNodeWithText("Log Out").performClick()
 
         composeTestRule.waitUntil(timeoutMillis = 10_000) {
             composeTestRule.onAllNodesWithText("Username or Email").fetchSemanticsNodes().isNotEmpty()
         }
         assertOnLoginView()
-        composeTestRule.onNodeWithText("Privacy Policy Updated").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Terms and Privacy Policy Updated").assertDoesNotExist()
     }
 
     @Test
@@ -382,7 +388,7 @@ class PositiveOnlySocialIntegrationTests {
         composeTestRule.onNodeWithText("Password").performTextInput(strongPassword)
         composeTestRule.onNodeWithText("Login").performClick()
         composeTestRule.waitUntil(timeoutMillis = 10_000) {
-            composeTestRule.onAllNodesWithText("Privacy Policy Updated").fetchSemanticsNodes().isNotEmpty()
+            composeTestRule.onAllNodesWithText("Terms and Privacy Policy Updated").fetchSemanticsNodes().isNotEmpty()
         }
 
         // A shared profile link arrives while the re-accept prompt is open
@@ -391,7 +397,7 @@ class PositiveOnlySocialIntegrationTests {
         try {
             PushNavigator.openProfile(otherTestUsername)
             composeTestRule.waitForIdle()
-            composeTestRule.onNodeWithText("Privacy Policy Updated").assertExists()
+            composeTestRule.onNodeWithText("Terms and Privacy Policy Updated").assertExists()
             // Still held, not consumed. (The Home tab is the user's own profile,
             // which has no Follow button; the other user's profile would.)
             assertEquals(otherTestUsername, PushNavigator.pendingProfileUsername.value)
@@ -404,7 +410,7 @@ class PositiveOnlySocialIntegrationTests {
                     .fetchSemanticsNodes().isNotEmpty()
             }
             assertNull(PushNavigator.pendingProfileUsername.value)
-            composeTestRule.onNodeWithText("Privacy Policy Updated").assertDoesNotExist()
+            composeTestRule.onNodeWithText("Terms and Privacy Policy Updated").assertDoesNotExist()
         } finally {
             // PushNavigator is process-wide: a request left behind by a failure
             // here would open in whichever test signs in next.

@@ -379,7 +379,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
     /// The Save Password prompt can land on top of it, so both the wait and the
     /// tap clear that first.
     private func acceptPrivacyPolicyUpdate(app: XCUIApplication) {
-        let alert = app.alerts["Privacy Policy Updated"]
+        let alert = app.alerts["Terms and Privacy Policy Updated"]
         // SwiftUI exposes this alert's buttons more than once in the tree (the
         // same reason ConfirmLogoutButton needs .firstMatch), hence firstMatch.
         let acceptButton = alert.buttons["Accept"].firstMatch
@@ -404,7 +404,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
     /// prompt follows a sign-in, and a tap made while it is still animating
     /// away is swallowed silently (seen in CI), leaving the alert up.
     private func declinePrivacyPolicyUpdate(app: XCUIApplication) {
-        let alert = app.alerts["Privacy Policy Updated"]
+        let alert = app.alerts["Terms and Privacy Policy Updated"]
         let logOutButton = alert.buttons["Log Out"].firstMatch
         XCTAssertTrue(
             poll(timeout: TestConstants.timeout, interval: 0.5, until: {
@@ -495,7 +495,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
             // A restored session opens behind the privacy-policy re-accept
             // alert (issue #620), which covers the Settings tab; its Log Out
             // button is the quicker way back to Welcome anyway.
-            let declineButton = app.alerts["Privacy Policy Updated"].buttons["Log Out"].firstMatch
+            let declineButton = app.alerts["Terms and Privacy Policy Updated"].buttons["Log Out"].firstMatch
             if waitForExistenceClearingSystemAlerts(declineButton, timeout: TestConstants.shortTimeout) {
                 declinePrivacyPolicyUpdate(app: app)
                 assertOnWelcomeView(app: app)
@@ -552,10 +552,11 @@ final class Positive_Only_SocialUITests: XCTestCase {
         XCTAssertTrue(otherRegisterButton.waitForExistence(timeout: TestConstants.shortTimeout))
         tapClearingSystemAlerts(otherRegisterButton)
         
-        let privacyPolicyAlert = app.alerts["Privacy Policy"]
-        XCTAssertTrue(privacyPolicyAlert.waitForExistence(timeout: TestConstants.shortTimeout))
-        XCTAssertTrue(privacyPolicyAlert.buttons["Ok"].waitForExistence(timeout: TestConstants.shortTimeout))
-        privacyPolicyAlert.buttons["Ok"].tap()
+        let policiesAlert = app.alerts["Terms and Privacy Policy"]
+        XCTAssertTrue(policiesAlert.waitForExistence(timeout: TestConstants.shortTimeout))
+        let agreeButton = policiesAlert.buttons["Agree"].firstMatch
+        XCTAssertTrue(agreeButton.waitForExistence(timeout: TestConstants.shortTimeout))
+        agreeButton.tap()
 
         // A brand new account is greeted with its membership number (issue
         // #198). Dismiss the welcome alert before continuing.
@@ -1048,10 +1049,31 @@ final class Positive_Only_SocialUITests: XCTestCase {
         tapClearingSystemAlerts(app.buttons["LoginButton"])
 
         // The re-accept alert comes up over Home; Log Out declines it.
-        let declineButton = app.alerts["Privacy Policy Updated"].buttons["Log Out"].firstMatch
+        let declineButton = app.alerts["Terms and Privacy Policy Updated"].buttons["Log Out"].firstMatch
         XCTAssertTrue(
             waitForExistenceClearingSystemAlerts(declineButton, timeout: TestConstants.timeout),
             "Privacy policy re-accept alert not present")
+
+        // The terms open over the app and lead back to the alert, not past it
+        // (issue #632).
+        let updateAlert = app.alerts["Terms and Privacy Policy Updated"]
+        let termsDone = app.buttons["TermsOfServiceDoneButton"]
+        XCTAssertTrue(
+            poll(timeout: TestConstants.timeout, interval: 0.5, until: {
+                if termsDone.exists { return true }
+                dismissSavePasswordNow()
+                let readTerms = updateAlert.buttons["Read Terms of Service"].firstMatch
+                // Hittable, not just present: the Save Password prompt can sit
+                // on top of it, and tapping a covered button fails the test.
+                if readTerms.exists && readTerms.isHittable { readTerms.tap() }
+                return termsDone.exists
+            }),
+            "Terms of Service sheet did not open")
+        termsDone.tap()
+        XCTAssertTrue(
+            waitForExistenceClearingSystemAlerts(declineButton, timeout: TestConstants.timeout),
+            "Re-accept alert should return after reading the terms")
+
         declinePrivacyPolicyUpdate(app: app)
 
         assertOnWelcomeView(app: app)
@@ -1098,7 +1120,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
         consent.buttons["Agree and Create Account"].firstMatch.tap()
         assertOnHomeView(app: app)
         // Having just agreed, they aren't asked to re-accept on landing (#620).
-        XCTAssertFalse(app.alerts["Privacy Policy Updated"].waitForExistence(timeout: TestConstants.shortTimeout),
+        XCTAssertFalse(app.alerts["Terms and Privacy Policy Updated"].waitForExistence(timeout: TestConstants.shortTimeout),
                        "Re-accept prompt shown right after agreeing in the consent dialog")
 
         // A brand-new member is offered the tour (issue #589). It walks the
@@ -1287,7 +1309,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
         assertOnHomeView(app: app)
         // Accepting after the reset was recorded, so signing in again isn't
         // asked a second time (issue #620).
-        XCTAssertFalse(app.alerts["Privacy Policy Updated"].waitForExistence(timeout: TestConstants.shortTimeout),
+        XCTAssertFalse(app.alerts["Terms and Privacy Policy Updated"].waitForExistence(timeout: TestConstants.shortTimeout),
                        "Re-accept prompt shown again although the acceptance was recorded")
     }
     

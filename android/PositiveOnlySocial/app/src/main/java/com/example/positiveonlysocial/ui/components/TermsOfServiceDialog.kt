@@ -16,8 +16,8 @@ import androidx.compose.ui.unit.dp
 import com.example.positiveonlysocial.data.constants.Constants
 
 /**
- * The terms of service (issue #493), opened from Settings and from the register
- * screen.
+ * The terms of service (issue #493), opened from Settings, the register screen,
+ * and the dialogs that ask the user to agree to them.
  *
  * The privacy policy is one paragraph and fits an ordinary alert; the terms run
  * to ten sections, so they scroll inside the dialog rather than pushing the Ok

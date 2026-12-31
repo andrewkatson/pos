@@ -12,15 +12,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.example.positiveonlysocial.data.constants.Constants
 
 /**
- * Asks a signed-in user to accept the privacy policy again before using the app
- * (issue #620). Mirrors the iOS "Privacy Policy Updated" alert and the website's
- * PrivacyPolicyReacceptGate.
+ * Asks a signed-in user to accept the terms of service and privacy policy again
+ * before using the app (issues #620/#632). Mirrors the iOS re-accept alert and
+ * the website's PrivacyPolicyReacceptGate. The terms open in their own dialog on
+ * top of this one, which stays up behind them.
  *
  * It can't be dismissed by tapping outside or pressing back: the only ways out
  * are accepting it or logging out. [enabled] is false while a Log Out is in
@@ -32,10 +37,12 @@ fun PrivacyPolicyReacceptDialog(
     onLogOut: () -> Unit,
     enabled: Boolean = true
 ) {
+    var showingTermsOfService by remember { mutableStateOf(false) }
+
     AlertDialog(
         onDismissRequest = { /* A choice is required. */ },
         properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
-        title = { Text("Privacy Policy Updated") },
+        title = { Text(Constants.POLICIES_UPDATED_TITLE) },
         text = {
             Column(
                 modifier = Modifier
@@ -43,9 +50,12 @@ fun PrivacyPolicyReacceptDialog(
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
-                    text = Constants.PRIVACY_POLICY_UPDATED_INTRO,
+                    text = Constants.POLICIES_UPDATED_INTRO,
                     style = MaterialTheme.typography.bodyMedium
                 )
+                TextButton(onClick = { showingTermsOfService = true }, enabled = enabled) {
+                    Text("Read Terms of Service")
+                }
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = Constants.PRIVACY_POLICY_TEXT,
@@ -64,4 +74,8 @@ fun PrivacyPolicyReacceptDialog(
             }
         }
     )
+
+    if (showingTermsOfService) {
+        TermsOfServiceDialog(onDismiss = { showingTermsOfService = false })
+    }
 }

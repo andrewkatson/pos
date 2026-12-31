@@ -13,9 +13,10 @@ import RequirementHints from '../auth/RequirementHints'
 import { getPasswordRequirements, getUsernameRequirements, allMet } from '../auth/requirements'
 import { MAX_FREEFORM_INTERESTS } from '../api/interestVocabulary'
 import InterestPicker from '../components/InterestPicker'
+import PolicyTexts from '../components/PolicyTexts'
 import type { InterestOption } from '../api/types'
 import { isTwoFactorRequired } from '../api/types'
-import { POLICY_VERSION, PRIVACY_POLICY_TEXT } from '../privacyPolicy'
+import { POLICY_VERSION } from '../privacyPolicy'
 import { markPrivacyPolicyAccepted } from '../auth/privacyPolicyConsent'
 import { registerForPush } from '../push/webPush'
 import { markTutorialPending } from '../utils/tutorial'
@@ -30,13 +31,13 @@ function RegisterPage() {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [showPrivacyPolicy, setShowPrivacyPolicy] = useState(false)
+  const [showPolicies, setShowPolicies] = useState(false)
   // The "You're member #n!" greeting shown after a successful signup (#198).
   // memberNumber is null in the rare case the backend couldn't assign one.
   const [showWelcome, setShowWelcome] = useState(false)
   const [memberNumber, setMemberNumber] = useState<number | null>(null)
   // Google sign-up (issue #10). The credential is held here between Google's
-  // callback and the privacy-policy acknowledgement: consent is a condition of
+  // callback and the policy agreement: consent is a condition of
   // creating an account, and Google's button can't be made to ask for it first.
   const [pendingGoogleToken, setPendingGoogleToken] = useState<string | null>(null)
   // A Google account arrives already signed in and already email-verified, so
@@ -93,13 +94,13 @@ function RegisterPage() {
   }
 
   useEffect(() => {
-    if (!showPrivacyPolicy) return
+    if (!showPolicies) return
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') setShowPrivacyPolicy(false)
+      if (e.key === 'Escape') setShowPolicies(false)
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [showPrivacyPolicy])
+  }, [showPolicies])
 
   const usernameRequirements = getUsernameRequirements(username)
   const passwordRequirements = getPasswordRequirements(password)
@@ -113,7 +114,7 @@ function RegisterPage() {
 
   async function handleRegister() {
     if (!isFormValid) return
-    setShowPrivacyPolicy(false)
+    setShowPolicies(false)
     setIsLoading(true)
     try {
       const result = await apiClient.register({
@@ -124,7 +125,7 @@ function RegisterPage() {
         date_of_birth: dateOfBirth,
         interest_categories: selectedInterests,
         interest_freeform: freeformInterests,
-        // Only reachable through the privacy-policy modal's Ok button.
+        // Only reachable through the policies modal's Agree button.
         accepted_policies: true,
         policy_version: POLICY_VERSION,
       })
@@ -148,22 +149,22 @@ function RegisterPage() {
     }
   }
 
-  /** Google's callback: hold the credential until the privacy policy is accepted. */
+  /** Google's callback: hold the credential until the policies are accepted. */
   function handleGoogleCredential(idToken: string) {
     if (isLoading) return
     setErrorMessage(null)
     setPendingGoogleToken(idToken)
-    setShowPrivacyPolicy(true)
+    setShowPolicies(true)
   }
 
   async function handleGoogleSignUp() {
     const idToken = pendingGoogleToken
     if (!idToken) return
-    setShowPrivacyPolicy(false)
+    setShowPolicies(false)
     setPendingGoogleToken(null)
     setIsLoading(true)
     try {
-      // Only reachable through the privacy-policy modal's Ok button. Without the
+      // Only reachable through the policies modal's Agree button. Without the
       // flag a brand-new Google account would be refused (see LoginPage).
       const response = await apiClient.loginWithGoogle({
         id_token: idToken,
@@ -221,7 +222,7 @@ function RegisterPage() {
   }, [navigate, email, signedUpWithGoogle])
 
   // While the welcome modal is open, Escape dismisses it (matching the
-  // privacy-policy modal) and Tab is trapped on the modal's only control so
+  // policies modal) and Tab is trapped on the modal's only control so
   // keyboard/screen-reader users can't tab "behind" it into the page.
   useEffect(() => {
     if (!showWelcome) return
@@ -277,7 +278,7 @@ function RegisterPage() {
         </div>
       )}
 
-      {showPrivacyPolicy && (
+      {showPolicies && (
         <div className="modal-overlay">
           <div
             className="modal"
@@ -287,15 +288,19 @@ function RegisterPage() {
             aria-describedby="pp-body"
           >
             <h2 className="modal__title" id="pp-title">
-              Privacy Policy
+              Terms and Privacy Policy
             </h2>
-            <p className="modal__body" id="pp-body">{PRIVACY_POLICY_TEXT}</p>
+            <p className="modal__body" id="pp-body">
+              Please review our Terms of Service and Privacy Policy. You need to agree to both to
+              create an account.
+            </p>
+            <PolicyTexts />
             <div className="modal__actions">
               <button
                 type="button"
                 className="modal__cancel"
                 onClick={() => {
-                  setShowPrivacyPolicy(false)
+                  setShowPolicies(false)
                   // Declining consent discards the Google credential rather
                   // than leaving it primed for the next confirmation.
                   setPendingGoogleToken(null)
@@ -309,7 +314,7 @@ function RegisterPage() {
                 onClick={pendingGoogleToken ? handleGoogleSignUp : handleRegister}
                 autoFocus
               >
-                Ok
+                Agree
               </button>
             </div>
           </div>
@@ -355,7 +360,7 @@ function RegisterPage() {
             // Google credential still held from an abandoned attempt so the
             // shared "Ok" button can't run the wrong one.
             setPendingGoogleToken(null)
-            setShowPrivacyPolicy(true)
+            setShowPolicies(true)
           }}
           noValidate
         >

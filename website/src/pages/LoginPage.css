@@ -525,16 +525,38 @@
   color: var(--auth-fg-strong);
 }
 
-/* The privacy-policy re-accept dialog (issue #620). The wrapper around the
-   routes adds no box of its own; the policy scrolls inside the dialog so the
-   Accept / Log Out buttons stay on screen however short the viewport. */
+/* The re-accept dialog's wrapper around the routes (issue #620) adds no box of
+   its own. */
 .privacy-reaccept__page {
   display: contents;
 }
 
-.privacy-reaccept__policy {
+/* The terms and privacy policy inside the dialogs that ask for agreement to
+   them (issue #632). They scroll inside the dialog so its buttons stay on
+   screen however short the viewport. */
+.policy-texts {
   max-height: 45vh;
   overflow-y: auto;
+}
+
+.policy-texts > * + * {
+  margin-top: 0.75rem;
+}
+
+.policy-texts__title,
+.policy-texts__heading {
+  margin: 0;
+  font-weight: 700;
+  color: var(--auth-fg);
+}
+
+.policy-texts__title {
+  font-size: 1.05rem;
+}
+
+.policy-texts__heading {
+  margin-bottom: 0.25rem;
+  font-size: 0.9rem;
 }
 
 .modal__actions {

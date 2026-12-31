@@ -50,9 +50,10 @@ fun RegisterScreen(
         var isLoading by remember { mutableStateOf(false) }
         var errorMessage by remember { mutableStateOf<String?>(null) }
         var showingErrorAlert by remember { mutableStateOf(false) }
-        var showingPrivacyPolicy by remember { mutableStateOf(false) }
-        // The terms are accepted by registering; this dialog is how they can be
-        // read first, since a signed-out user cannot reach Settings (#493).
+        var showingPolicies by remember { mutableStateOf(false) }
+        // The terms are accepted in the same dialog as the privacy policy (issue
+        // #632); this one is how they can be read first, since a signed-out user
+        // cannot reach Settings (#493).
         var showingTermsOfService by remember { mutableStateOf(false) }
 
         // Optional positive interests collected during sign-up (issues #446/#35),
@@ -87,21 +88,25 @@ fun RegisterScreen(
             password == confirmPassword &&
             dateOfBirth.isNotEmpty()
 
-        if (showingPrivacyPolicy) {
+        if (showingPolicies) {
             AlertDialog(
-                onDismissRequest = { showingPrivacyPolicy = false },
-                title = { Text("Privacy Policy") },
+                onDismissRequest = { showingPolicies = false },
+                title = { Text(Constants.REGISTER_POLICIES_TITLE) },
                 text = {
                     // Scrolls inside the dialog so the end of the policy stays
                     // reachable on short screens or with large fonts.
-                    Text(
-                        Constants.PRIVACY_POLICY_TEXT,
-                        modifier = Modifier.verticalScroll(rememberScrollState())
-                    )
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        Text(Constants.REGISTER_POLICIES_INTRO)
+                        // Opens on top of this dialog, which stays up behind it.
+                        TextButton(onClick = { showingTermsOfService = true }) {
+                            Text("Read Terms of Service")
+                        }
+                        Text(Constants.PRIVACY_POLICY_TEXT)
+                    }
                 },
                 confirmButton = {
                     Button(onClick = { 
-                        showingPrivacyPolicy = false
+                        showingPolicies = false
                         // Start registration
                         isLoading = true
                         scope.launch {
@@ -115,7 +120,7 @@ fun RegisterScreen(
                                     dateOfBirth = dateOfBirth,
                                     interestCategories = selectedInterestSlugs.ifEmpty { null },
                                     interestFreeform = freeformInterests.ifEmpty { null },
-                                    // Only reachable through this dialog's Ok.
+                                    // Only reachable through this dialog's Agree.
                                     acceptedPolicies = true,
                                     policyVersion = Constants.POLICY_VERSION
                                 )
@@ -151,11 +156,11 @@ fun RegisterScreen(
                             }
                         }
                     }) {
-                        Text("Ok")
+                        Text("Agree")
                     }
                 },
                 dismissButton = {
-                    Button(onClick = { showingPrivacyPolicy = false }) {
+                    Button(onClick = { showingPolicies = false }) {
                         Text("Cancel")
                     }
                 }
@@ -327,7 +332,7 @@ fun RegisterScreen(
 
                 Button(
                     onClick = {
-                        showingPrivacyPolicy = true
+                        showingPolicies = true
                     },
                     modifier = Modifier.fillMaxWidth(),
                     enabled = isFormValid

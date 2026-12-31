@@ -10,6 +10,7 @@ import {
 } from '../auth/privacyPolicyConsent'
 import { clearSession, persistSession } from '../api/session'
 import { POLICY_VERSION, PRIVACY_POLICY_TEXT } from '../privacyPolicy'
+import { TERMS_OF_SERVICE_SECTIONS } from '../termsOfService'
 
 vi.mock('../api/client', () => ({
   apiClient: {
@@ -101,12 +102,15 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test('asks a signed-in user to accept the privacy policy on an app page', async () => {
+test('asks a signed-in user to accept the terms and privacy policy on an app page', async () => {
   signIn()
   renderAt('/home')
 
-  expect(await screen.findByRole('dialog', { name: 'Privacy Policy Updated' })).toBeInTheDocument()
+  expect(await screen.findByRole('dialog', { name: 'Terms and Privacy Policy Updated' })).toBeInTheDocument()
   expect(screen.getByText(PRIVACY_POLICY_TEXT)).toBeInTheDocument()
+  for (const section of TERMS_OF_SERVICE_SECTIONS) {
+    expect(screen.getByText(section.body)).toBeInTheDocument()
+  }
   expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Log Out' })).toBeInTheDocument()
 })
@@ -115,7 +119,7 @@ test('gates nested authenticated routes too, not just /home', async () => {
   signIn()
   renderAt('/profile/someone')
 
-  expect(await screen.findByRole('dialog', { name: 'Privacy Policy Updated' })).toBeInTheDocument()
+  expect(await screen.findByRole('dialog', { name: 'Terms and Privacy Policy Updated' })).toBeInTheDocument()
 })
 
 test('keeps the page behind the dialog inert until the user answers', async () => {
@@ -138,8 +142,8 @@ test('the policy text scrolls inside the dialog, apart from the buttons', async 
   signIn()
   renderAt('/home')
 
-  const policy = await screen.findByRole('region', { name: 'Privacy Policy' })
-  expect(policy).toHaveClass('privacy-reaccept__policy')
+  const policy = await screen.findByRole('region', { name: 'Terms of Service and Privacy Policy' })
+  expect(policy).toHaveClass('policy-texts')
   expect(policy).toHaveTextContent(PRIVACY_POLICY_TEXT)
   expect(policy).not.toContainElement(screen.getByRole('button', { name: 'Accept' }))
 })
@@ -210,7 +214,7 @@ test('asks when the version on record is older than this build’s', async () =>
   signIn()
   renderAt('/home')
 
-  expect(await screen.findByRole('dialog', { name: 'Privacy Policy Updated' })).toBeInTheDocument()
+  expect(await screen.findByRole('dialog', { name: 'Terms and Privacy Policy Updated' })).toBeInTheDocument()
 })
 
 test('asks when the backend check fails', async () => {
@@ -218,7 +222,7 @@ test('asks when the backend check fails', async () => {
   signIn()
   renderAt('/home')
 
-  expect(await screen.findByRole('dialog', { name: 'Privacy Policy Updated' })).toBeInTheDocument()
+  expect(await screen.findByRole('dialog', { name: 'Terms and Privacy Policy Updated' })).toBeInTheDocument()
 })
 
 test('keeps the page inert, with no dialog yet, while the check is in flight', async () => {
@@ -317,7 +321,7 @@ test('logging out forgets the acceptance, so the next sign-in is checked again',
 
   signIn()
   renderAt('/home')
-  expect(await screen.findByRole('dialog', { name: 'Privacy Policy Updated' })).toBeInTheDocument()
+  expect(await screen.findByRole('dialog', { name: 'Terms and Privacy Policy Updated' })).toBeInTheDocument()
 })
 
 test('a new sign-in is checked again even without a logout in between', async () => {
@@ -330,5 +334,5 @@ test('a new sign-in is checked again even without a logout in between', async ()
 
   expect(hasAcceptedPrivacyPolicy()).toBe(false)
   renderAt('/home')
-  expect(await screen.findByRole('dialog', { name: 'Privacy Policy Updated' })).toBeInTheDocument()
+  expect(await screen.findByRole('dialog', { name: 'Terms and Privacy Policy Updated' })).toBeInTheDocument()
 })

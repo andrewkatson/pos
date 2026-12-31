@@ -118,7 +118,7 @@ class RememberMeLoginTest {
         try {
             scenario = ActivityScenario.launch(MainActivity::class.java)
             composeTestRule.waitUntil(timeoutMillis = 10_000) {
-                composeTestRule.onAllNodesWithText("Privacy Policy Updated").fetchSemanticsNodes().isNotEmpty()
+                composeTestRule.onAllNodesWithText("Terms and Privacy Policy Updated").fetchSemanticsNodes().isNotEmpty()
             }
             assertEquals(testUsername, PushNavigator.pendingProfileUsername.value)
 
@@ -169,11 +169,11 @@ class RememberMeLoginTest {
      */
     private fun acceptPrivacyPolicyUpdate() {
         composeTestRule.waitUntil(timeoutMillis = 10_000) {
-            composeTestRule.onAllNodesWithText("Privacy Policy Updated").fetchSemanticsNodes().isNotEmpty()
+            composeTestRule.onAllNodesWithText("Terms and Privacy Policy Updated").fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithText("Accept").performClick()
         composeTestRule.waitUntil(timeoutMillis = 10_000) {
-            composeTestRule.onAllNodesWithText("Privacy Policy Updated").fetchSemanticsNodes().isEmpty()
+            composeTestRule.onAllNodesWithText("Terms and Privacy Policy Updated").fetchSemanticsNodes().isEmpty()
         }
     }
 
@@ -188,7 +188,7 @@ class RememberMeLoginTest {
         }
         composeTestRule.waitForIdle()
         assertFalse(auth.needsPrivacyPolicyAcceptance.value)
-        composeTestRule.onNodeWithText("Privacy Policy Updated").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Terms and Privacy Policy Updated").assertDoesNotExist()
     }
 
     private fun assertOnHomeView() {
@@ -226,8 +226,8 @@ class RememberMeLoginTest {
         composeTestRule.onNodeWithText("Register").performClick()
 
         // Privacy Policy dialog.
-        composeTestRule.onNodeWithText("Privacy Policy").assertExists()
-        composeTestRule.onNodeWithText("Ok").performClick()
+        composeTestRule.onNodeWithText("Terms and Privacy Policy").assertExists()
+        composeTestRule.onNodeWithText("Agree").performClick()
 
         // A brand new account is greeted with its membership number (issue
         // #198). Dismiss the welcome dialog before continuing.
