@@ -137,6 +137,15 @@ punctuation (the backend applies the precise `\w` rule to anything else, such
 as marks interleaved with a script's letters) — because the match goes
 straight into the redirect URL.
 
+Some preview crawlers obey `robots.txt`, so the API's own
+(`https://api.smiling.social/robots.txt`, served by Django from
+`pos_backend/views.py`) lets the preview crawlers read the two `/preview/` pages
+and nothing else. Every other crawler stays blocked from the whole API. That
+includes search engines, which the function also redirects here: a public post
+being readable by anyone with the link does not mean it should turn up in search
+results. A crawler added to the function's `CRAWLERS` must be added to
+`PREVIEW_CRAWLERS` too, unless it is a search engine; a test checks this.
+
 Two pieces of CloudFront configuration make this work and are not managed by
 `website/deploy-web.sh` (which warns about the first): custom error responses
 mapping 403/404 to `/index.html` with a 200, so a cold load of a client-side

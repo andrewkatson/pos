@@ -5,10 +5,14 @@ on:
     branches: [ "main", "dev" ]
     paths:
       - 'backend/**'
+      # backend/tests/test_robots_txt.py checks its crawler list.
+      - 'website/cloudfront/link-preview.js'
       - '.github/workflows/backend-tests.yml'
   pull_request:
     paths:
       - 'backend/**'
+      # backend/tests/test_robots_txt.py checks its crawler list.
+      - 'website/cloudfront/link-preview.js'
       - '.github/workflows/backend-tests.yml'
 
 permissions:
