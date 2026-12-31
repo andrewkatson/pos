@@ -225,19 +225,26 @@ current one:
 
 The replacement is the newest model of the **same family** (Gemma, GPT Luna,
 Claude Haiku or Mistral Small) that passes the same checks, preferring one with
-a `safety_retention: false` endpoint. The bot opens one PR per tier against
+a `safety_retention: false` endpoint. Gemma models under 20b don't count: that
+tier is the first line of defense. The bot opens one PR per tier against
 `dev`, editing only `default_models.json`. The PR warns when the
-cheapest-first order no longer holds. It never merges anything, and never
+cheapest-first order no longer holds, or when the replacement is older than the
+current model. It never merges anything, and never
 changes vendor, because the privacy policy names them. If the family has no
 usable model, or the best one costs more than twice the recorded price, it
 opens an issue instead.
 
 When the `OPENROUTER_API_KEY` repo secret is set, the bot first runs the new
 model on a few fixed text and image samples through the real classifier prompts
-and puts the scores in the PR. This is a smoke test, not an evaluation.
+and puts the scores in the PR, with a warning if it gets any wrong or never gives
+a confident answer. This is a smoke test, not an evaluation.
 
 Closing a bot PR without merging rejects that replacement: it is not proposed
-again, though a different one can be. Closing a bot issue likewise silences it.
+again, though a different model is once it becomes the best match. Closing a bot
+issue likewise silences it. If the tier's current model then stops working
+altogether, the daily run fails until someone fixes it. When the bot would no
+longer pick the model in an open PR, it comments there.
+
 The bot does not see `OPENROUTER_MODEL_*` overrides on a server. To fix
 production before a merged replacement is deployed, set the tier's override.
 

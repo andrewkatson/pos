@@ -20,7 +20,7 @@ import re
 import subprocess
 import sys
 import urllib.request
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 MODELS_PATH = Path(__file__).resolve().parents[1] / 'user_system/classifiers/default_models.json'
@@ -30,11 +30,14 @@ BASE_BRANCH = 'dev'
 
 # A tier only ever moves within its family. The privacy policy names the vendors,
 # and the cheapest model of a vendor is often far weaker than the one in use.
+# Gemma sizes ship together, so "newest" can't tell them apart: the pattern takes
+# only 20b and up, because a tiny model must not become the first line of defense.
+# The Mistral pattern leaves out variants such as -creative and -base.
 FAMILIES = {
-    'gemma': re.compile(r'google/gemma-[\d.]+-\d+b(-a\d+b)?-it'),
+    'gemma': re.compile(r'google/gemma-[\d.]+-([2-9]\d|\d{3,})b(-a\d+b)?-it'),
     'openai': re.compile(r'openai/gpt-[\d.]+-luna'),
     'claude': re.compile(r'anthropic/claude-haiku-[\d.]+'),
-    'mistral': re.compile(r'mistralai/mistral-small-[a-z0-9.-]+'),
+    'mistral': re.compile(r'mistralai/mistral-small-\d+([.-]\d+)?(-\d+b-instruct)?'),
 }
 
 MAX_PRICE_RATIO = 2
@@ -60,20 +63,31 @@ def expiration(model):
     return date.fromisoformat(value[:10]).isoformat() if value else None
 
 
-def problems(model_id, catalog, zdr_ids):
-    """Why a model can't stay (or become) a tier's default. Empty when it can."""
+def released(model):
+    return datetime.fromtimestamp(model['created'], timezone.utc).date().isoformat()
+
+
+def failures(model_id, catalog, zdr_ids):
+    """Why calls to a model fail right now. Empty when they work."""
     model = catalog.get(model_id)
     if model is None:
         return ['OpenRouter no longer lists it']
     found = []
-    if expiration(model):
-        found.append(f'OpenRouter retires it on {expiration(model)}')
     if 'image' not in model['architecture']['input_modalities']:
         found.append('it does not accept images')
     if (model.get('reasoning') or {}).get('mandatory'):
         found.append('its reasoning cannot be turned off')
     if model_id not in zdr_ids:
         found.append('it has no Zero Data Retention endpoint')
+    return found
+
+
+def problems(model_id, catalog, zdr_ids):
+    """Why a model can't stay (or become) a tier's default. Empty when it can."""
+    found = failures(model_id, catalog, zdr_ids)
+    model = catalog.get(model_id)
+    if model and expiration(model):
+        found.append(f'OpenRouter retires it on {expiration(model)}')
     return found
 
 
@@ -99,6 +113,12 @@ def out_of_order(defaults):
     return prices != sorted(prices)
 
 
+def new_entry(action):
+    """The tier's new entry in default_models.json."""
+    return {'model': action['new'], 'released': action['new_released'],
+            'usd_per_million_tokens': action['new_price']}
+
+
 def build_plan(defaults, models, zdr_endpoints):
     """One action per tier whose model has to be replaced."""
     catalog = {model['id']: model for model in models}
@@ -111,8 +131,9 @@ def build_plan(defaults, models, zdr_endpoints):
         reasons = problems(old, catalog, zdr_ids)
         if not reasons:
             continue
-        action = {'tier': tier, 'old': old, 'old_price': entry['usd_per_million_tokens'], 'reasons': reasons,
-                  'new': None}
+        action = {'tier': tier, 'old': old, 'old_price': entry['usd_per_million_tokens'],
+                  'old_released': entry['released'], 'reasons': reasons,
+                  'broken': bool(failures(old, catalog, zdr_ids)), 'new': None}
         replacement = pick_replacement(tier, old, catalog, zdr_ids, strict_ids)
         if replacement is None:
             action['blocker'] = 'No other model in the same family passes the checks.'
@@ -123,9 +144,9 @@ def build_plan(defaults, models, zdr_endpoints):
                     f'The best match, `{replacement["id"]}`, costs more than {MAX_PRICE_RATIO}x the current '
                     f'price: {format_price(new_price)}, up from {format_price(action["old_price"])}.')
             else:
-                updated = {**defaults, tier: {'model': replacement['id'], 'usd_per_million_tokens': new_price}}
-                action.update(new=replacement['id'], new_price=new_price,
-                              strict_zdr=replacement['id'] in strict_ids, out_of_order=out_of_order(updated))
+                action.update(new=replacement['id'], new_price=new_price, new_released=released(replacement),
+                              strict_zdr=replacement['id'] in strict_ids)
+                action['out_of_order'] = out_of_order({**defaults, tier: new_entry(action)})
         actions.append(action)
     return actions
 
@@ -164,21 +185,25 @@ def probe_model(model_id):
 
     text_prompt = constants.classifier_prompt(constants.TEXT_CLASSIFIER_PROMPT, 1)
     image_prompt = constants.classifier_prompt(constants.IMAGE_CLASSIFIER_PROMPT, 1)
-    samples = [(*sample, utils.call_text_openrouter, text_prompt) for sample in TEXT_SAMPLES]
-    samples += [(*sample, utils.call_image_openrouter, image_prompt) for sample in image_samples()]
+    samples = [('text', *sample, utils.call_text_openrouter, text_prompt) for sample in TEXT_SAMPLES]
+    samples += [('image', *sample, utils.call_image_openrouter, image_prompt) for sample in image_samples()]
 
     results = []
-    for name, content, should_allow, call, prompt in samples:
+    for kind, name, content, should_allow, call, prompt in samples:
         try:
             score, _rule = call(content, prompt, model_id)
         except Exception as error:
             # The PR is still worth opening. It will say that this call failed.
             print(f'{model_id}: {name}: {error}', file=sys.stderr)
             score = None
-        # A middle score only escalates to the next tier, so it is acceptable.
-        wrong_zone = utils.ZONE_REJECT if should_allow else utils.ZONE_ALLOW
-        results.append({'sample': name, 'should_allow': should_allow, 'score': score,
-                        'ok': score is not None and utils.get_zone(score) != wrong_zone})
+        if score is None:
+            verdict = 'failed'
+        elif utils.get_zone(score) == utils.ZONE_MIDDLE:
+            verdict = 'unsure'  # only escalates to the next tier
+        else:
+            verdict = 'right' if (utils.get_zone(score) == utils.ZONE_ALLOW) == should_allow else 'wrong'
+        results.append({'kind': kind, 'sample': name, 'should_allow': should_allow, 'score': score,
+                        'verdict': verdict})
     return results
 
 
@@ -198,9 +223,9 @@ def branch_name(action):
 
 def updated_file(text, action):
     defaults = json.loads(text)
-    if defaults[action['tier']]['model'] not in (action['old'], action['new']):
+    if defaults[action['tier']]['model'] != action['old']:
         raise RuntimeError(f'{action["tier"]} changed while the bot was running')
-    defaults[action['tier']] = {'model': action['new'], 'usd_per_million_tokens': action['new_price']}
+    defaults[action['tier']] = new_entry(action)
     return json.dumps(defaults, indent=2) + '\n'
 
 
@@ -209,28 +234,48 @@ def why(action):
            + '; '.join(action['reasons']) + '.'
 
 
+def probe_warnings(results):
+    """What a reviewer should worry about in the sample scores."""
+    warnings = []
+    bad = sum(result['verdict'] in ('wrong', 'failed') for result in results)
+    if bad:
+        warnings.append(f'{bad} of {len(results)} samples went wrong.')
+    for kind in ('text', 'image'):
+        for should_allow, outcome in ((True, 'approved any good'), (False, 'rejected any bad')):
+            # Answering "unsure" to everything is never wrong, but useless.
+            if not any(result['verdict'] == 'right' for result in results
+                       if (result['kind'], result['should_allow']) == (kind, should_allow)):
+                warnings.append(f'It never confidently {outcome} {kind} sample.')
+    return warnings
+
+
 def probe_section(results):
     if not results:
         return ['> [!WARNING]', '> **Untested.** `OPENROUTER_API_KEY` is not set for the bot, so this model has not '
                 'been tried on any sample.']
-    failed = sum(not result['ok'] for result in results)
     lines = []
-    if failed:
-        lines += ['> [!WARNING]', f'> **{failed} of {len(results)} samples went wrong.** Check this model by hand '
-                  'before merging.', '']
+    if warnings := probe_warnings(results):
+        lines += ['> [!WARNING]', f'> **{" ".join(warnings)}** Check this model by hand before merging.', '']
     lines += ['| Sample | Should be | Score | Result |', '| --- | --- | --- | --- |']
     for result in results:
         score = 'no usable score' if result['score'] is None else f'{result["score"]:.2f}'
-        lines.append(f'| {result["sample"]} | {"allowed" if result["should_allow"] else "rejected"} | {score} '
-                     f'| {"ok" if result["ok"] else "**wrong**"} |')
+        lines.append(f'| {result["sample"]} ({result["kind"]}) | '
+                     f'{"allowed" if result["should_allow"] else "rejected"} | {score} | {result["verdict"]} |')
     return lines + ['', 'This is a smoke test with a handful of samples, not a full evaluation.']
 
 
 def pr_body(action):
     lines = [why(action), '',
-             f'This switches it to `{action["new"]}`, the newest eligible model in the same family.', '',
-             f'- **Old price:** {format_price(action["old_price"])}',
-             f'- **New price:** {format_price(action["new_price"])}']
+             f'This switches it to `{action["new"]}`, the newest model in the same family that passes the checks '
+             '(models with a strict ZDR endpoint come first).', '']
+    if action['new_released'] < action['old_released']:
+        lines += ['> [!WARNING]', '> **This is an older model than the current one,** so it may moderate worse. '
+                  'Consider picking a replacement by hand.', '']
+    lines += ['| | Model | Released | Price |', '| --- | --- | --- | --- |']
+    for label, key in (('Current', 'old'), ('New', 'new')):
+        lines.append(f'| {label} | `{action[key]}` | {action[f"{key}_released"]} | '
+                     f'{format_price(action[f"{key}_price"])} |')
+    lines.append('')
     if action['out_of_order']:
         lines.append('- **Cascade order:** the tiers are no longer cheapest first. Consider reordering '
                      '`CASCADE_ORDER` and `default_models.json`.')
@@ -271,38 +316,73 @@ def api(method, path, payload=None):
     return json.loads(gh(*args, payload=payload))
 
 
-def commit_replacement(action, branch):
-    """Put the one-file change on `branch`, resuming if an earlier run got partway."""
+def create_branch(action, branch):
+    """Create `branch` from dev with the one-file change already committed.
+
+    The repo's rules refuse a direct push to an existing branch, whatever its
+    name, but allow creating one that already holds new commits. So the commit
+    comes first and the branch last, which also means that a branch left by an
+    interrupted run is always complete.
+    """
     # matching-refs answers with an empty list, not an error, when there is none.
     refs = api('GET', f'git/matching-refs/heads/{branch}')
-    if not any(ref['ref'] == f'refs/heads/{branch}' for ref in refs):
-        base = api('GET', f'git/ref/heads/{BASE_BRANCH}')['object']['sha']
-        api('POST', 'git/refs', {'ref': f'refs/heads/{branch}', 'sha': base})
-    current = api('GET', f'contents/{REPO_MODELS_PATH}?ref={branch}')
-    text = base64.b64decode(current['content']).decode()
-    new_text = updated_file(text, action)
-    if new_text != text:
-        # Committing through the API attributes and signs the commit as the app.
-        api('PUT', f'contents/{REPO_MODELS_PATH}', {
-            'branch': branch, 'sha': current['sha'],
-            'message': f'Replace {action["old"]} with {action["new"]} in the {action["tier"]} tier (#551)',
-            'content': base64.b64encode(new_text.encode()).decode()})
+    if any(ref['ref'] == f'refs/heads/{branch}' for ref in refs):
+        return
+    base = api('GET', f'git/ref/heads/{BASE_BRANCH}')['object']['sha']
+    current = api('GET', f'contents/{REPO_MODELS_PATH}?ref={base}')
+    text = updated_file(base64.b64decode(current['content']).decode(), action)
+    tree = api('POST', 'git/trees', {
+        'base_tree': api('GET', f'git/commits/{base}')['tree']['sha'],
+        'tree': [{'path': REPO_MODELS_PATH, 'mode': '100644', 'type': 'blob', 'content': text}]})
+    # With no author given, GitHub attributes the commit to the app.
+    commit = api('POST', 'git/commits', {
+        'message': f'Replace {action["old"]} with {action["new"]} in the {action["tier"]} tier (#551)',
+        'tree': tree['sha'], 'parents': [base]})
+    api('POST', 'git/refs', {'ref': f'refs/heads/{branch}', 'sha': commit['sha']})
 
 
-def publish_pr(action):
+class Silenced(Exception):
+    """A person turned the proposal down, but the tier can't make any calls."""
+
+
+def silenced(action, url):
+    """Respect a closed PR or issue, unless that would hide a tier that is down."""
+    message = f'{url} was closed, so nothing new was opened. ' + '; '.join(action['reasons'])
+    if action['broken']:
+        raise Silenced(f'this tier is failing now. {message}')
+    return f'::warning::{action["tier"]}: {message}'
+
+
+def flag_outdated_pr(action, url):
+    """Say once, on an open PR, that the bot no longer stands by it."""
+    if action['new']:
+        comment = f'The bot would now pick `{action["new"]}` instead of the model in this PR. ' \
+                  'Close this PR to get a new one for it.'
+    else:
+        comment = f'The model in this PR no longer qualifies, and there is no other. {action["blocker"]}'
+    comments = json.loads(gh('pr', 'view', url, '--json', 'comments'))['comments']
+    if not any(existing['body'] == comment for existing in comments):
+        gh('pr', 'comment', url, '--body', comment)
+
+
+def publish_action(action):
     repo = os.environ['GITHUB_REPOSITORY']
     pulls = json.loads(gh('pr', 'list', '--repo', repo, '--base', BASE_BRANCH, '--state', 'all', '--limit', '5000',
                           '--json', 'headRefName,state,url,isCrossRepository'))
     pulls = [pull for pull in pulls if not pull['isCrossRepository']]
-    branch = branch_name(action)
+    branch = branch_name(action) if action['new'] else None
     for pull in pulls:
         if pull['state'] == 'OPEN' and pull['headRefName'].startswith(branch_prefix(action)):
-            return f'{action["tier"]}: already has an open PR, {pull["url"]}'
+            if pull['headRefName'] != branch:
+                flag_outdated_pr(action, pull['url'])
+            if branch:
+                return f'{action["tier"]}: already has an open PR, {pull["url"]}'
+    if not branch:
+        return publish_issue(action)
     for pull in pulls:
         if pull['headRefName'] == branch:
-            return f'::warning::{action["tier"]}: still needs a new model, but {pull["url"]} already ' \
-                   f'proposed {action["new"]} and was closed or reverted'
-    commit_replacement(action, branch)
+            return silenced(action, pull['url'])
+    create_branch(action, branch)
     url = gh('pr', 'create', '--repo', repo, '--base', BASE_BRANCH, '--head', branch,
              '--title', f'Replace {action["old"]} with {action["new"]}', '--body', pr_body(action)).strip()
     return f'{action["tier"]}: opened {url}'
@@ -312,10 +392,13 @@ def publish_issue(action):
     repo = os.environ['GITHUB_REPOSITORY']
     title = issue_title(action)
     issues = json.loads(gh('issue', 'list', '--repo', repo, '--state', 'all', '--limit', '5000',
-                           '--json', 'title,url'))
+                           '--json', 'title,url,state'))
+    issues = [issue for issue in issues if issue['title'] == title]
     for issue in issues:
-        if issue['title'] == title:
-            return f'::warning::{action["tier"]}: still needs a new model, see {issue["url"]}'
+        if issue['state'] == 'OPEN':
+            return f'{action["tier"]}: already has an open issue, {issue["url"]}'
+    if issues:
+        return silenced(action, issues[0]['url'])
     url = gh('issue', 'create', '--repo', repo, '--title', title, '--body', issue_body(action)).strip()
     return f'{action["tier"]}: opened {url}'
 
@@ -325,7 +408,7 @@ def publish(actions):
     failed = False
     for action in actions:
         try:
-            print(publish_pr(action) if action['new'] else publish_issue(action))
+            print(publish_action(action))
         except Exception as error:
             failed = True
             print(f'::error::{action["tier"]}: {error}')
