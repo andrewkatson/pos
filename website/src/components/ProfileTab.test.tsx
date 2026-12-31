@@ -50,6 +50,14 @@ const profile = {
 }
 const mockGetPostStatus = vi.mocked(apiClient.getPostStatus)
 
+/** Opens the profile's ⋯ menu, once the profile has loaded, and picks a row. */
+async function chooseOption(name: string) {
+  await screen.findByText('Followers')
+  await waitFor(() => expect(mockGetProfile).toHaveBeenCalled())
+  await userEvent.click(screen.getByRole('button', { name: 'Profile options' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name }))
+}
+
 function renderTab() {
   return render(
     <MemoryRouter initialEntries={['/home']}>
@@ -826,21 +834,25 @@ test('finding yourself in search clears the query instead of navigating', async 
 
 test('lets the signed-in user add a bio and shows it after saving (#380)', async () => {
   mockGetPosts.mockResolvedValue([])
-  // Starts with no bio, so the tab offers "Add bio".
+  // Starts with no bio, so the menu offers "Add bio" and nothing to delete.
   mockSetBio.mockResolvedValue({ bio: 'Aspiring gardener.', message: 'Your bio has been updated.' })
   renderTab()
 
-  const addButton = await screen.findByRole('button', { name: 'Add bio' })
-  await userEvent.click(addButton)
+  await chooseOption('Add bio')
 
   const textarea = screen.getByLabelText('Your bio')
+  expect(textarea).toHaveFocus()
   await userEvent.type(textarea, 'Aspiring gardener.')
   await userEvent.click(screen.getByRole('button', { name: 'Save' }))
 
   expect(mockSetBio).toHaveBeenCalledWith({ bio: 'Aspiring gardener.' })
   // The saved bio replaces the editor.
   expect(await screen.findByText('Aspiring gardener.')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Edit bio' })).toBeInTheDocument()
+  const options = screen.getByRole('button', { name: 'Profile options' })
+  expect(options).toHaveFocus()
+  await userEvent.click(options)
+  expect(screen.getByRole('menuitem', { name: 'Edit bio' })).toBeInTheDocument()
+  expect(screen.getByRole('menuitem', { name: 'Delete bio' })).toBeInTheDocument()
 })
 
 test('shows a moderation rejection inline and keeps the editor open (#380)', async () => {
@@ -850,7 +862,7 @@ test('shows a moderation rejection inline and keeps the editor open (#380)', asy
   )
   renderTab()
 
-  await userEvent.click(await screen.findByRole('button', { name: 'Add bio' }))
+  await chooseOption('Add bio')
   await userEvent.type(screen.getByLabelText('Your bio'), 'a negative bio')
   await userEvent.click(screen.getByRole('button', { name: 'Save' }))
 
@@ -865,7 +877,6 @@ test('shows the mood next to the username (#628)', async () => {
   renderTab()
 
   expect(await screen.findByTestId('profile-mood')).toHaveTextContent('🌱 Growing')
-  expect(screen.getByRole('button', { name: 'Change mood' })).toBeInTheDocument()
 })
 
 test('lets the signed-in user pick a preset mood (#628)', async () => {
@@ -873,7 +884,7 @@ test('lets the signed-in user pick a preset mood (#628)', async () => {
   mockSetMood.mockResolvedValue({ mood: '😌 Calm', message: 'Your mood has been updated.' })
   renderTab()
 
-  await userEvent.click(await screen.findByRole('button', { name: 'Set mood' }))
+  await chooseOption('Add mood')
   const preset = screen.getByRole('button', { name: '😌 Calm' })
   await userEvent.click(preset)
   expect(preset).toHaveAttribute('aria-pressed', 'true')
@@ -893,7 +904,7 @@ test('shows a free-form mood rejection inline and keeps the editor open (#628)',
   )
   renderTab()
 
-  await userEvent.click(await screen.findByRole('button', { name: 'Set mood' }))
+  await chooseOption('Add mood')
   await userEvent.type(screen.getByLabelText('Or write your own'), 'negative')
   await userEvent.click(screen.getByRole('button', { name: 'Save' }))
 
@@ -909,12 +920,65 @@ test('can clear a mood (#628)', async () => {
   mockSetMood.mockResolvedValue({ mood: '', message: 'Your mood has been cleared.' })
   renderTab()
 
-  await userEvent.click(await screen.findByRole('button', { name: 'Change mood' }))
+  await chooseOption('Edit mood')
   await userEvent.click(screen.getByRole('button', { name: 'Clear mood' }))
 
   expect(mockSetMood).toHaveBeenCalledWith({ mood: '' })
-  expect(await screen.findByRole('button', { name: 'Set mood' })).toBeInTheDocument()
-  expect(screen.queryByTestId('profile-mood')).not.toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByTestId('profile-mood')).not.toBeInTheDocument())
+})
+
+test('the bio and mood are managed only from the options menu (#673)', async () => {
+  mockGetPosts.mockResolvedValue([])
+  renderTab()
+
+  await screen.findByText("You haven't added a bio yet.")
+  expect(screen.queryByRole('button', { name: /bio|mood/i })).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Profile options' }))
+  await screen.findByRole('menuitem', { name: 'Add bio' })
+  // Nothing set yet, so there is nothing to delete.
+  expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+    'Share',
+    'Add bio',
+    'Add mood',
+  ])
+})
+
+test('deletes the bio after a confirmation (#673)', async () => {
+  mockGetPosts.mockResolvedValue([])
+  mockGetProfile.mockResolvedValue({ ...profile, bio: 'Aspiring gardener.' })
+  mockSetBio.mockResolvedValue({ bio: '', message: 'Your bio has been cleared.' })
+  renderTab()
+  await screen.findByText('Aspiring gardener.')
+
+  // Cancelling leaves it alone.
+  await chooseOption('Delete bio')
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(mockSetBio).not.toHaveBeenCalled()
+
+  await chooseOption('Delete bio')
+  await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
+  expect(mockSetBio).toHaveBeenCalledWith({ bio: '' })
+  expect(await screen.findByText("You haven't added a bio yet.")).toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+test('a failed mood delete says so and keeps the mood (#673)', async () => {
+  mockGetPosts.mockResolvedValue([])
+  mockGetProfile.mockResolvedValue({ ...profile, mood: '😊 Happy' })
+  mockSetMood.mockRejectedValueOnce(new Error('offline'))
+  mockSetMood.mockResolvedValueOnce({ mood: '', message: 'Your mood has been cleared.' })
+  renderTab()
+  await screen.findByTestId('profile-mood')
+
+  await chooseOption('Delete mood')
+  await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
+  expect(await screen.findByText('Could not update your mood. Please try again.')).toBeInTheDocument()
+  expect(screen.getByTestId('profile-mood')).toHaveTextContent('😊 Happy')
+
+  await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
+  await waitFor(() => expect(screen.queryByTestId('profile-mood')).not.toBeInTheDocument())
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
 
 test('a refresh still in flight when a mood is saved keeps the new mood but applies the rest (#628)', async () => {
@@ -929,7 +993,7 @@ test('a refresh still in flight when a mood is saved keeps the new mood but appl
   mockGetProfile.mockImplementationOnce(() => new Promise(resolve => { resolveStale = resolve }))
   await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
 
-  await userEvent.click(screen.getByRole('button', { name: 'Change mood' }))
+  await chooseOption('Edit mood')
   await userEvent.click(screen.getByRole('button', { name: '😌 Calm' }))
   await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(screen.getByTestId('profile-mood')).toHaveTextContent('😌 Calm'))

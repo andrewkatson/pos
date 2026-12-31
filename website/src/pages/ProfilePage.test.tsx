@@ -118,8 +118,9 @@ test("shows another member's bio but no edit control (#380)", async () => {
   renderProfile()
   expect(await screen.findByText('Explorer of small joys.')).toBeInTheDocument()
   // Bio editing is only offered on your own profile.
-  expect(screen.queryByRole('button', { name: 'Edit bio' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Add bio' })).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Profile options' }))
+  expect(screen.getByRole('menuitem', { name: 'Share' })).toBeInTheDocument()
+  expect(screen.queryByRole('menuitem', { name: /bio|mood/i })).not.toBeInTheDocument()
 })
 
 test('following a user calls the API and updates the button', async () => {

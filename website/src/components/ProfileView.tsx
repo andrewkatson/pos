@@ -19,6 +19,7 @@ import PostGrid from './PostGrid'
 import FeedEndBanner from './FeedEndBanner'
 import Avatar from './Avatar'
 import CharacterCounter from './CharacterCounter'
+import Modal from './Modal'
 
 /** Relationship-category options shown once you follow someone (issue #392). */
 const CATEGORY_OPTIONS: { value: FollowCategory; label: string }[] = [
@@ -86,7 +87,8 @@ function withSavedMood(
  *
  * Its options menu (⋯) offers Share on every profile, your own and everyone
  * else's (issue #510): the link is the /profile/:username page, which this same
- * view renders read-only for a recipient without an account.
+ * view renders read-only for a recipient without an account. On your own
+ * profile it also holds add / edit / delete for the bio and mood (issue #673).
  */
 function ProfileView({
   username,
@@ -127,9 +129,7 @@ function ProfileView({
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   // The profile's options menu (issue #510), anchored to the ⋯ button that
-  // opened it like the post and comment menus (issue #477). Share is its only
-  // item today; it is a menu rather than a bare Share button so it matches the
-  // ⋯ affordance everywhere else and has room for more.
+  // opened it like the post and comment menus (issue #477).
   const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null)
   // Shown only when Share fell back to copying the link (no OS share sheet), so
   // the user learns where the link went.
@@ -157,6 +157,13 @@ function ProfileView({
   const [moodDraft, setMoodDraft] = useState('')
   const [moodBusy, setMoodBusy] = useState(false)
   const [moodError, setMoodError] = useState<string | null>(null)
+
+  // Which of the two the owner asked to delete from the options menu (issue
+  // #673), while the confirmation is open. A delete is a save of '', so it
+  // shares that field's busy and error state.
+  const [deleteTarget, setDeleteTarget] = useState<'bio' | 'mood' | null>(null)
+  const deleteBusy = deleteTarget === 'bio' ? bioBusy : moodBusy
+  const deleteError = deleteTarget === 'bio' ? bioError : moodError
 
   const [posts, setPosts] = useState<FeedPost[]>([])
   const [page, setPage] = useState(0)
@@ -454,7 +461,19 @@ function ProfileView({
     }
   }
 
+  // The editors open from the options menu, so focus goes back to its button
+  // when one closes — unless the user has already moved on to something else.
+  function returnFocusToOptions() {
+    const focused = document.activeElement
+    if (!focused || focused === document.body || focused.closest('.profile-bio__edit')) {
+      optionsButtonRef.current?.focus()
+    }
+  }
+
   function startEditingBio() {
+    setMenuAnchor(null)
+    // Already open: keep the draft rather than resetting it.
+    if (bioEditing) return
     setBioDraft(profile?.bio ?? '')
     setBioError(null)
     setBioEditing(true)
@@ -463,20 +482,23 @@ function ProfileView({
   function cancelEditingBio() {
     setBioEditing(false)
     setBioError(null)
+    returnFocusToOptions()
   }
 
-  async function handleSaveBio() {
+  async function saveBio(next: string) {
     if (bioBusy) return
     // Guard on the same code-point limit the counter shows and the server
-    // enforces; an empty draft is allowed and clears the bio.
-    if (!isWithinLimit(bioDraft, MAX_BIO_LENGTH)) return
+    // enforces; an empty value is allowed and clears the bio.
+    if (!isWithinLimit(next, MAX_BIO_LENGTH)) return
     setBioBusy(true)
     setBioError(null)
     try {
-      const { bio } = await apiClient.setBio({ bio: bioDraft })
+      const { bio } = await apiClient.setBio({ bio: next })
       if (!isMounted.current) return
       setProfile(p => (p ? { ...p, bio } : p))
       setBioEditing(false)
+      setDeleteTarget(null)
+      returnFocusToOptions()
     } catch (err) {
       if (!isMounted.current) return
       // A moderation rejection (or length error) comes back as a 400 with a
@@ -492,6 +514,8 @@ function ProfileView({
   }
 
   function startEditingMood() {
+    setMenuAnchor(null)
+    if (moodEditing) return
     setMoodDraft(profile?.mood ?? '')
     setMoodError(null)
     setMoodEditing(true)
@@ -500,6 +524,7 @@ function ProfileView({
   function cancelEditingMood() {
     setMoodEditing(false)
     setMoodError(null)
+    returnFocusToOptions()
   }
 
   async function saveMood(next: string) {
@@ -518,6 +543,8 @@ function ProfileView({
       moodGeneration.current += 1
       setProfile(p => (p ? { ...p, mood } : p))
       setMoodEditing(false)
+      setDeleteTarget(null)
+      returnFocusToOptions()
     } catch (err) {
       if (!isMounted.current) return
       setMoodError(
@@ -528,6 +555,19 @@ function ProfileView({
     } finally {
       if (isMounted.current) setMoodBusy(false)
     }
+  }
+
+  function openDeleteDialog(target: 'bio' | 'mood') {
+    setMenuAnchor(null)
+    if (target === 'bio') setBioError(null)
+    else setMoodError(null)
+    setDeleteTarget(target)
+  }
+
+  function closeDeleteDialog() {
+    setBioError(null)
+    setMoodError(null)
+    setDeleteTarget(null)
   }
 
   // Share this profile (issue #510): the OS share sheet where the browser has
@@ -947,7 +987,8 @@ function ProfileView({
           {/* The profile's options menu (issue #510). Offered on every
               profile — your own and everyone else's, signed in or not — since
               Share needs no session. A signed-in viewer of someone else's
-              profile can also report the account there (issue #602). */}
+              profile can also report the account there (issue #602), and the
+              owner manages their bio and mood there (issue #673). */}
           <button
             type="button"
             ref={optionsButtonRef}
@@ -1020,91 +1061,87 @@ function ProfileView({
           </p>
         )}
 
-        {/* Mood editor (issue #628): owner-only. Pick a preset or write your
-            own; free text is checked like any other text on the server. */}
-        {isOwnProfile && profile && (
+        {/* Mood editor (issue #628): owner-only, opened from the options menu.
+            Pick a preset or write your own; free text is checked like any other
+            text on the server. */}
+        {isOwnProfile && profile && moodEditing && (
           <div className="profile-bio">
-            {moodEditing ? (
-              <div className="profile-bio__edit">
-                <span className="auth-label" id="profile-mood-presets-label">
-                  Pick a mood
-                </span>
-                <div
-                  className="profile-mood__chips"
-                  role="group"
-                  aria-labelledby="profile-mood-presets-label"
-                >
-                  {MOOD_PRESETS.map(preset => (
-                    <button
-                      key={preset}
-                      type="button"
-                      className={`profile-mood__chip${moodDraft === preset ? ' profile-mood__chip--selected' : ''}`}
-                      aria-pressed={moodDraft === preset}
-                      disabled={moodBusy}
-                      onClick={() => setMoodDraft(preset)}
-                    >
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-                <label className="auth-label" htmlFor="profile-mood-input">
-                  Or write your own
-                </label>
-                <input
-                  id="profile-mood-input"
-                  className="search-bar profile-mood__input"
-                  type="text"
-                  value={moodDraft}
-                  placeholder="e.g. ☕ Cozy"
-                  disabled={moodBusy}
-                  onChange={e => setMoodDraft(e.target.value)}
-                />
-                <CharacterCounter value={moodDraft} max={MAX_MOOD_LENGTH} />
-                {moodError && (
-                  <p className="auth-error" role="alert">
-                    {moodError}
-                  </p>
-                )}
-                <div className="profile-bio__actions">
+            <div className="profile-bio__edit">
+              <span className="auth-label" id="profile-mood-presets-label">
+                Pick a mood
+              </span>
+              <div
+                className="profile-mood__chips"
+                role="group"
+                aria-labelledby="profile-mood-presets-label"
+              >
+                {MOOD_PRESETS.map((preset, index) => (
                   <button
+                    key={preset}
                     type="button"
-                    className="btn btn-primary"
-                    disabled={moodBusy || !isWithinLimit(moodDraft.trim(), MAX_MOOD_LENGTH)}
-                    onClick={() => void saveMood(moodDraft)}
+                    className={`profile-mood__chip${moodDraft === preset ? ' profile-mood__chip--selected' : ''}`}
+                    aria-pressed={moodDraft === preset}
+                    disabled={moodBusy}
+                    autoFocus={index === 0}
+                    onClick={() => setMoodDraft(preset)}
                   >
-                    Save
+                    {preset}
                   </button>
+                ))}
+              </div>
+              <label className="auth-label" htmlFor="profile-mood-input">
+                Or write your own
+              </label>
+              <input
+                id="profile-mood-input"
+                className="search-bar profile-mood__input"
+                type="text"
+                value={moodDraft}
+                placeholder="e.g. ☕ Cozy"
+                disabled={moodBusy}
+                onChange={e => setMoodDraft(e.target.value)}
+              />
+              <CharacterCounter value={moodDraft} max={MAX_MOOD_LENGTH} />
+              {moodError && (
+                <p className="auth-error" role="alert">
+                  {moodError}
+                </p>
+              )}
+              <div className="profile-bio__actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={moodBusy || !isWithinLimit(moodDraft.trim(), MAX_MOOD_LENGTH)}
+                  onClick={() => void saveMood(moodDraft)}
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  disabled={moodBusy}
+                  onClick={cancelEditingMood}
+                >
+                  Cancel
+                </button>
+                {profile.mood && (
                   <button
                     type="button"
                     className="btn btn-outline"
                     disabled={moodBusy}
-                    onClick={cancelEditingMood}
+                    onClick={() => void saveMood('')}
                   >
-                    Cancel
+                    Clear mood
                   </button>
-                  {profile.mood && (
-                    <button
-                      type="button"
-                      className="btn btn-outline"
-                      disabled={moodBusy}
-                      onClick={() => void saveMood('')}
-                    >
-                      Clear mood
-                    </button>
-                  )}
-                  {moodBusy && <span className="spinner" aria-label="Saving" />}
-                </div>
+                )}
+                {moodBusy && <span className="spinner" aria-label="Saving" />}
               </div>
-            ) : (
-              <button type="button" className="btn btn-outline" onClick={startEditingMood}>
-                {profile.mood ? 'Change mood' : 'Set mood'}
-              </button>
-            )}
+            </div>
           </div>
         )}
 
         {/* Bio (issue #380): shown to everyone when set; the owner can edit it
-            inline. Editing state is only ever offered on your own profile. */}
+            inline, from the options menu on their own profile. */}
         <div className="profile-bio">
           {bioEditing ? (
             <div className="profile-bio__edit">
@@ -1118,6 +1155,7 @@ function ProfileView({
                 value={bioDraft}
                 placeholder="Tell people a little about yourself"
                 disabled={bioBusy}
+                autoFocus
                 onChange={e => setBioDraft(e.target.value)}
               />
               <CharacterCounter value={bioDraft} max={MAX_BIO_LENGTH} />
@@ -1131,7 +1169,7 @@ function ProfileView({
                   type="button"
                   className="btn btn-primary"
                   disabled={bioBusy || !isWithinLimit(bioDraft, MAX_BIO_LENGTH)}
-                  onClick={() => void handleSaveBio()}
+                  onClick={() => void saveBio(bioDraft)}
                 >
                   Save
                 </button>
@@ -1146,19 +1184,10 @@ function ProfileView({
                 {bioBusy && <span className="spinner" aria-label="Saving" />}
               </div>
             </div>
+          ) : profile?.bio ? (
+            <p className="profile-bio__text">{profile.bio}</p>
           ) : (
-            <>
-              {profile?.bio ? (
-                <p className="profile-bio__text">{profile.bio}</p>
-              ) : (
-                isOwnProfile && <p className="profile-bio__empty muted">You haven't added a bio yet.</p>
-              )}
-              {isOwnProfile && profile && (
-                <button type="button" className="btn btn-outline" onClick={startEditingBio}>
-                  {profile.bio ? 'Edit bio' : 'Add bio'}
-                </button>
-              )}
-            </>
+            isOwnProfile && <p className="profile-bio__empty muted">You haven't added a bio yet.</p>
           )}
         </div>
 
@@ -1293,6 +1322,27 @@ function ProfileView({
           onDismiss={() => setMenuAnchor(null)}
         >
           <AnchoredMenuItem onClick={() => void shareProfile()}>Share</AnchoredMenuItem>
+          {/* Waits for the profile: until then there's no telling Add from Edit. */}
+          {isOwnProfile && profile && (
+            <>
+              <AnchoredMenuItem onClick={startEditingBio}>
+                {profile.bio ? 'Edit bio' : 'Add bio'}
+              </AnchoredMenuItem>
+              {profile.bio && (
+                <AnchoredMenuItem destructive onClick={() => openDeleteDialog('bio')}>
+                  Delete bio
+                </AnchoredMenuItem>
+              )}
+              <AnchoredMenuItem onClick={startEditingMood}>
+                {profile.mood ? 'Edit mood' : 'Add mood'}
+              </AnchoredMenuItem>
+              {profile.mood && (
+                <AnchoredMenuItem destructive onClick={() => openDeleteDialog('mood')}>
+                  Delete mood
+                </AnchoredMenuItem>
+              )}
+            </>
+          )}
           {isSignedIn && !isOwnProfile && (
             isReported ? (
               <AnchoredMenuItem onClick={() => void retractAccountReport()}>
@@ -1346,6 +1396,38 @@ function ProfileView({
             </div>
           </div>
         </div>
+      )}
+
+      {deleteTarget && (
+        <Modal
+          title={`Delete ${deleteTarget}?`}
+          body={`Your ${deleteTarget} will be removed from your profile.`}
+        >
+          {deleteError && (
+            <p className="auth-error" role="alert">
+              {deleteError}
+            </p>
+          )}
+          <div className="modal__actions">
+            <button
+              type="button"
+              className="modal__cancel"
+              autoFocus
+              disabled={deleteBusy}
+              onClick={closeDeleteDialog}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="modal__confirm"
+              disabled={deleteBusy}
+              onClick={() => void (deleteTarget === 'bio' ? saveBio('') : saveMood(''))}
+            >
+              Delete
+            </button>
+          </div>
+        </Modal>
       )}
 
       {shareCopiedOpen && (

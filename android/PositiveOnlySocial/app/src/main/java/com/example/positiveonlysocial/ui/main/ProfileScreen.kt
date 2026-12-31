@@ -149,6 +149,10 @@ fun ProfileBody(
     val moodErrorMessage by viewModel.moodErrorMessage.collectAsState()
     var showMoodEditor by rememberSaveable { mutableStateOf(false) }
 
+    // Which of the two the owner asked to delete, while its confirmation is
+    // open (issue #673).
+    var deleteTarget by rememberSaveable { mutableStateOf<ProfileTextField?>(null) }
+
     // Whether the profile's options menu (Share Profile, issue #510) is open.
     var showProfileMenu by remember { mutableStateOf(false) }
 
@@ -314,6 +318,32 @@ fun ProfileBody(
         )
     }
 
+    // Deleting is a save of a blank value. The dialog stays open until it
+    // succeeds, so a failure shows in place.
+    when (deleteTarget) {
+        ProfileTextField.BIO -> DeleteProfileTextDialog(
+            name = "Bio",
+            isBusy = isBioBusy,
+            errorMessage = bioErrorMessage,
+            onDelete = { viewModel.updateBio("") { deleteTarget = null } },
+            onDismiss = {
+                deleteTarget = null
+                viewModel.clearBioError()
+            }
+        )
+        ProfileTextField.MOOD -> DeleteProfileTextDialog(
+            name = "Mood",
+            isBusy = isMoodBusy,
+            errorMessage = moodErrorMessage,
+            onDelete = { viewModel.updateMood("") { deleteTarget = null } },
+            onDismiss = {
+                deleteTarget = null
+                viewModel.clearMoodError()
+            }
+        )
+        null -> Unit
+    }
+
     LaunchedEffect(username) {
         // Only the Profile tab's name ever changes under a live model: it follows
         // the signed-in account's renames (issue #594). Unless the model already
@@ -370,6 +400,52 @@ fun ProfileBody(
                                 },
                                 modifier = Modifier.testTag("shareProfileMenuItem")
                             )
+                            // Add / edit / delete your own bio and mood (issue
+                            // #673), once the profile says which are set.
+                            if (isOwnProfile && profileDetails != null) {
+                                val hasBio = !profileDetails?.bio.isNullOrEmpty()
+                                val hasMood = !profileDetails?.mood.isNullOrEmpty()
+                                DropdownMenuItem(
+                                    text = { Text(if (hasBio) "Edit Bio" else "Add Bio") },
+                                    onClick = {
+                                        showProfileMenu = false
+                                        viewModel.clearBioError()
+                                        showBioEditor = true
+                                    },
+                                    modifier = Modifier.testTag("editBioMenuItem")
+                                )
+                                if (hasBio) {
+                                    DropdownMenuItem(
+                                        text = { Text("Delete Bio", color = MaterialTheme.colorScheme.error) },
+                                        onClick = {
+                                            showProfileMenu = false
+                                            viewModel.clearBioError()
+                                            deleteTarget = ProfileTextField.BIO
+                                        },
+                                        modifier = Modifier.testTag("deleteBioMenuItem")
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(if (hasMood) "Edit Mood" else "Add Mood") },
+                                    onClick = {
+                                        showProfileMenu = false
+                                        viewModel.clearMoodError()
+                                        showMoodEditor = true
+                                    },
+                                    modifier = Modifier.testTag("editMoodMenuItem")
+                                )
+                                if (hasMood) {
+                                    DropdownMenuItem(
+                                        text = { Text("Delete Mood", color = MaterialTheme.colorScheme.error) },
+                                        onClick = {
+                                            showProfileMenu = false
+                                            viewModel.clearMoodError()
+                                            deleteTarget = ProfileTextField.MOOD
+                                        },
+                                        modifier = Modifier.testTag("deleteMoodMenuItem")
+                                    )
+                                }
+                            }
                             // Report / Retract Report for anyone's account but
                             // your own (issue #602).
                             if (!isOwnProfile) {
@@ -446,7 +522,7 @@ fun ProfileBody(
                 }
 
                 // The mood (issue #628), shown to everyone under the avatar — the
-                // username itself is the top-bar title — plus an owner-only button.
+                // username itself is the top-bar title.
                 val mood = profileDetails?.mood ?: ""
                 if (mood.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(6.dp))
@@ -460,17 +536,6 @@ fun ProfileBody(
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                         )
-                    }
-                }
-                if (isOwnProfile && profileDetails != null) {
-                    TextButton(
-                        onClick = {
-                            viewModel.clearMoodError()
-                            showMoodEditor = true
-                        },
-                        modifier = Modifier.testTag("EditMoodButton")
-                    ) {
-                        Text(if (mood.isEmpty()) "Set Mood" else "Change Mood")
                     }
                 }
 
@@ -602,8 +667,8 @@ fun ProfileBody(
                     )
                 }
 
-                // The user's bio (issue #380): the text when set, shown to everyone,
-                // plus an owner-only Add/Edit button that opens the editor dialog.
+                // The user's bio (issue #380), shown to everyone when set. The owner
+                // changes it from the options menu above.
                 val bio = profileDetails?.bio ?: ""
                 if (bio.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
@@ -620,17 +685,6 @@ fun ProfileBody(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-                if (isOwnProfile && profileDetails != null) {
-                    TextButton(
-                        onClick = {
-                            viewModel.clearBioError()
-                            showBioEditor = true
-                        },
-                        modifier = Modifier.testTag("EditBioButton")
-                    ) {
-                        Text(if (bio.isEmpty()) "Add Bio" else "Edit Bio")
-                    }
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -882,6 +936,47 @@ private fun statusBadgeLabel(status: String?): String? = when (status) {
     "pending" -> "In review"
     "rejected" -> "Hidden — you can appeal"
     else -> null
+}
+
+/** The owner's own text fields that the options menu can delete (issue #673). */
+private enum class ProfileTextField { BIO, MOOD }
+
+/** Confirms deleting the owner's bio or mood (issue #673); a failure shows inline. */
+@Composable
+private fun DeleteProfileTextDialog(
+    name: String,
+    isBusy: Boolean,
+    errorMessage: String?,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = { if (!isBusy) onDismiss() },
+        title = { Text("Delete $name?") },
+        text = {
+            Column {
+                Text("Your ${name.lowercase()} will be removed from your profile.")
+                errorMessage?.let { error ->
+                    Text(
+                        text = error,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("Delete${name}Error")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDelete,
+                enabled = !isBusy,
+                modifier = Modifier.testTag("ConfirmDelete${name}Button")
+            ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Cancel") }
+        }
+    )
 }
 
 /**

@@ -54,6 +54,16 @@ Reconciliation mirrors posts: `sweep_classifications` re-enqueues a photo stuck
 in `pending` past the threshold, or — once its retry budget is spent — leaves it
 pending (fail closed, never shown) and alerts an operator exactly once.
 
+## Managing your own profile
+
+On your own profile, the ⋯ options menu that offers **Share** also holds **Add /
+Edit / Delete bio** and **Add / Edit / Delete mood** (issue #673), on every
+client; there are no separate bio or mood buttons in the header. Delete appears
+only when there is something to delete, asks for confirmation, and saves an empty
+value through the same endpoint as an edit. On iOS the menu also holds the photo
+controls (Add / Change / Remove); the website and Android keep those as buttons
+under the avatar.
+
 ## Bios
 
 A user can write a short free-text **bio** shown on their profile (issue #380).
