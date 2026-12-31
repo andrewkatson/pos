@@ -9,7 +9,8 @@ from django.urls import reverse
 from .test_constants import false, true
 from .test_parent_case import PositiveOnlySocialTestCase
 from ..constants import Fields, REMEMBER_ME_COOKIE_NAME
-from ..models import LoginCookie
+from ..models import LoginCookie, Session
+from ..utils import generate_login_cookie_token
 
 WEBSITE = 'https://smiling.social'
 CREDENTIAL_FIELDS = (Fields.series_identifier, Fields.login_cookie_token)
@@ -178,6 +179,31 @@ class RememberMeCookieTests(PositiveOnlySocialTestCase):
         for value in ('junk', '.', 'not-a-uuid.' + 'a' * 32, f'{LoginCookie().series_identifier}.?'):
             self.client.cookies[REMEMBER_ME_COOKIE_NAME] = value
             self.assertEqual(self._refresh(self.session_management_token).status_code, 400, value)
+
+    def test_refresh_does_not_bring_back_a_login_revoked_or_rotated_meanwhile(self):
+        """The hook runs between the token check and the rotation."""
+        for change in (lambda rows: rows.delete(), lambda rows: rows.update(token='b' * 32)):
+            token = self._login().json()[Fields.session_management_token]
+            rows = LoginCookie.objects.filter(cookie_user=self.user)
+            sessions = Session.objects.filter(management_user=self.user).count()
+
+            def change_then_generate():
+                change(rows.all())
+                return generate_login_cookie_token()
+
+            with patch('user_system.views.generate_login_cookie_token', side_effect=change_then_generate):
+                response = self._refresh(token)
+
+            self.assertEqual(response.status_code, 400)
+            self.assertNotIn(REMEMBER_ME_COOKIE_NAME, response.cookies)
+            self.assertIn(list(rows.values_list('token', flat=True)), ([], ['b' * 32]))
+            self.assertEqual(Session.objects.filter(management_user=self.user).count(), sessions)
+
+    def test_login_revokes_the_old_login_even_if_its_token_was_just_rotated(self):
+        self._login()
+        LoginCookie.objects.filter(cookie_user=self.user).update(token='c' * 32)
+
+        self._assert_cookie_matches_database(self._login())  # exactly one row left
 
     # --- CSRF ---
 

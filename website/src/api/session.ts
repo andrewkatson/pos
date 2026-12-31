@@ -171,7 +171,7 @@ function clearLegacyRememberMeTokens(): void {
 /**
  * Stops startup from using the remember-me cookie. Only the backend can clear
  * the cookie itself (logging out does); one left behind is no use alone, as the
- * remember endpoint also needs the session token it was issued with.
+ * remember endpoint also needs a live session token for the same account.
  */
 export function clearRemembered(): void {
   localStorage.removeItem(REMEMBERED_KEY)

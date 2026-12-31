@@ -898,9 +898,11 @@ def _create_authenticated_session(view_name, request, user, ip, remember_me, ext
         # in to the website must not replace (or open) an admin session.
         user_logged_in.send(sender=user.__class__, request=request, user=user)
         # This sign-in supersedes whatever this browser remembered before.
-        old_series_identifier, old_token = _read_remember_me_cookie(request)
+        # Matched on the series alone: a refresh still in flight may have
+        # rotated the token.
+        old_series_identifier, _ = _read_remember_me_cookie(request)
         if old_series_identifier is not None:
-            LoginCookie.objects.filter(series_identifier=old_series_identifier, token=old_token).delete()
+            LoginCookie.objects.filter(series_identifier=old_series_identifier).delete()
     else:
         login(request, user)  # Logs into Django's session auth
 
@@ -1595,10 +1597,16 @@ def login_user_with_remember_me(request):
         logger.warning(f"Login with remember me failed: Email not verified for user_id: {existing.id}")
         return log_and_return_json("login_user_with_remember_me", {'error': EMAIL_NOT_VERIFIED}, status=403)
 
-    # Issue a new login cookie token (token rotation)
+    # Issue a new login cookie token (token rotation), but only if the one just
+    # checked is still there. A logout or another refresh may have got in since,
+    # and save() would put back a row that logout deleted.
     new_login_cookie_token = generate_login_cookie_token()
-    matching_login_cookie.token = new_login_cookie_token
-    matching_login_cookie.save()
+    rotated = LoginCookie.objects.filter(
+        series_identifier=series_identifier, token=login_cookie_token
+    ).update(token=new_login_cookie_token)
+    if not rotated:
+        logger.warning(f"Login with remember me failed: Login cookie changed during the request for series: {series_identifier}")
+        return log_and_return_json("login_user_with_remember_me", {'error': "Login cookie token does not match"}, status=400)
 
     # Issue a new session management token
     new_session_management_token = generate_management_token()
