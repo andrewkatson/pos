@@ -17,10 +17,10 @@ import type { ApiError } from '../api/client'
 import type { AuthResponse } from '../api/types'
 import { isTwoFactorRequired } from '../api/types'
 import {
-  clearRememberMeTokens,
+  clearRemembered,
   clearSession,
+  markRemembered,
   persistSession,
-  saveRememberMeTokens,
 } from '../api/session'
 import { POLICY_VERSION, PRIVACY_POLICY_TEXT } from '../privacyPolicy'
 import { markPrivacyPolicyAccepted } from '../auth/privacyPolicyConsent'
@@ -119,17 +119,10 @@ function LoginPage() {
     // persistSession asks the re-accept question afresh (issue #620); someone
     // who answered it in the consent modal a moment ago isn't asked twice.
     if (acceptedPolicies) markPrivacyPolicyAccepted()
-    // Persist the remember-me tokens (only returned when remember_me was
-    // requested) so the session can be rotated on the next browser start;
-    // otherwise drop any stale tokens from a previous "remember me" login.
-    if (rememberMe && response.series_identifier && response.login_cookie_token) {
-      saveRememberMeTokens({
-        seriesIdentifier: response.series_identifier,
-        loginCookieToken: response.login_cookie_token,
-      })
-    } else {
-      clearRememberMeTokens()
-    }
+    // The backend has just set the remember-me cookie, or cleared one from an
+    // earlier login; note which, so the next browser start knows (issue #268).
+    if (rememberMe) markRemembered()
+    else clearRemembered()
     // Now that we have a session, ask for notification permission and register
     // this browser for push (issues #342/#343). Best-effort and non-blocking —
     // it never affects entering the app.

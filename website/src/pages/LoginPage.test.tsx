@@ -199,13 +199,11 @@ test('stores the session in sessionStorage (ephemeral) when remember me is off',
   expect(localStorageMock.setItem).not.toHaveBeenCalledWith('session_token', 'my-token')
 })
 
-test('persists the session and remember-me tokens in localStorage when remember me is checked', async () => {
+test('persists the session in localStorage and notes the remembered login when remember me is checked', async () => {
   mockLogin.mockResolvedValueOnce({
     session_management_token: 'tok',
     user_id: 'uuid-xyz',
     username: 'ada',
-    series_identifier: 'series-1',
-    login_cookie_token: 'cookie-1',
   })
   renderLoginPage()
   await userEvent.type(screen.getByLabelText('Username or Email'), 'ada')
@@ -217,25 +215,22 @@ test('persists the session and remember-me tokens in localStorage when remember 
   expect(localStorageMock.setItem).toHaveBeenCalledWith('session_token', 'tok')
   expect(localStorageMock.setItem).toHaveBeenCalledWith('user_id', 'uuid-xyz')
   expect(sessionStorageMock.setItem).not.toHaveBeenCalledWith('session_token', expect.anything())
-  expect(localStorageMock.setItem).toHaveBeenCalledWith('series_identifier', 'series-1')
-  expect(localStorageMock.setItem).toHaveBeenCalledWith('login_cookie_token', 'cookie-1')
+  expect(localStorageMock.setItem).toHaveBeenCalledWith('remembered', '1')
 })
 
-test('does not persist remember-me tokens when remember me is unchecked', async () => {
+test('does not note a remembered login when remember me is unchecked', async () => {
   mockLogin.mockResolvedValueOnce({
     session_management_token: 'tok',
     user_id: 'uuid-xyz',
     username: 'ada',
-    series_identifier: 'series-1',
-    login_cookie_token: 'cookie-1',
   })
   renderLoginPage()
   await userEvent.type(screen.getByLabelText('Username or Email'), 'ada')
   await userEvent.type(screen.getByLabelText('Password'), 'pass')
   await userEvent.click(screen.getByRole('button', { name: 'Login' }))
   await screen.findByText('Home')
-  expect(localStorageMock.setItem).not.toHaveBeenCalledWith('series_identifier', expect.anything())
-  expect(localStorageMock.setItem).not.toHaveBeenCalledWith('login_cookie_token', expect.anything())
+  expect(localStorageMock.setItem).not.toHaveBeenCalledWith('remembered', expect.anything())
+  expect(localStorageMock.removeItem).toHaveBeenCalledWith('remembered')
 })
 
 test('Forgot Password link navigates to /request-reset', async () => {
@@ -416,8 +411,6 @@ test('Google sign-in honours the Remember Me toggle', async () => {
     session_management_token: 'google-token',
     user_id: 'u1',
     username: 'hopefulperson',
-    series_identifier: 's1',
-    login_cookie_token: 'c1',
   })
   renderLoginPage()
 

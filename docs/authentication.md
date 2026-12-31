@@ -204,6 +204,41 @@ TOTP or unused recovery code, so a stolen logged-in session alone cannot
 strip the protection. Losing the authenticator is what recovery codes are
 for; a user who loses both is locked out and must contact support.
 
+## Remember me
+
+A login with `remember_me: true` issues a `LoginCookie`: a series identifier plus
+a token. `login/remember/` exchanges the pair, together with the session token it
+goes with, for a new session, and replaces the token every time.
+
+**The native apps** get the pair in the JSON body and send it back the same way.
+They keep it in the iOS keychain or Android's encrypted preferences.
+
+**The website** never sees it (issue #268). It adds `remember_me_cookie: true` to
+`login/`, `login/google/`, `login/2fa/` and `login/remember/`, and the backend
+then uses the `__Host-remember_me` cookie and leaves the pair out of the body.
+The cookie is `HttpOnly`, so a script injected into the page cannot read it, and
+also `Secure`, `SameSite=Strict` and sent to the API host only. It lasts a year
+from the last visit.
+
+- **CSRF:** any request with `remember_me_cookie` must come from an `Origin` in
+  `CORS_ALLOWED_ORIGINS`, or it gets a 403. Without the flag the cookie is
+  ignored, so a script can't have the token returned in a response body.
+- **Clearing it:** scripts can't delete the cookie, so `logout/` revokes the
+  `LoginCookie` and expires it. A new website login does the same to whatever that
+  browser remembered before.
+- **Admin sessions:** the browser sends its API cookies on these requests, which
+  includes a Django session from `/admin`. Website logins don't open or replace
+  that session, and logging out only ends one that belongs to the same account.
+- **On the client:** localStorage holds a `remembered` marker, not a credential,
+  that tells startup to call `login/remember/`. Pairs that older versions of the
+  site left in localStorage are sent once in the body and moved into the cookie.
+
+This needs `CORS_ALLOW_CREDENTIALS` on (the default), and the CloudFront
+distribution in front of the API must forward the `Cookie` and `Origin` request
+headers and `Set-Cookie` responses.
+
+The session token itself is still in localStorage or sessionStorage.
+
 ## New-device login emails
 
 When a user logs in from a device we have not seen before, they get an email

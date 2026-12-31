@@ -638,8 +638,16 @@ test('remember_me is carried through the two-factor step', async () => {
     challenge_token: login.challenge_token,
     totp_code: STUB_TOTP_CODE,
   })
-  expect(session.series_identifier).toBeDefined()
-  expect(session.login_cookie_token).toBeDefined()
+  const refreshed = await api.loginWithRememberMe({
+    session_management_token: session.session_management_token,
+  })
+  expect(refreshed.session_management_token).not.toBe(session.session_management_token)
+
+  // Logging out forgets the remembered login.
+  await api.logout()
+  await expect(
+    api.loginWithRememberMe({ session_management_token: refreshed.session_management_token }),
+  ).rejects.toThrow('Series identifier does not exist')
 })
 
 test('disabling requires the password and a valid code, then login is single-step', async () => {
