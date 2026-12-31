@@ -859,7 +859,9 @@ function ProfileView({
   if (loadFailed) {
     return (
       <div className="profile-load-failed">
-        <p className="muted">Couldn't load {username}'s profile.</p>
+        <p className="muted">
+          {isOwnProfile ? "Couldn't load your profile." : `Couldn't load ${username}'s profile.`}
+        </p>
         {/* Only public accounts are readable without a session, so a shared
             link can land here for a reason a retry won't fix — say so rather
             than leaving the recipient thinking the site is down. */}

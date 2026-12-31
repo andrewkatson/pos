@@ -368,7 +368,9 @@ function FeedTab() {
                   <button
                     type="button"
                     className="feed-post__image"
-                    aria-label={`Open post by ${post.author_username}`}
+                    aria-label={
+                      stateFor(post).isOwn ? 'Open your post' : `Open post by ${post.author_username}`
+                    }
                     onClick={() => navigate(`/post/${post.post_identifier}`)}
                   >
                     <PostThumbnail post={post} />

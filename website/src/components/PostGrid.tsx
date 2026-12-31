@@ -99,6 +99,7 @@ function PostGrid({
       <div ref={gridRef} className="post-grid">
         {posts.map(withEdits).map(post => {
           const badge = statusBadgeLabel(post)
+          const label = stateFor(post).isOwn ? 'Your post' : `Post by ${post.author_username}`
           return (
             <div key={post.post_identifier} className="post-grid__item">
               <button
@@ -108,11 +109,7 @@ function PostGrid({
                 // calculation, so the review state must be part of it for
                 // assistive tech to announce it (the visual badge below is
                 // otherwise invisible to screen readers).
-                aria-label={
-                  badge
-                    ? `Post by ${post.author_username} — ${badge}`
-                    : `Post by ${post.author_username}`
-                }
+                aria-label={badge ? `${label} — ${badge}` : label}
                 onClick={() => navigate(`/post/${post.post_identifier}`)}
               >
                 <PostThumbnail post={post} />

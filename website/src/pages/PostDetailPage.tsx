@@ -939,6 +939,12 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
   // unparseable, so a single value drives both the guard and the rendered label.
   const postTime = post.creation_time ? formatRelativeTime(post.creation_time) : ''
 
+  // Whose comment a reply answers: the viewer's own is "your comment", never
+  // their username (issue #682).
+  const replyRoot = composer?.type === 'reply' ? composer.thread.comments[0] : undefined
+  const replyTarget =
+    replyRoot && ownsComment(replyRoot) ? 'your comment' : (replyRoot?.authorUsername ?? 'comment')
+
   // The composer's wording and limits for whatever it was opened for.
   const composerProps =
     composer?.type === 'editCaption'
@@ -963,7 +969,7 @@ function PostDetailView({ postId, isSignedIn }: { postId: string; isSignedIn: bo
           }
         : composer?.type === 'reply'
           ? {
-              title: `Replying to ${composer.thread.comments[0]?.authorUsername ?? 'comment'}`,
+              title: `Replying to ${replyTarget}`,
               submitLabel: 'Send',
             }
           : { title: 'Add a comment', submitLabel: 'Post' }
@@ -1550,7 +1556,7 @@ function CommentRow({
             type="button"
             className="comment-row__collapse"
             style={{ marginLeft: 0 }}
-            aria-label={`Options for comment by ${comment.authorUsername}`}
+            aria-label={isOwn ? 'Options for your comment' : `Options for comment by ${comment.authorUsername}`}
             aria-haspopup="menu"
             aria-expanded={isMenuOpen}
             onClick={e => {

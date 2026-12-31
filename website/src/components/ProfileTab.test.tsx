@@ -116,7 +116,7 @@ test('renders the current user post grid and opens a post', async () => {
     { post_identifier: 'p1', image_url: 'http://img/1.jpg', author_username: 'ada', caption: 'hi' },
   ])
   renderTab()
-  const cell = await screen.findByRole('button', { name: 'Post by ada' })
+  const cell = await screen.findByRole('button', { name: 'Your post' })
   await userEvent.click(cell)
   expect(screen.getByText('Post page')).toBeInTheDocument()
 })
@@ -148,6 +148,12 @@ test('falls back to the original image when the compressed one fails to load', a
   expect(img.getAttribute('src')).toBe('http://original/1.jpg')
 })
 
+test('a failed load of your own profile says "your", not your username (#682)', async () => {
+  mockGetProfile.mockRejectedValueOnce(new Error('boom'))
+  renderTab()
+  expect(await screen.findByText("Couldn't load your profile.")).toBeInTheDocument()
+})
+
 test('shows empty state when the user has no posts', async () => {
   mockGetPosts.mockResolvedValue([])
   renderTab()
@@ -162,7 +168,7 @@ test('deleting your own post from the grid removes it and drops the count', asyn
   mockDeletePost.mockResolvedValue({ message: 'ok' })
   renderTab()
 
-  await userEvent.click(await screen.findByRole('button', { name: 'Options for post by ada' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Options for your post' }))
   // Your own post offers Delete rather than Report: the menu row, then the
   // confirmation modal's button.
   await userEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
@@ -170,7 +176,7 @@ test('deleting your own post from the grid removes it and drops the count', asyn
 
   await waitFor(() => expect(mockDeletePost).toHaveBeenCalledWith('p1'))
   await waitFor(() =>
-    expect(screen.queryByRole('button', { name: 'Post by ada' })).not.toBeInTheDocument(),
+    expect(screen.queryByRole('button', { name: 'Your post' })).not.toBeInTheDocument(),
   )
   // post_count started at 4 and follows the deletion down to 3.
   expect(screen.getByText('3')).toBeInTheDocument()
@@ -187,7 +193,7 @@ test('shows an icon-only audience badge on your own grid tiles (#518)', async ()
     },
   ])
   renderTab()
-  await screen.findByRole('button', { name: 'Post by ada' })
+  await screen.findByRole('button', { name: 'Your post' })
   // The three-column grid has no room for the label; it stays in the
   // accessible name and tooltip.
   const badge = screen.getByLabelText('Visible to friends and family')
@@ -201,7 +207,7 @@ test('does not offer a like control on your own posts', async () => {
     { post_identifier: 'p1', image_url: 'http://img/1.jpg', author_username: 'ada', caption: 'hi' },
   ])
   renderTab()
-  await screen.findByRole('button', { name: 'Post by ada' })
+  await screen.findByRole('button', { name: 'Your post' })
   expect(screen.queryByRole('button', { name: 'Like post' })).not.toBeInTheDocument()
 })
 
@@ -230,7 +236,7 @@ test('celebrates reaching the end of your own posts (#528)', async () => {
   )
   renderTab()
 
-  await screen.findByRole('button', { name: 'Post by ada' })
+  await screen.findByRole('button', { name: 'Your post' })
   expect(screen.queryByText('You finished!')).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
 
@@ -249,7 +255,7 @@ test('a failed refresh of a finished profile does not bring the banner back (#52
   )
   renderTab()
 
-  await screen.findByRole('button', { name: 'Post by ada' })
+  await screen.findByRole('button', { name: 'Your post' })
   await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
   await screen.findByText('You finished!')
 
@@ -258,7 +264,7 @@ test('a failed refresh of a finished profile does not bring the banner back (#52
   await waitFor(() => expect(mockGetPosts).toHaveBeenCalledTimes(3))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled())
 
-  expect(screen.getByRole('button', { name: 'Post by ada' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Your post' })).toBeInTheDocument()
   expect(screen.queryByText('You finished!')).not.toBeInTheDocument()
 })
 
@@ -274,7 +280,7 @@ test('refresh reloads the user posts from the first page', async () => {
     { post_identifier: 'p1', image_url: 'http://img/1.jpg', author_username: 'ada', caption: 'hi' },
   ])
   renderTab()
-  await screen.findByRole('button', { name: 'Post by ada' })
+  await screen.findByRole('button', { name: 'Your post' })
   expect(mockGetPosts).toHaveBeenCalledTimes(1)
 
   await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
@@ -716,7 +722,7 @@ test('shows an In review badge on a pending post and clears it once approved (#2
     expect(await screen.findByText('In review')).toBeInTheDocument()
     // The review state is part of the accessible name so assistive tech
     // announces it (the visual badge alone is hidden behind the aria-label).
-    expect(screen.getByRole('button', { name: 'Post by ada — In review' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Your post — In review' })).toBeInTheDocument()
 
     await vi.advanceTimersByTimeAsync(3100)
     await waitFor(() => expect(mockGetPostStatus).toHaveBeenCalledWith('p1'))
@@ -784,7 +790,7 @@ test('does not poll when no post is pending (#282)', async () => {
       { post_identifier: 'p1', image_url: 'http://img/1.jpg', author_username: 'ada', caption: 'hi' },
     ])
     renderTab()
-    await screen.findByRole('button', { name: 'Post by ada' })
+    await screen.findByRole('button', { name: 'Your post' })
 
     await vi.advanceTimersByTimeAsync(10000)
     expect(mockGetPostStatus).not.toHaveBeenCalled()
@@ -1059,12 +1065,12 @@ test('a status-poll reload drops a fill page still in flight from the old grid (
     await vi.advanceTimersByTimeAsync(3100)
     // The reload replaces the grid, and the fill asks for page 1 afresh.
     await waitFor(() =>
-      expect(screen.getAllByRole('button', { name: 'Post by ada' })).toHaveLength(12),
+      expect(screen.getAllByRole('button', { name: 'Your post' })).toHaveLength(12),
     )
     // The page requested before the reload lands late and must not append.
     releaseStalePage(range(10, 20))
     await vi.advanceTimersByTimeAsync(0)
-    expect(screen.getAllByRole('button', { name: 'Post by ada' })).toHaveLength(12)
+    expect(screen.getAllByRole('button', { name: 'Your post' })).toHaveLength(12)
     expect(secondPageLoads).toBe(2)
   } finally {
     vi.useRealTimers()

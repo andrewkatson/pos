@@ -129,7 +129,7 @@ function PostActionBar({
       <button
         type="button"
         className="post-actions__menu"
-        aria-label={`Options for post by ${post.author_username}`}
+        aria-label={state.isOwn ? 'Options for your post' : `Options for post by ${post.author_username}`}
         aria-haspopup="menu"
         aria-expanded={isMenuOpen}
         onClick={e => onOpenMenu(post, anchorFrom(e.currentTarget))}

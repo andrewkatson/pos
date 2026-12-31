@@ -1021,7 +1021,7 @@ class PositiveOnlySocialIntegrationTests {
         assertOnFeedView()
 
         composeTestRule.waitUntil(timeoutMillis = 5000) {
-            composeTestRule.onAllNodesWithContentDescription("Options for post by $testUsername")
+            composeTestRule.onAllNodesWithContentDescription("Options for your post")
                 .fetchSemanticsNodes().isNotEmpty()
         }
         // No like control on your own post — the backend rejects it.
@@ -1030,7 +1030,7 @@ class PositiveOnlySocialIntegrationTests {
         // With no heart beside it, the count says what it counts (issue #476).
         composeTestRule.onAllNodesWithText("0 likes").onFirst().assertExists()
 
-        composeTestRule.onAllNodesWithContentDescription("Options for post by $testUsername")
+        composeTestRule.onAllNodesWithContentDescription("Options for your post")
             .onFirst().performClick()
 
         composeTestRule.onNodeWithText("Report Post").assertDoesNotExist()
@@ -1041,7 +1041,7 @@ class PositiveOnlySocialIntegrationTests {
         composeTestRule.onNodeWithTag("ConfirmDeletePostButton").performClick()
 
         composeTestRule.waitUntil(timeoutMillis = 5_000) {
-            composeTestRule.onAllNodesWithContentDescription("Options for post by $testUsername")
+            composeTestRule.onAllNodesWithContentDescription("Options for your post")
                 .fetchSemanticsNodes().isEmpty()
         }
         assertOnFeedView()

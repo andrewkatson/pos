@@ -148,7 +148,8 @@ fun PostActionBar(
             IconButton(onClick = onOpenComments, modifier = Modifier.size(buttonSize)) {
                 Icon(
                     Icons.Default.ChatBubbleOutline,
-                    contentDescription = "Comments on the post by ${post.authorUsername}",
+                    contentDescription = if (isOwnPost) "Comments on your post"
+                        else "Comments on the post by ${post.authorUsername}",
                     modifier = Modifier.size(iconSize)
                 )
             }
@@ -179,7 +180,8 @@ fun PostActionBar(
             IconButton(onClick = onOpenMenu, modifier = Modifier.size(buttonSize)) {
                 Icon(
                     Icons.Default.MoreHoriz,
-                    contentDescription = "Options for post by ${post.authorUsername}",
+                    contentDescription = if (isOwnPost) "Options for your post"
+                        else "Options for post by ${post.authorUsername}",
                     modifier = Modifier.size(iconSize)
                 )
             }

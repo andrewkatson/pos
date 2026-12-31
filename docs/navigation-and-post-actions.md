@@ -18,6 +18,13 @@ empty (issue #538). Past that, **Load more** fetches the next batch, and the
 same filling then tops the grid up to a full row — so one press can bring in
 up to three batches (e.g. 30 → 40 → 50 → 60 posts).
 
+**You, not your username** (issue #682). On every client, text about the
+viewer or their own content speaks to them — "You haven't posted anything
+yet.", "Replying to your comment", and the screen-reader label "Options for
+your post" — and uses the username only for someone else ("bob hasn't posted
+anything yet."). Bylines and profile titles are names, not sentences, so they
+show the username for everyone, you included.
+
 **Finishing a feed or profile** (issue #528). Once a list has run out — a
 page comes back empty — a **"You finished!"** banner closes it, on every
 client, after the last post of each Feed segment (For You, Keep Up With, Top)
