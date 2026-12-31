@@ -65,12 +65,12 @@ unparseable flag is an ordinary `Invalid fields [ACCEPTED_POLICIES]` error.
 
 Clients handle the code the same way everywhere: the first attempt never sends
 the flag; on `policy_acceptance_required` the login screen holds the ID token,
-shows a "Create your account" confirmation with the privacy policy text and the
-terms one tap away (the website links both in a new tab; iOS and Android open
-their in-app terms sheet/dialog over it), and on "Agree" retries with the same
+shows a "Create your account" confirmation, whose Agree button unlocks once the
+terms and the privacy policy have each been opened and
+[scrolled to the end](accounts.md#terms-of-service-issue-493), and on "Agree" retries with the same
 token plus the flag and `policy_version`. Google's ID tokens are valid for an hour, so the retry
 needs no second trip through Google. Cancelling discards the token and creates
-nothing. The website's register page already shows the privacy policy before
+nothing. The website's register page already asks for agreement to both texts before
 its Google button does anything, so it sends the flag on its first and only
 attempt.
 
@@ -85,9 +85,9 @@ would claim agreement to text the user never saw. A consenting request with no
 version records the time and a null version. `register/` accepts the same
 fields and records them the same way, but does not require them, so an app build
 from before the flag still registers; every client sends them from behind its
-register-screen privacy-policy confirmation. Accounts created before this, or by a client too
+register-screen terms and privacy-policy confirmation. Accounts created before this, or by a client too
 old to send the flag, have both fields null until the member accepts the
-[privacy policy re-accept prompt](accounts.md#privacy-policy-re-accept-issue-620).
+[re-accept prompt](accounts.md#terms-and-privacy-policy-re-accept-issues-620-and-632).
 
 Signed-in members' acceptance goes through two authenticated endpoints. `GET /me/`
 returns `policies_accepted_version` (null when nothing is on record), and each

@@ -471,7 +471,7 @@
 }
 
 /* Never taller than the overlay's padded area, so on a short screen or with
-   enlarged text the Cancel/Ok row can't end up off screen. A long body (the
+   enlarged text the row of buttons can't end up off screen. A long body (the
    privacy policy) shrinks and scrolls first, keeping the title and actions in
    view; the dialog itself scrolls only as a fallback when even that can't fit. */
 .modal {
@@ -493,22 +493,6 @@
   outline: none;
 }
 
-/* A body made of several paragraphs (the Google sign-up consent dialog on the
-   login page) scrolls as one block rather than each paragraph shrinking into
-   its own little scroll box. */
-.modal__scroll {
-  display: flex;
-  flex-direction: column;
-  gap: 1.25rem;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.modal__scroll > .modal__body {
-  flex-shrink: 0;
-  overflow-y: visible;
-}
-
 .modal__title {
   margin: 0;
   font-size: 1.2rem;
@@ -525,16 +509,38 @@
   color: var(--auth-fg-strong);
 }
 
-/* The privacy-policy re-accept dialog (issue #620). The wrapper around the
-   routes adds no box of its own; the policy scrolls inside the dialog so the
-   Accept / Log Out buttons stay on screen however short the viewport. */
+/* The re-accept dialog's wrapper around the routes (issue #620) adds no box of
+   its own. */
 .privacy-reaccept__page {
   display: contents;
 }
 
-.privacy-reaccept__policy {
-  max-height: 45vh;
+/* The dialog that asks for agreement to the terms and privacy policy (issue
+   #632): a button to open each, and the text itself, which scrolls inside the
+   dialog so its Done button stays on screen however short the viewport. */
+.policy-agreement__documents {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.policy-text {
+  max-height: 55vh;
+  /* Room for the focus ring, without moving the text off the dialog's edge. */
+  margin: 0 -0.5rem;
+  padding: 0.25rem 0.5rem;
   overflow-y: auto;
+}
+
+.policy-text > * + * {
+  margin-top: 0.75rem;
+}
+
+.policy-text__heading {
+  margin: 0 0 0.25rem;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--auth-fg);
 }
 
 .modal__actions {

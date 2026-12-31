@@ -19,7 +19,8 @@ import com.example.positiveonlysocial.data.auth.AuthenticationManager
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
 import com.example.positiveonlysocial.fcm.PushNavigator
 import com.example.positiveonlysocial.fcm.PushRegistrar
-import com.example.positiveonlysocial.ui.components.PrivacyPolicyReacceptDialog
+import com.example.positiveonlysocial.data.constants.Constants
+import com.example.positiveonlysocial.ui.components.PolicyAgreementDialog
 import android.util.Log
 import kotlinx.coroutines.launch
 import com.example.positiveonlysocial.models.viewmodels.FollowListMode
@@ -159,7 +160,7 @@ fun NavGraph(
         }
     }
 
-    // Re-accept the privacy policy on opening the app (issue #620). Shown here,
+    // Re-accept the terms and privacy policy on opening the app (#620). Shown here,
     // above every destination, rather than inside MainScreen, so no screen on
     // the root stack (a pushed post or profile) can sit outside it.
     //
@@ -174,9 +175,14 @@ fun NavGraph(
     // Welcome or the other sign-in screens, which a still-"logged in" manager
     // can briefly sit behind on a relaunch.
     if ((pushIsLoggedIn && needsPrivacyPolicyAcceptance && inSignedInArea) || isDecliningPrivacyPolicy) {
-        PrivacyPolicyReacceptDialog(
+        PolicyAgreementDialog(
+            title = Constants.POLICIES_UPDATED_TITLE,
+            message = Constants.POLICIES_UPDATED_INTRO,
+            agreeLabel = "Accept",
+            declineLabel = "Log Out",
+            canDismiss = false,
             enabled = !isDecliningPrivacyPolicy,
-            onAccept = {
+            onAgree = {
                 // Let them in at once, then record it on the backend so they
                 // aren't asked again (best-effort, like logout).
                 val acceptingToken = authManager.session.value?.sessionToken
@@ -185,7 +191,7 @@ fun NavGraph(
                     scope.launch { authManager.recordPrivacyPolicyAcceptance(api, acceptingToken) }
                 }
             },
-            onLogOut = {
+            onDecline = {
                 isDecliningPrivacyPolicy = true
                 val sessionToken = authManager.session.value?.sessionToken
                 scope.launch {

@@ -4,6 +4,7 @@ import { MemoryRouter, Routes, Route } from 'react-router'
 import { vi, beforeEach, afterEach } from 'vitest'
 import LoginPage from './LoginPage'
 import { POLICY_VERSION } from '../privacyPolicy'
+import { readBothPolicies } from '../test/readBothPolicies'
 import {
   hasAcceptedPrivacyPolicy,
   resetPrivacyPolicyAcceptance,
@@ -539,14 +540,9 @@ test('a Google sign-in that would create an account asks for consent first', asy
 
   const dialog = await screen.findByRole('dialog', { name: 'Create your account' })
   expect(dialog).toHaveTextContent('Privacy Policy')
-  expect(screen.getByRole('link', { name: 'Terms of Service' })).toHaveAttribute(
-    'href',
-    '/terms-of-service',
-  )
-  expect(screen.getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute(
-    'href',
-    '/privacy-policy',
-  )
+  expect(screen.getByRole('button', { name: 'Read Terms of Service' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Read Privacy Policy' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Agree and create account' })).toBeDisabled()
   // The refusal is a question for the user, not an error to show.
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   expect(sessionStorageMock.setItem).not.toHaveBeenCalledWith('session_token', expect.anything())
@@ -565,7 +561,8 @@ test('agreeing retries the same Google credential with consent and enters the ap
 
   await userEvent.click(screen.getByLabelText('Remember me'))
   await userEvent.click(screen.getByRole('button', { name: 'Sign in with Google' }))
-  await userEvent.click(await screen.findByRole('button', { name: 'Agree and create account' }))
+  await readBothPolicies()
+  await userEvent.click(screen.getByRole('button', { name: 'Agree and create account' }))
 
   await screen.findByText('Home')
   expect(mockLoginWithGoogle).toHaveBeenNthCalledWith(1, {
@@ -595,7 +592,8 @@ test('agreeing in the consent modal also answers the re-accept prompt', async ()
   renderLoginPage()
 
   await userEvent.click(screen.getByRole('button', { name: 'Sign in with Google' }))
-  await userEvent.click(await screen.findByRole('button', { name: 'Agree and create account' }))
+  await readBothPolicies()
+  await userEvent.click(screen.getByRole('button', { name: 'Agree and create account' }))
 
   await screen.findByText('Home')
   expect(hasAcceptedPrivacyPolicy()).toBe(true)
@@ -650,7 +648,8 @@ test('a refusal after consenting is shown like any other Google failure', async 
   renderLoginPage()
 
   await userEvent.click(screen.getByRole('button', { name: 'Sign in with Google' }))
-  await userEvent.click(await screen.findByRole('button', { name: 'Agree and create account' }))
+  await readBothPolicies()
+  await userEvent.click(screen.getByRole('button', { name: 'Agree and create account' }))
 
   expect(await screen.findByRole('alert')).toHaveTextContent(ACCOUNT_SUSPENDED_MESSAGE)
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -689,7 +688,7 @@ test('closing the consent modal hands focus back to the Google button', async ()
   const googleButton = screen.getByRole('button', { name: 'Sign in with Google' })
   await userEvent.click(googleButton)
   // The dialog takes focus while it is up...
-  expect(await screen.findByRole('button', { name: 'Agree and create account' })).toHaveFocus()
+  expect(await screen.findByRole('button', { name: 'Read Terms of Service' })).toHaveFocus()
 
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   // ...and returns it to where the user was.

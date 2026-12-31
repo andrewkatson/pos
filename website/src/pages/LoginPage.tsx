@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
 import GoogleSignInButton from '../components/GoogleSignInButton'
 import Logo from '../components/Logo'
+import PolicyAgreementDialog from '../components/PolicyAgreementDialog'
 import {
   ACCOUNT_BANNED,
   ACCOUNT_SUSPENDED_MESSAGE,
@@ -22,7 +23,7 @@ import {
   markRemembered,
   persistSession,
 } from '../api/session'
-import { POLICY_VERSION, PRIVACY_POLICY_TEXT } from '../privacyPolicy'
+import { POLICY_VERSION } from '../privacyPolicy'
 import { markPrivacyPolicyAccepted } from '../auth/privacyPolicyConsent'
 import { registerForPush } from '../push/webPush'
 import { markTutorialPending } from '../utils/tutorial'
@@ -62,18 +63,12 @@ function LoginPage() {
   // aren't dropped at the top of the page. Captured before the request, not
   // when the dialog opens: GoogleSignInButton hides itself while a request is
   // in flight, which takes focus off it before the refusal ever arrives, and
-  // the dialog's autoFocus would move it again anyway.
+  // the dialog takes the focus itself anyway.
   const focusBeforeConsent = useRef<Element | null>(null)
 
   useEffect(() => {
     if (!pendingGoogleToken) return
-    function onKeyDown(e: KeyboardEvent) {
-      // Escape is a decline, and declining discards the credential.
-      if (e.key === 'Escape') setPendingGoogleToken(null)
-    }
-    document.addEventListener('keydown', onKeyDown)
     return () => {
-      document.removeEventListener('keydown', onKeyDown)
       const previouslyFocused = focusBeforeConsent.current
       focusBeforeConsent.current = null
       if (
@@ -263,58 +258,16 @@ function LoginPage() {
   return (
     <div className="auth-page">
       {pendingGoogleToken && (
-        <div className="modal-overlay">
-          <div
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="google-consent-title"
-            aria-describedby="google-consent-body"
-          >
-            <h2 className="modal__title" id="google-consent-title">
-              Create your account
-            </h2>
-            {/* Scrolls on its own so a short or zoomed viewport can still
-                read every word and reach both buttons below. */}
-            <div id="google-consent-body" className="modal__scroll">
-              <p className="modal__body">
-                There's no Vibes account for that Google account yet. Signing in will
-                create one, so please read our Privacy Policy first:
-              </p>
-              <p className="modal__body">{PRIVACY_POLICY_TEXT}</p>
-              {/* New tab, so reading them doesn't throw away the credential
-                  waiting on this modal. */}
-              <p className="modal__body">
-                By creating an account you agree to our{' '}
-                <Link to="/terms-of-service" target="_blank" rel="noopener noreferrer">
-                  Terms of Service
-                </Link>{' '}
-                and{' '}
-                <Link to="/privacy-policy" target="_blank" rel="noopener noreferrer">
-                  Privacy Policy
-                </Link>
-                .
-              </p>
-            </div>
-            <div className="modal__actions">
-              <button
-                type="button"
-                className="modal__cancel"
-                onClick={() => setPendingGoogleToken(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="modal__confirm"
-                onClick={acceptPoliciesAndSignUp}
-                autoFocus
-              >
-                Agree and create account
-              </button>
-            </div>
-          </div>
-        </div>
+        <PolicyAgreementDialog
+          title="Create your account"
+          body="There's no Vibes account for that Google account yet. Signing in will create one, so please read and agree to our Terms of Service and Privacy Policy first."
+          agreeLabel="Agree and create account"
+          declineLabel="Cancel"
+          onAgree={acceptPoliciesAndSignUp}
+          // Declining discards the credential.
+          onDecline={() => setPendingGoogleToken(null)}
+          escapeDeclines
+        />
       )}
 
       {/* Inert while the consent dialog is up, so Tab can't wander into the

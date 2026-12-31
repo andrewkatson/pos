@@ -1,8 +1,6 @@
 package com.example.positiveonlysocial.ui.auth
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -38,7 +36,7 @@ import com.example.positiveonlysocial.data.model.LoginTwoFactorRequest
 import com.example.positiveonlysocial.data.model.RememberMeTokens
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
-import com.example.positiveonlysocial.ui.components.TermsOfServiceDialog
+import com.example.positiveonlysocial.ui.components.PolicyAgreementDialog
 import com.example.positiveonlysocial.ui.dismissKeyboardOnTap
 import com.example.positiveonlysocial.ui.main.TutorialStore
 import com.example.positiveonlysocial.ui.navigation.Screen
@@ -76,7 +74,6 @@ fun LoginScreen(
         // the token waits here while the consent dialog is up, then is retried
         // with consent. Google's ID tokens stay valid for an hour.
         var pendingGoogleIdToken by remember { mutableStateOf<String?>(null) }
-        var showingTermsOfService by remember { mutableStateOf(false) }
 
         val scope = rememberCoroutineScope()
         val focusManager = LocalFocusManager.current
@@ -219,64 +216,31 @@ fun LoginScreen(
             }
         }
 
+        // Reading the texts opens on top of this dialog, so the held token
+        // survives it.
         pendingGoogleIdToken?.let { heldToken ->
-            AlertDialog(
+            PolicyAgreementDialog(
+                title = Constants.GOOGLE_SIGN_UP_CONSENT_TITLE,
+                message = Constants.GOOGLE_SIGN_UP_CONSENT_INTRO,
+                agreeLabel = "Agree and create account",
+                declineLabel = "Cancel",
                 // Dismissing is a decline, and declining discards the token.
-                onDismissRequest = { pendingGoogleIdToken = null },
-                title = { Text(Constants.GOOGLE_SIGN_UP_CONSENT_TITLE) },
-                text = {
-                    Column(
-                        modifier = Modifier
-                            .verticalScroll(rememberScrollState())
-                            .testTag("GoogleConsentDialog"),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(Constants.GOOGLE_SIGN_UP_CONSENT_INTRO)
-                        Text(Constants.PRIVACY_POLICY_TEXT)
-                        TextButton(
-                            onClick = { showingTermsOfService = true },
-                            modifier = Modifier.testTag("GoogleConsentTermsButton")
-                        ) {
-                            Text("Read Terms of Service")
+                onDecline = { pendingGoogleIdToken = null },
+                onAgree = {
+                    pendingGoogleIdToken = null
+                    scope.launch {
+                        isLoading = true
+                        try {
+                            exchangeGoogleToken(heldToken, acceptedPolicies = true)
+                        } catch (e: Exception) {
+                            errorMessage = "Google sign-in failed. Please check your network connection."
+                            showingErrorAlert = true
+                        } finally {
+                            isLoading = false
                         }
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            pendingGoogleIdToken = null
-                            scope.launch {
-                                isLoading = true
-                                try {
-                                    exchangeGoogleToken(heldToken, acceptedPolicies = true)
-                                } catch (e: Exception) {
-                                    errorMessage = "Google sign-in failed. Please check your network connection."
-                                    showingErrorAlert = true
-                                } finally {
-                                    isLoading = false
-                                }
-                            }
-                        },
-                        modifier = Modifier.testTag("GoogleConsentAgreeButton")
-                    ) {
-                        Text("Agree and create account")
-                    }
-                },
-                dismissButton = {
-                    Button(
-                        onClick = { pendingGoogleIdToken = null },
-                        modifier = Modifier.testTag("GoogleConsentCancelButton")
-                    ) {
-                        Text("Cancel")
                     }
                 }
             )
-        }
-
-        // Shown over the consent dialog, which stays up underneath so the held
-        // token survives reading the terms.
-        if (showingTermsOfService) {
-            TermsOfServiceDialog(onDismiss = { showingTermsOfService = false })
         }
 
         if (showingErrorAlert) {

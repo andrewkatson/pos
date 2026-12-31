@@ -1669,8 +1669,9 @@ def logout_user(request):
 @ratelimit(key='user', rate='30/h', block=True)
 @require_POST
 def accept_policies(request):
-    """Record that the signed-in member accepted the privacy policy re-accept
-    prompt (issue #620): when, and which version.
+    """Record that the signed-in member accepted the re-accept prompt for the
+    privacy policy and terms of service (issues #620/#632): when, and which
+    version.
 
     `policy_version` is required and is the version the client bundles and just
     showed — validated exactly as register/ and login/google/ validate it — not
