@@ -11,8 +11,13 @@ with `website/deploy-web.sh`).
 | `$APP_DIR/pos/backend` | `BACKEND_DIR`: `manage.py`, the units' `WorkingDirectory` | none |
 | `$APP_DIR/venv` | the Python virtualenv | `--venv-dir` |
 | `$APP_DIR/.env` | secrets and config, mode 600 | `--env-file` |
+| `$APP_DIR/web-deploy.env` | website build settings (`VITE_*`), created by hand | `deploy-web.sh --env-file` |
 
-The venv and `.env` sit outside the git working tree, so a pull or checkout cannot
+`website/deploy-web.sh` loads `web-deploy.env` on every run and stops if a
+`VITE_*` setting is missing, since the site would otherwise go live without Google
+sign-in or web push. `--allow-missing-config` deploys anyway.
+
+The venv and both env files sit outside the git working tree, so a pull or checkout cannot
 touch them. This is the layout production runs (confirmed from
 `systemctl cat gunicorn`, November 2026), and `setup-django.sh` provisions fresh
 hosts the same way. When in doubt on a host, trust `systemctl cat gunicorn` over

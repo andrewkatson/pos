@@ -54,7 +54,8 @@ No migration beyond `0033_positiveonlysocialuser_google_sub` is needed.
 
 ## 3. Website
 
-Set at build time (see `website/deploy-web.sh`, which already forwards it):
+Set at build time. Put it in `/var/www/smiling-social/web-deploy.env` on the
+deploy host, which `website/deploy-web.sh` loads on every run:
 
 ```
 VITE_GOOGLE_CLIENT_ID="<web-client-id>"
