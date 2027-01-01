@@ -13,6 +13,8 @@ const OPTIONS_LIFETIME_MS = 4 * 60 * 1000
 
 const MAX_NAME_LENGTH = 50
 
+const GOOGLE_UNAVAILABLE = 'Google sign-in is unavailable right now. Please try again later.'
+
 function messageFor(err: unknown, fallback: string): string {
   const message = (err as Error | null)?.message
   return (message && PASSKEY_MESSAGES[message]) || message || fallback
@@ -208,6 +210,30 @@ function AddPasskeyModal({ hasPassword, needsCode, onCancel, onAdded }: AddPassk
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [isBusy, setIsBusy] = useState(false)
 
+  // Google signs this into its answer, which shows the backend it is from now
+  // and not left over from signing in. It works once and lasts as long as the
+  // go-ahead, so get another after each use and before it runs out.
+  const [googleNonce, setGoogleNonce] = useState<string | null>(null)
+  const [nonceRound, setNonceRound] = useState(0)
+  const needsGoogle = !hasPassword && !approved && isGoogleSignInConfigured()
+  useEffect(() => {
+    if (!needsGoogle) return
+    let cancelled = false
+    apiClient
+      .getPasskeyGoogleNonce()
+      .then(nonce => {
+        if (!cancelled) setGoogleNonce(nonce)
+      })
+      .catch(err => {
+        if (!cancelled) setErrorMessage(messageFor(err, GOOGLE_UNAVAILABLE))
+      })
+    const timer = setTimeout(() => setNonceRound(round => round + 1), OPTIONS_LIFETIME_MS)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [needsGoogle, nonceRound])
+
   const trimmedCode = code.trim()
   const isCodeValid = useRecoveryCode
     ? /^[0-9a-fA-F]{10}$/.test(trimmedCode)
@@ -225,6 +251,7 @@ function AddPasskeyModal({ hasPassword, needsCode, onCancel, onAdded }: AddPassk
       return
     }
     setIsBusy(true)
+    if (proof.id_token) setGoogleNonce(null)
     try {
       let options = approved?.options
       if (!options) {
@@ -248,6 +275,7 @@ function AddPasskeyModal({ hasPassword, needsCode, onCancel, onAdded }: AddPassk
           ? 'No passkey was saved. Try again when you’re ready.'
           : messageFor(err, 'Could not add a passkey.'),
       )
+      if (proof.id_token) setNonceRound(round => round + 1)
     } finally {
       setIsBusy(false)
     }
@@ -323,13 +351,17 @@ function AddPasskeyModal({ hasPassword, needsCode, onCancel, onAdded }: AddPassk
           )}
           {!hasPassword &&
             (isGoogleSignInConfigured() ? (
-              <GoogleSignInButton
-                text="continue_with"
-                disabled={isBusy || !hasCode}
-                onCredential={idToken => void submit({ id_token: idToken })}
-                onError={setErrorMessage}
-                unavailableMessage="Google sign-in is unavailable right now. Please try again later."
-              />
+              googleNonce && (
+                <GoogleSignInButton
+                  key={googleNonce}
+                  nonce={googleNonce}
+                  text="continue_with"
+                  disabled={isBusy || !hasCode}
+                  onCredential={idToken => void submit({ id_token: idToken })}
+                  onError={setErrorMessage}
+                  unavailableMessage={GOOGLE_UNAVAILABLE}
+                />
+              )
             ) : (
               <p className="modal__body">Google sign-in isn&apos;t available right now.</p>
             ))}

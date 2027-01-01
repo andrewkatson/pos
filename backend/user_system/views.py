@@ -1928,6 +1928,8 @@ def confirm_totp(request):
 
         user.totp_enabled = True
         user.save(update_fields=['totp_enabled'])
+        # A passkey half way through being added was approved without a code.
+        user.passkey_challenges.all().delete()
         raw_codes = _issue_recovery_codes(user)
 
     logger.info(f"Two-factor authentication enabled for user_id: {user.id}")
@@ -2042,6 +2044,20 @@ def get_passkeys(request):
 
 @csrf_exempt
 @api_login_required
+@ratelimit(key='user', rate='60/h', block=True)
+@require_POST
+def passkey_google_nonce(request):
+    """A one-time value an account with no password has Google sign into the ID
+    token it then sends to passkey_registration_options. It proves nothing by
+    itself, so a session is enough to ask for one."""
+    logger.info("Endpoint passkey_google_nonce invoked by User")
+    response = log_and_return_json("passkey_google_nonce", {Fields.nonce: passkeys.issue_google_nonce(request.user)})
+    response['Cache-Control'] = 'no-store'
+    return response
+
+
+@csrf_exempt
+@api_login_required
 @ratelimit(key='user', rate='10/h', block=True)
 @require_POST
 def passkey_registration_options(request):
@@ -2081,7 +2097,11 @@ def passkey_registration_options(request):
 
     with transaction.atomic():
         user = get_user_model().objects.select_for_update().get(pk=request.user.pk)
-        if not _reauthentication_holds(user, data, google_claims):
+        is_owner = _reauthentication_holds(user, data, google_claims)
+        if is_owner and not user.has_usable_password():
+            # The token must be from just now, not one left over from signing in.
+            is_owner = passkeys.spend_google_nonce(user, google_claims.get('nonce'))
+        if not is_owner:
             logger.warning(f"Adding a passkey refused: re-authentication failed for user_id: {user.id}")
             return log_and_return_json(view_name, {'error': REAUTHENTICATION_REQUIRED}, status=400)
         if user.passkeys.count() >= MAX_PASSKEYS_PER_USER:

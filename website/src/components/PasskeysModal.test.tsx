@@ -7,6 +7,7 @@ vi.mock('../api/client', async importOriginal => ({
   ...(await importOriginal<typeof import('../api/client')>()),
   apiClient: {
     getPasskeys: vi.fn(),
+    getPasskeyGoogleNonce: vi.fn(),
     startAddingPasskey: vi.fn(),
     finishAddingPasskey: vi.fn(),
     deletePasskey: vi.fn(),
@@ -19,8 +20,12 @@ vi.mock('../auth/passkeys', async importOriginal => ({
 }))
 vi.mock('../auth/googleIdentity', () => ({ isGoogleSignInConfigured: () => true }))
 vi.mock('./GoogleSignInButton', () => ({
-  default: ({ onCredential, disabled }: { onCredential: (t: string) => void; disabled?: boolean }) => (
-    <button type="button" disabled={disabled} onClick={() => onCredential('g.o.o')}>
+  default: (props: { onCredential: (t: string) => void; disabled?: boolean; nonce?: string }) => (
+    <button
+      type="button"
+      disabled={props.disabled}
+      onClick={() => props.onCredential(`signed.${props.nonce}`)}
+    >
       Continue with Google
     </button>
   ),
@@ -29,6 +34,7 @@ vi.mock('./GoogleSignInButton', () => ({
 import { apiClient } from '../api/client'
 import { PasskeyCancelledError, PasskeyExistsError, createPasskey, isPasskeySupported } from '../auth/passkeys'
 const list = vi.mocked(apiClient.getPasskeys)
+const nonce = vi.mocked(apiClient.getPasskeyGoogleNonce)
 const start = vi.mocked(apiClient.startAddingPasskey)
 const finish = vi.mocked(apiClient.finishAddingPasskey)
 const remove = vi.mocked(apiClient.deletePasskey)
@@ -46,6 +52,7 @@ const CREDENTIAL = { id: 'cred', rawId: 'cred', type: 'public-key', response: { 
 
 beforeEach(() => {
   list.mockReset().mockResolvedValue({ passkeys: [], has_password: true, totp_enabled: false })
+  nonce.mockReset().mockResolvedValueOnce('n1').mockResolvedValueOnce('n2')
   start.mockReset().mockResolvedValue(OPTIONS)
   finish.mockReset().mockResolvedValue(PHONE)
   remove.mockReset().mockResolvedValue({ message: 'ok' })
@@ -105,9 +112,34 @@ test('a Google-only account confirms with Google', async () => {
   list.mockResolvedValue({ passkeys: [], has_password: false, totp_enabled: false })
   await openAdd()
   expect(screen.queryByLabelText('Current password')).not.toBeInTheDocument()
-  await userEvent.click(screen.getByRole('button', { name: 'Continue with Google' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Continue with Google' }))
   await screen.findByRole('status')
-  expect(start).toHaveBeenCalledWith({ id_token: 'g.o.o' })
+  expect(start).toHaveBeenCalledWith({ id_token: 'signed.n1' })
+  expect(nonce).toHaveBeenCalledTimes(1)
+})
+
+test('each Google confirmation uses a new nonce', async () => {
+  list.mockResolvedValue({ passkeys: [], has_password: false, totp_enabled: false })
+  start.mockRejectedValueOnce(new Error('reauthentication_required'))
+  await openAdd()
+  await userEvent.click(await screen.findByRole('button', { name: 'Continue with Google' }))
+  await screen.findByRole('alert')
+  await userEvent.click(await screen.findByRole('button', { name: 'Continue with Google' }))
+  await screen.findByRole('status')
+  expect(start.mock.calls).toEqual([[{ id_token: 'signed.n1' }], [{ id_token: 'signed.n2' }]])
+})
+
+test('no Google button without a nonce', async () => {
+  list.mockResolvedValue({ passkeys: [], has_password: false, totp_enabled: false })
+  nonce.mockReset().mockRejectedValue(new Error(''))
+  await openAdd()
+  expect(await screen.findByRole('alert')).toHaveTextContent('Google sign-in is unavailable')
+  expect(screen.queryByRole('button', { name: 'Continue with Google' })).not.toBeInTheDocument()
+})
+
+test('an account with a password never asks for a Google nonce', async () => {
+  await openAdd()
+  expect(nonce).not.toHaveBeenCalled()
 })
 
 test('refusals are explained and a spent go-ahead is dropped', async () => {

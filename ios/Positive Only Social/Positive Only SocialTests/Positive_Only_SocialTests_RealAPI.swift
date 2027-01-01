@@ -333,6 +333,7 @@ struct Positive_Only_SocialTests_RealAPI {
             ("login/passkey/options/", { try await api.getPasskeyLoginOptions() }),
             ("login/passkey/", { try await api.loginWithPasskey(credential: credential, rememberMe: "true") }),
             ("passkeys/", { try await api.getPasskeys(sessionManagementToken: "token") }),
+            ("passkeys/google-nonce/", { try await api.getPasskeyGoogleNonce(sessionManagementToken: "token") }),
             ("passkeys/register/options/", {
                 try await api.startAddingPasskey(sessionManagementToken: "token", password: "pw", idToken: nil, totpCode: nil, recoveryCode: nil)
             }),

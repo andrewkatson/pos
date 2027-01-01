@@ -1696,10 +1696,10 @@ test('editComment is author-only and keeps the original on a rejection (#462)', 
 // ---------------------------------------------------------------------------
 
 /** An unsigned token carrying the claims the stub reads. Not a credential. */
-function googleIdToken(sub: string, email: string): string {
+function googleIdToken(sub: string, email: string, nonce?: string): string {
   const encode = (value: object) =>
     btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-  return `${encode({ alg: 'none' })}.${encode({ sub, email, email_verified: true })}.sig`
+  return `${encode({ alg: 'none' })}.${encode({ sub, email, email_verified: true, nonce })}.sig`
 }
 
 test('a Google sign-in that would create an account is refused without consent', async () => {
@@ -1863,6 +1863,32 @@ describe('passkeys (issue #694)', () => {
     await expect(
       api.finishAddingPasskey({ credential: answer(pending, 'device-2') }),
     ).rejects.toMatchObject({ message: 'invalid_passkey' })
+    expect((await api.getPasskeys()).passkeys).toHaveLength(1)
+  })
+
+  test('turning on two-factor cancels a passkey being added', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'ada')
+    const pending = await approve(api)
+    await api.setupTotp()
+    await api.confirmTotp({ password: 'password123', totp_code: STUB_TOTP_CODE })
+    await expect(
+      api.finishAddingPasskey({ credential: answer(pending) }),
+    ).rejects.toMatchObject({ message: 'invalid_passkey' })
+  })
+
+  test('a Google-only account needs a token with a new nonce', async () => {
+    const api = new StatefulStubbedAPI()
+    const signInToken = googleIdToken('sub-1', 'hopefulperson@example.com')
+    await api.loginWithGoogle({ id_token: signInToken, accepted_policies: true })
+    const refused = { message: 'reauthentication_required' }
+    await expect(api.startAddingPasskey({ id_token: signInToken })).rejects.toMatchObject(refused)
+
+    const nonce = await api.getPasskeyGoogleNonce()
+    const id_token = googleIdToken('sub-1', 'hopefulperson@example.com', nonce)
+    const { challenge } = await api.startAddingPasskey({ id_token })
+    await expect(api.startAddingPasskey({ id_token })).rejects.toMatchObject(refused)
+    await api.finishAddingPasskey({ credential: answer(challenge) })
     expect((await api.getPasskeys()).passkeys).toHaveLength(1)
   })
 

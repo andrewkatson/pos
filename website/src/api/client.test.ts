@@ -517,18 +517,21 @@ describe('passkeys (issue #694)', () => {
     const fetchFn = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse(200, { passkeys: [], has_password: true, totp_enabled: false }))
+      .mockResolvedValueOnce(jsonResponse(200, { nonce: 'n' }))
       .mockResolvedValueOnce(jsonResponse(200, { public_key: { challenge: 'c' } }))
       .mockResolvedValueOnce(jsonResponse(201, { passkey }))
       .mockResolvedValueOnce(jsonResponse(200, { message: 'ok' }))
     const client = new ApiClient({ baseUrl: 'https://api.test', token: 'tok', fetchFn })
 
     await client.getPasskeys()
+    await expect(client.getPasskeyGoogleNonce()).resolves.toBe('n')
     await expect(client.startAddingPasskey({ password: 'pw' })).resolves.toEqual({ challenge: 'c' })
     await expect(client.finishAddingPasskey({ credential: CREDENTIAL, name: 'Phone' })).resolves.toEqual(passkey)
     await client.deletePasskey('p1')
 
     expect(fetchFn.mock.calls.map(([url]) => url)).toEqual([
       'https://api.test/passkeys/',
+      'https://api.test/passkeys/google-nonce/',
       'https://api.test/passkeys/register/options/',
       'https://api.test/passkeys/register/',
       'https://api.test/passkeys/p1/delete/',

@@ -518,6 +518,14 @@ final class RealAPI: Networking {
         )
     }
 
+    func getPasskeyGoogleNonce(sessionManagementToken: String) async throws -> Data {
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmentPasskeys, GVOAppConstants.pathSegmentGoogleNonce],
+            method: .post,
+            authToken: sessionManagementToken
+        )
+    }
+
     func startAddingPasskey(sessionManagementToken: String, password: String?, idToken: String?, totpCode: String?, recoveryCode: String?) async throws -> Data {
         let requestBody = try encode(StartAddingPasskeyBody(
             password: password, id_token: idToken, totp_code: totpCode, recovery_code: recoveryCode))

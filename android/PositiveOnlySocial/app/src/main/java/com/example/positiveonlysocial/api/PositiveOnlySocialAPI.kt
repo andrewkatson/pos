@@ -60,6 +60,10 @@ interface PositiveOnlySocialAPI {
     @GET("passkeys/")
     suspend fun getPasskeys(@Header("Authorization") token: String): Response<PasskeysResponse>
 
+    /** What an account with no password has Google sign before [startAddingPasskey]. Works once. */
+    @POST("passkeys/google-nonce/")
+    suspend fun getPasskeyGoogleNonce(@Header("Authorization") token: String): Response<PasskeyGoogleNonceResponse>
+
     @POST("passkeys/register/options/")
     suspend fun startAddingPasskey(
         @Header("Authorization") token: String,

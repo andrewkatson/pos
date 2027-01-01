@@ -21,6 +21,11 @@ interface GoogleSignInButtonProps {
    * account yet, so telling them to use their password is nonsense.
    */
   unavailableMessage?: string
+  /**
+   * A value from the backend for Google to sign into the ID token, where it has
+   * to be one made just now. Give the button a new `key` along with a new one.
+   */
+  nonce?: string
 }
 
 /**
@@ -37,6 +42,7 @@ function GoogleSignInButton({
   disabled = false,
   text = 'signin_with',
   unavailableMessage = 'Google sign-in is unavailable right now. Please use your password.',
+  nonce,
 }: GoogleSignInButtonProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [isReady, setIsReady] = useState(false)
@@ -69,6 +75,7 @@ function GoogleSignInButton({
           // should land on the login page, not be silently authenticated by a
           // Google session they forgot they had.
           auto_select: false,
+          ...(nonce && { nonce }),
         })
         google.accounts.id.renderButton(containerRef.current, {
           type: 'standard',
@@ -95,7 +102,7 @@ function GoogleSignInButton({
     return () => {
       cancelled = true
     }
-  }, [text])
+  }, [text, nonce])
 
   if (!isGoogleSignInConfigured()) {
     return null

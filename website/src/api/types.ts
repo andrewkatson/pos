@@ -154,6 +154,7 @@ export interface PasskeyList {
 /** Proof that it's the owner adding a passkey, not just someone with their session. */
 export interface StartAddingPasskeyRequest {
   password?: string
+  /** From an account with no password, carrying a nonce from getPasskeyGoogleNonce. */
   id_token?: string
   totp_code?: string
   recovery_code?: string

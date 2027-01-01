@@ -194,7 +194,7 @@ private fun AddPasskeyDialog(
         password = password.takeIf { hasPassword },
         // A Google-only account has no password; it signs in with Google again
         // to prove it's the owner asking.
-        googleIdToken = if (hasPassword) null else ({ googleSignIn.signIn(context) }),
+        googleIdToken = if (hasPassword) null else ({ nonce -> googleSignIn.signIn(context, nonce) }),
         code = code,
         isRecoveryCode = useRecoveryCode,
         createPasskey = { passkeyProvider.create(context, it) },

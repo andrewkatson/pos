@@ -615,6 +615,7 @@ class Fields:
     passkey = "passkey"
     passkeys = "passkeys"
     passkey_id = "passkey_id"
+    nonce = "nonce"
     last_used_time = "last_used_time"
     tags = "tags"
     # Positive interest tags (issues #446/#35). `categories`/`freeform` are the

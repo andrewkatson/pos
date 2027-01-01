@@ -6,6 +6,7 @@ challenges and checks the signed responses. The cryptography is py_webauthn's.
 
 import hashlib
 import logging
+import secrets
 from datetime import timedelta
 
 from django.conf import settings
@@ -55,12 +56,13 @@ def _hash(challenge):
     return hashlib.sha256(challenge).hexdigest()
 
 
-def _store_challenge(challenge, user):
+def _store_challenge(challenge, user, is_google_nonce=False):
     now = timezone.now()
     PasskeyChallenge.objects.filter(expires__lt=now).delete()
     PasskeyChallenge.objects.create(
         user=user,
         challenge_hash=_hash(challenge),
+        is_google_nonce=is_google_nonce,
         expires=now + timedelta(minutes=PASSKEY_CHALLENGE_MINUTES),
     )
 
@@ -78,11 +80,33 @@ def _spend_challenge(credential, user):
     except Exception as exc:
         raise PasskeyError("Malformed client data") from exc
     deleted, _ = PasskeyChallenge.objects.filter(
-        challenge_hash=_hash(challenge), user=user, expires__gte=timezone.now(),
+        challenge_hash=_hash(challenge), user=user, is_google_nonce=False, expires__gte=timezone.now(),
     ).delete()
     if not deleted:
         raise PasskeyError("Unknown, expired or already used challenge")
     return challenge
+
+
+def issue_google_nonce(user):
+    """A one-time value for `user` to have Google sign into an ID token.
+
+    A token from signing in is good for an hour, so on its own it does not show
+    that the owner is there now. One that carries this does.
+    """
+    nonce = secrets.token_urlsafe(32)
+    _store_challenge(nonce.encode(), user, is_google_nonce=True)
+    return nonce
+
+
+def spend_google_nonce(user, nonce):
+    """Use up the nonce from a verified ID token; whether it was a live one of `user`'s."""
+    if not isinstance(nonce, str):
+        return False
+    deleted, _ = PasskeyChallenge.objects.filter(
+        challenge_hash=_hash(nonce.encode(errors="replace")), user=user, is_google_nonce=True,
+        expires__gte=timezone.now(),
+    ).delete()
+    return bool(deleted)
 
 
 def registration_options(user):

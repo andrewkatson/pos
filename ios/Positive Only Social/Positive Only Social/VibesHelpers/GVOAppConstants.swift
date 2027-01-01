@@ -166,6 +166,7 @@ import Foundation
     static let pathSegmentGoogle = "google"
     static let pathSegmentPasskey = "passkey"
     static let pathSegmentPasskeys = "passkeys"
+    static let pathSegmentGoogleNonce = "google-nonce"
     static let pathSegmentFollowers = "followers"
     static let pathSegmentFollowing = "following"
     static let pathSegmentLike = "like"

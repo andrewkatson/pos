@@ -182,6 +182,30 @@ struct Positive_Only_SocialTests_Passkeys {
         #expect(await sut.add(name: "", proof: .google(google), code: "", isRecoveryCode: false))
     }
 
+    @Test func testAnEarlierGoogleTokenDoesNotConfirmAnything() async throws {
+        let google = StubbedGoogleSignIn()
+        let signInToken = try await google.signIn()
+        let token = try await save(session: api.loginWithGoogle(
+            idToken: signInToken, rememberMe: "false", acceptedPolicies: true, ip: "127.0.0.1"), username: "googleuser")
+        func ask(_ idToken: String) async throws {
+            _ = try await api.startAddingPasskey(
+                sessionManagementToken: token, password: nil, idToken: idToken, totpCode: nil, recoveryCode: nil)
+        }
+        await #expect(throws: APIError.self) { try await ask(signInToken) }
+
+        let answer = try await api.getPasskeyGoogleNonce(sessionManagementToken: token)
+        let fresh = try await google.signIn(nonce: JSONDecoder().decode(PasskeyGoogleNonceFields.self, from: answer).nonce)
+        try await ask(fresh)
+        await #expect(throws: APIError.self) { try await ask(fresh) }
+    }
+
+    @Test func testTurningOnTwoFactorCancelsAPasskeyBeingAdded() async throws {
+        let token = try await signUp()
+        let pending = try await newCredential(token)
+        _ = try await turnOnTwoFactor(token)
+        await expectRefused(pending, token)
+    }
+
     @Test func testResettingThePasswordRemovesPasskeys() async throws {
         _ = try await signUp()
         let sut = await makeSUT()

@@ -550,6 +550,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
     // belong to whom and that each challenge is used once. The value is who a
     // challenge was issued to, null for a sign-in.
     private val passkeyChallenges = mutableMapOf<String, String?>()
+    private val passkeyGoogleNonces = mutableMapOf<String, String>()
 
     private fun passkeyOptions(userId: String?, build: JsonObject.() -> Unit): Response<PasskeyOptionsResponse> {
         val challenge = UUID.randomUUID().toString()
@@ -560,9 +561,10 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         }))
     }
 
-    /** A new password cancels any passkey still being added, as on the backend. */
+    /** A new password, or turning on two-factor, cancels any passkey still being added, as on the backend. */
     private fun cancelPasskeyChallenges(userId: String) {
         passkeyChallenges.values.removeIf { it == userId }
+        passkeyGoogleNonces.values.removeIf { it == userId }
     }
 
     private fun spendPasskeyChallenge(credential: JsonObject, userId: String?): Boolean {
@@ -614,13 +616,22 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         )
     }
 
+    override suspend fun getPasskeyGoogleNonce(token: String): Response<PasskeyGoogleNonceResponse> {
+        val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Invalid session")
+        val nonce = UUID.randomUUID().toString()
+        passkeyGoogleNonces[nonce] = user.id
+        return Response.success(PasskeyGoogleNonceResponse(nonce))
+    }
+
     override suspend fun startAddingPasskey(
         token: String,
         request: StartAddingPasskeyRequest
     ): Response<PasskeyOptionsResponse> {
         val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Invalid session")
         val isOwner = if (user.passwordHash.startsWith("no-password-")) {
-            request.idToken?.let(::decodeIdTokenClaims)?.get("sub") == user.googleSub
+            val claims = request.idToken?.let(::decodeIdTokenClaims)
+            claims != null && claims["sub"] == user.googleSub &&
+                claims["nonce"]?.let { passkeyGoogleNonces.remove(it, user.id) } == true
         } else {
             request.password == user.passwordHash
         }
@@ -696,6 +707,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             return errorGeneric(400, "Invalid two-factor code")
         }
         user.totpEnabled = true
+        cancelPasskeyChallenges(user.id)
         user.recoveryCodes.clear()
         repeat(10) {
             user.recoveryCodes.add(UUID.randomUUID().toString().replace("-", "").lowercase().take(10))

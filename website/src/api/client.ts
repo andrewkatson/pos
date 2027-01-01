@@ -568,6 +568,13 @@ export class ApiClient implements PositiveOnlySocialAPI {
     return this.request<PasskeyList>('GET', '/passkeys/', { auth: true })
   }
 
+  async getPasskeyGoogleNonce(): Promise<string> {
+    const result = await this.request<{ nonce: string }>('POST', '/passkeys/google-nonce/', {
+      auth: true,
+    })
+    return result.nonce
+  }
+
   async startAddingPasskey(
     body: StartAddingPasskeyRequest,
   ): Promise<PublicKeyCredentialCreationOptionsJSON> {

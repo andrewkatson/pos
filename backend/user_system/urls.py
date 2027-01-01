@@ -47,6 +47,9 @@ urlpatterns = [
     # GET /passkeys/ (Token in header)
     path('passkeys/', views.get_passkeys, name='get_passkeys'),
 
+    # POST /passkeys/google-nonce/ (Token in header) — what a Google-only account has Google sign first
+    path('passkeys/google-nonce/', views.passkey_google_nonce, name='passkey_google_nonce'),
+
     # POST /passkeys/register/options/ (Token in header) — start adding a passkey; re-authenticates
     path('passkeys/register/options/', views.passkey_registration_options, name='passkey_registration_options'),
 

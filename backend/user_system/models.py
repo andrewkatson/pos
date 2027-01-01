@@ -410,10 +410,15 @@ class Passkey(models.Model):
 # accepted as the other. Deleted the moment it is presented, whether or not the
 # response then verifies, so each works once. Expired rows are swept whenever a
 # new challenge is issued.
+#
+# A row with `is_google_nonce` is not a go-ahead for anything. It is the value an
+# account with no password must get Google to sign before it may add a passkey,
+# and anyone with a session can ask for one.
 class PasskeyChallenge(models.Model):
     user = models.ForeignKey(PositiveOnlySocialUser, related_name='passkey_challenges', on_delete=models.CASCADE,
                              null=True, blank=True, default=None)
     challenge_hash = models.TextField(unique=True)
+    is_google_nonce = models.BooleanField(default=False)
     expires = models.DateTimeField(db_index=True)
 
     class Meta:

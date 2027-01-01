@@ -9,6 +9,7 @@ from django.core import mail
 from django.test import SimpleTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from webauthn.helpers import base64url_to_bytes, bytes_to_base64url
 
 from pos_backend.passkey_origins import android_passkey_origins
 from .software_authenticator import RP_ID, WEBSITE_ORIGIN, SoftwareAuthenticator, user_id_bytes
@@ -133,17 +134,86 @@ class AddPasskeyTests(PasskeyTestCase):
             self.assertEqual(response.status_code, 400)
             self.assertIn('Invalid fields', response.json()['error'])
 
-    def test_google_only_account_proves_itself_with_google(self):
+    def test_turning_on_two_factor_cancels_a_passkey_being_added(self):
+        """It was approved without the code that is needed from now on."""
+        credential = self.device.create(self._options())
+        secret = self._post('setup_totp', **self.header).json()[Fields.totp_secret]
+        confirmed = self._post('confirm_totp', {
+            Fields.password: self.local_password, Fields.totp_code: pyotp.TOTP(secret).now()}, **self.header)
+        self.assertEqual(confirmed.status_code, 200, confirmed.content)
+        self._assert_refused(self._register(credential), INVALID_PASSKEY)
+        self.assertFalse(Passkey.objects.exists())
+
+    def _make_google_only(self):
         self.user.set_unusable_password()
         self.user.google_sub = 'mine'
         self.user.save()
-        self._assert_refused(self._ask_to_add(), GOOGLE_SIGN_IN_UNAVAILABLE, 503)
+
+    def _nonce(self, header=None):
+        response = self._post('passkey_google_nonce', **(header or self.header))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response['Cache-Control'], 'no-store')
+        return response.json()[Fields.nonce]
+
+    def _ask_with_google(self, nonce, sub='mine', **data):
+        claims = {'sub': sub, 'email': self.user.email, 'email_verified': True, 'nonce': nonce}
         with override_settings(GOOGLE_OAUTH_CLIENT_IDS=['web']), \
-                patch('user_system.views.verify_google_id_token') as verify:
-            verify.return_value = {'sub': 'someone-else'}
-            self._assert_refused(self._ask_to_add(id_token=GOOGLE_TOKEN), REAUTHENTICATION_REQUIRED)
-            verify.return_value = {'sub': 'mine'}
-            self._add_passkey(id_token=GOOGLE_TOKEN)
+                patch('user_system.views.verify_google_id_token', return_value=claims):
+            return self._ask_to_add(id_token=GOOGLE_TOKEN, **data)
+
+    def test_google_only_account_proves_itself_with_google(self):
+        self._make_google_only()
+        self._assert_refused(self._ask_to_add(), GOOGLE_SIGN_IN_UNAVAILABLE, 503)
+        self._assert_refused(self._ask_with_google(self._nonce(), sub='someone-else'), REAUTHENTICATION_REQUIRED)
+
+        approved = self._ask_with_google(self._nonce())
+        self.assertEqual(approved.status_code, 200, approved.content)
+        self.assertEqual(self._register(self.device.create(approved.json()[Fields.public_key])).status_code, 201)
+
+    def test_an_earlier_google_token_is_not_enough(self):
+        """One from signing in is valid for an hour, and carries no nonce of ours."""
+        self._make_google_only()
+        for nonce in (None, '', 'made-up', 5, ['x'], 'nul\x00'):
+            self._assert_refused(self._ask_with_google(nonce), REAUTHENTICATION_REQUIRED)
+
+    def test_a_google_nonce_works_once(self):
+        self._make_google_only()
+        nonce = self._nonce()
+        self.assertEqual(self._ask_with_google(nonce).status_code, 200)
+        self._assert_refused(self._ask_with_google(nonce), REAUTHENTICATION_REQUIRED)
+
+    def test_a_refused_request_still_uses_up_the_google_nonce(self):
+        self._make_google_only()
+        code = self._enable_totp()
+        nonce = self._nonce()
+        self._assert_refused(self._ask_with_google(nonce), INVALID_TWO_FACTOR_CODE)
+        self._assert_refused(self._ask_with_google(nonce, totp_code=code), REAUTHENTICATION_REQUIRED)
+
+    def test_a_google_nonce_expires(self):
+        self._make_google_only()
+        nonce = self._nonce()
+        PasskeyChallenge.objects.update(expires=timezone.now() - timedelta(seconds=1))
+        self._assert_refused(self._ask_with_google(nonce), REAUTHENTICATION_REQUIRED)
+
+    def test_a_google_nonce_belongs_to_one_account(self):
+        other = self.make_user_with_prefix()
+        nonce = self._nonce({'HTTP_AUTHORIZATION': f"Bearer {other[Fields.session_management_token]}"})
+        self._make_google_only()
+        self._assert_refused(self._ask_with_google(nonce), REAUTHENTICATION_REQUIRED)
+
+    def test_a_google_nonce_is_not_a_go_ahead(self):
+        """Anyone with a session can ask for one, so it must prove nothing alone,
+        and a go-ahead must not pass for one either."""
+        nonce = self._nonce()
+        options = self._options()
+        for challenge in (nonce, bytes_to_base64url(nonce.encode())):
+            self._assert_refused(
+                self._register(self.device.create({**options, 'challenge': challenge})), INVALID_PASSKEY)
+        self._make_google_only()
+        challenge = base64url_to_bytes(options['challenge']).decode('latin-1')
+        for value in (options['challenge'], challenge):
+            self._assert_refused(self._ask_with_google(value), REAUTHENTICATION_REQUIRED)
+        self.assertFalse(Passkey.objects.exists())
 
     def test_a_challenge_works_once(self):
         options = self._options()

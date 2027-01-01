@@ -61,6 +61,11 @@ struct PasskeyRequestOptions: Codable, Equatable {
     let rpId: String
 }
 
+/// A one-time value for Google to sign into the ID token.
+struct PasskeyGoogleNonceFields: Codable {
+    let nonce: String
+}
+
 /// Both options endpoints wrap their answer in `public_key`.
 struct PasskeyOptionsFields<Options: Codable>: Codable {
     let publicKey: Options

@@ -838,6 +838,7 @@ final class StatefulStubbedAPI: Networking {
         let sub: String?
         let email: String?
         let email_verified: Bool?
+        let nonce: String?
     }
 
     static func decodeIdTokenClaims(_ idToken: String) -> StubGoogleClaims? {
@@ -949,6 +950,7 @@ final class StatefulStubbedAPI: Networking {
     // belong to whom and that each challenge is used once. The value is who a
     // challenge was issued to, nil for a sign-in.
     private var passkeyChallenges: [String: UUID?] = [:]
+    private var passkeyGoogleNonces: [String: UUID] = [:]
 
     private func issuePasskeyChallenge(for userId: UUID?) -> String {
         let challenge = generateToken()
@@ -956,9 +958,11 @@ final class StatefulStubbedAPI: Networking {
         return challenge
     }
 
-    /// A new password cancels any passkey still being added, as on the backend.
+    /// A new password, or turning on two-factor, cancels any passkey still being
+    /// added, as on the backend.
     private func cancelPasskeyChallenges(for userId: UUID) {
         passkeyChallenges = passkeyChallenges.filter { $0.value != userId }
+        passkeyGoogleNonces = passkeyGoogleNonces.filter { $0.value != userId }
     }
 
     private func spendPasskeyChallenge(in credential: PasskeyCredential, for userId: UUID?) throws {
@@ -1022,14 +1026,26 @@ final class StatefulStubbedAPI: Networking {
             totpEnabled: user.totpEnabled))
     }
 
+    func getPasskeyGoogleNonce(sessionManagementToken: String) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken) else { throw APIError.badServerResponse(statusCode: 401) }
+        let nonce = generateToken()
+        passkeyGoogleNonces[nonce] = user.id
+        return try createSerializedResponse(fields: PasskeyGoogleNonceFields(nonce: nonce))
+    }
+
     func startAddingPasskey(sessionManagementToken: String, password: String?, idToken: String?, totpCode: String?, recoveryCode: String?) async throws -> Data {
         await simulateNetwork()
         guard let user = findUser(bySessionToken: sessionManagementToken),
               let userIndex = users.firstIndex(where: { $0.id == user.id })
         else { throw APIError.badServerResponse(statusCode: 401) }
-        let isOwner = user.passwordHash.hasPrefix("no-password-")
-            ? idToken.flatMap(Self.decodeIdTokenClaims)?.sub == user.googleSub
-            : password == user.passwordHash
+        var isOwner = password == user.passwordHash
+        if user.passwordHash.hasPrefix("no-password-") {
+            let claims = idToken.flatMap(Self.decodeIdTokenClaims)
+            let nonce = claims?.nonce ?? ""
+            isOwner = claims != nil && claims?.sub == user.googleSub && passkeyGoogleNonces[nonce] == user.id
+            if isOwner { passkeyGoogleNonces.removeValue(forKey: nonce) }
+        }
         guard isOwner else {
             throw APIError.serverError(statusCode: 400, serverMessage: GVOAppConstants.reauthenticationRequiredError)
         }
@@ -1114,6 +1130,7 @@ final class StatefulStubbedAPI: Networking {
             throw APIError.serverError(statusCode: 400, serverMessage: "Invalid two-factor code")
         }
         users[userIndex].totpEnabled = true
+        cancelPasskeyChallenges(for: user.id)
         users[userIndex].recoveryCodes = (0..<10).map { _ in String(generateToken().lowercased().prefix(10)) }
 
         struct Fields: Codable { let totp_enabled: Bool; let recovery_codes: [String] }

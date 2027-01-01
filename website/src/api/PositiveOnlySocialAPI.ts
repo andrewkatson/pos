@@ -123,6 +123,8 @@ export interface PositiveOnlySocialAPI {
   getPasskeyLoginOptions(): Promise<PublicKeyCredentialRequestOptionsJSON>
   loginWithPasskey(body: PasskeyLoginRequest): Promise<AuthResponse>
   getPasskeys(): Promise<PasskeyList>
+  /** What an account with no password has Google sign before startAddingPasskey. Works once. */
+  getPasskeyGoogleNonce(): Promise<string>
   /** Proves it's the owner and returns what the browser makes the passkey from. */
   startAddingPasskey(body: StartAddingPasskeyRequest): Promise<PublicKeyCredentialCreationOptionsJSON>
   finishAddingPasskey(body: FinishAddingPasskeyRequest): Promise<Passkey>

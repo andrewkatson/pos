@@ -230,7 +230,10 @@ code.
 **Adding one** (Settings → Passkeys) takes more than a session, because a passkey is
 a permanent way in that skips the code. `passkeys/register/options/` wants the
 password, or a fresh Google ID token from an account that has none, *plus* a TOTP
-or recovery code if 2FA is on. Its challenge then stands as proof of that, so
+or recovery code if 2FA is on. A Google token from signing in is good for an hour,
+so to be fresh it must carry a one-time nonce from `passkeys/google-nonce/`, which
+lasts as long as a challenge and is used up by the first request that presents it.
+The challenge in the answer then stands as proof of all this, so
 clients can retry for a few minutes without asking again. `passkeys/register/`
 stores the passkey under a name the member picks, and emails them about it. An
 account can have up to `MAX_PASSKEYS_PER_USER` (20). The error codes are
@@ -242,7 +245,8 @@ or Google remains. `GET passkeys/` lists them.
 
 **Changing and resetting the password.** A password *reset* removes every passkey:
 it is how someone takes an account back, and a passkey the intruder added must not
-survive it. A normal password *change* keeps them.
+survive it. A normal password *change* keeps them. Both cancel a passkey that is
+still being added, and so does turning on 2FA, as it was approved without a code.
 
 **Challenges** are single-use, last `PASSKEY_CHALLENGE_MINUTES` (5), and are stored
 hashed. One issued for signing in is never accepted for adding a passkey, or the

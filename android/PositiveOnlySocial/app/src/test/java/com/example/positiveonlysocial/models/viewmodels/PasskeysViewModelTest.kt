@@ -73,7 +73,7 @@ class PasskeysViewModelTest {
     private fun PasskeysViewModel.add(
         name: String = "",
         password: String? = PASSWORD,
-        google: (suspend () -> String)? = null,
+        google: (suspend (String) -> String)? = null,
         code: String = "",
         isRecoveryCode: Boolean = false,
     ) = add(name, password, google, code, isRecoveryCode) { options ->
@@ -189,8 +189,31 @@ class PasskeysViewModelTest {
         assertNull(viewModel.addErrorMessage.value)
         assertTrue(viewModel.isAdding.value)
 
-        viewModel.add(password = null, google = { google.signIn(context) })
+        viewModel.add(password = null, google = { nonce -> google.signIn(context, nonce) })
         assertEquals(1, viewModel.list.value!!.passkeys.size)
+    }
+
+    @Test
+    fun `an earlier Google token does not confirm anything`() = runTest {
+        val google = StubbedGoogleSignIn()
+        val signInToken = google.signIn(context)
+        val token = api.loginWithGoogle(
+            GoogleLoginRequest(signInToken, "false", "127.0.0.1", acceptedPolicies = true)
+        ).body()!!.sessionToken!!
+        assertEquals(400, api.startAddingPasskey(token, StartAddingPasskeyRequest(idToken = signInToken)).code())
+
+        val fresh = google.signIn(context, api.getPasskeyGoogleNonce(token).body()!!.nonce)
+        assertTrue(api.startAddingPasskey(token, StartAddingPasskeyRequest(idToken = fresh)).isSuccessful)
+        assertEquals(400, api.startAddingPasskey(token, StartAddingPasskeyRequest(idToken = fresh)).code())
+    }
+
+    @Test
+    fun `turning on two-factor cancels a passkey being added`() = runTest {
+        val token = signUp()
+        val pending = newCredential(token)
+        api.setupTotp(token)
+        assertTrue(api.confirmTotp(token, ConfirmTotpRequest(PASSWORD, "123456")).isSuccessful)
+        assertEquals(400, api.finishAddingPasskey(token, FinishAddingPasskeyRequest(pending, "")).code())
     }
 
     @Test

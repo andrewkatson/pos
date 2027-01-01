@@ -139,13 +139,14 @@ class PasskeysViewModel(
      * Confirms it's the owner, then lets the device make the passkey.
      *
      * [password] or [googleIdToken] is the proof; neither is used once the
-     * backend has given its go-ahead. [code] is ignored unless two-factor is on.
+     * backend has given its go-ahead. [googleIdToken] is handed the nonce for
+     * Google to sign. [code] is ignored unless two-factor is on.
      * [createPasskey] shows the system sheet.
      */
     fun add(
         name: String,
         password: String?,
-        googleIdToken: (suspend () -> String)?,
+        googleIdToken: (suspend (nonce: String) -> String)?,
         code: String,
         isRecoveryCode: Boolean,
         createPasskey: suspend (JsonObject) -> JsonObject,
@@ -170,7 +171,9 @@ class PasskeysViewModel(
                         token,
                         StartAddingPasskeyRequest(
                             password = password,
-                            idToken = googleIdToken?.invoke(),
+                            idToken = googleIdToken?.let {
+                                it(api.getPasskeyGoogleNonce(token).orThrow(ADD_FAILED).nonce)
+                            },
                             totpCode = trimmed.takeIf { needsCode && !isRecoveryCode },
                             recoveryCode = trimmed.lowercase().takeIf { needsCode && isRecoveryCode },
                         )

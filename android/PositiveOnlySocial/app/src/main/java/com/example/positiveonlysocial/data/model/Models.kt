@@ -90,6 +90,8 @@ data class PasskeysResponse(
     @SerializedName("totp_enabled") val totpEnabled: Boolean
 )
 
+data class PasskeyGoogleNonceResponse(val nonce: String)
+
 data class PasskeyOptionsResponse(
     @SerializedName("public_key") val publicKey: JsonObject
 )
@@ -101,7 +103,7 @@ data class PasskeyLoginRequest(
 
 /**
  * Proof that the owner is asking: the password, or a fresh Google ID token for
- * an account without one, plus exactly one of the codes when two-factor is on.
+ * an account without one (carrying a nonce from `passkeys/google-nonce/`), plus exactly one of the codes when two-factor is on.
  * Gson omits a null field, so only what applies is sent.
  */
 data class StartAddingPasskeyRequest(

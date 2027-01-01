@@ -74,6 +74,9 @@ class MockPositiveOnlySocialAPI : PositiveOnlySocialAPI {
     override suspend fun getPasskeys(token: String): Response<PasskeysResponse> =
         Response.success(PasskeysResponse(listOf(previewPasskey), hasPassword = true, totpEnabled = false))
 
+    override suspend fun getPasskeyGoogleNonce(token: String): Response<PasskeyGoogleNonceResponse> =
+        Response.success(PasskeyGoogleNonceResponse("nonce"))
+
     override suspend fun startAddingPasskey(token: String, request: StartAddingPasskeyRequest): Response<PasskeyOptionsResponse> =
         Response.success(PasskeyOptionsResponse(JsonObject()))
 

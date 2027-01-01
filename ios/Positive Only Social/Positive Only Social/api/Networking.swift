@@ -56,9 +56,13 @@ protocol Networking {
     /// The account's passkeys, and what adding one will ask for.
     func getPasskeys(sessionManagementToken: String) async throws -> Data
 
+    /// What an account with no password has Google sign before
+    /// `startAddingPasskey`. Works once.
+    func getPasskeyGoogleNonce(sessionManagementToken: String) async throws -> Data
+
     /// Proves it's the owner asking and returns the options for creating a
-    /// passkey: the password, or a fresh Google ID token for an account without
-    /// one, plus exactly one of the codes when two-factor is on.
+    /// passkey: the password, or for an account without one a Google ID token
+    /// carrying that nonce, plus exactly one of the codes when two-factor is on.
     func startAddingPasskey(sessionManagementToken: String, password: String?, idToken: String?, totpCode: String?, recoveryCode: String?) async throws -> Data
 
     /// Saves the passkey the device made.

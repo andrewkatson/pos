@@ -150,7 +150,10 @@ final class PasskeysViewModel: ObservableObject {
         var idToken: String?
         switch proof {
         case .password(let value): password = value
-        case .google(let provider): idToken = try await provider.signIn()
+        case .google(let provider):
+            let answer = try await api.getPasskeyGoogleNonce(sessionManagementToken: token)
+            let nonce = try JSONDecoder().decode(PasskeyGoogleNonceFields.self, from: answer).nonce
+            idToken = try await provider.signIn(nonce: nonce)
         case .alreadyApproved: break
         }
         let trimmed = code.trimmingCharacters(in: .whitespaces)

@@ -114,6 +114,7 @@ struct MockedAPI: Networking {
     func getPasskeyLoginOptions() async throws -> Data { Data() }
     func loginWithPasskey(credential: PasskeyCredential, rememberMe: String) async throws -> Data { Data() }
     func getPasskeys(sessionManagementToken: String) async throws -> Data { Data() }
+    func getPasskeyGoogleNonce(sessionManagementToken: String) async throws -> Data { Data() }
     func startAddingPasskey(sessionManagementToken: String, password: String?, idToken: String?, totpCode: String?, recoveryCode: String?) async throws -> Data { Data() }
     func finishAddingPasskey(sessionManagementToken: String, credential: PasskeyCredential, name: String) async throws -> Data { Data() }
     func deletePasskey(sessionManagementToken: String, passkeyId: String) async throws -> Data { Data() }

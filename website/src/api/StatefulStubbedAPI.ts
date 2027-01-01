@@ -334,7 +334,7 @@ function newId(): string {
  */
 function decodeIdTokenClaims(
   idToken: string,
-): { sub?: string; email?: string; email_verified?: boolean } | null {
+): { sub?: string; email?: string; email_verified?: boolean; nonce?: string } | null {
   const payload = idToken.split('.')[1]
   if (!payload) return null
   try {
@@ -804,6 +804,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
   // Passkeys (issue #694). The stub can't check signatures; it only tracks which
   // credential ids belong to whom and that each challenge is used once.
   private passkeyChallenges = new Map<string, string | null>()
+  private passkeyGoogleNonces = new Map<string, string>()
 
   private issuePasskeyChallenge(userId: string | null): string {
     // base64url, as the browser needs: it decodes this and encodes it again.
@@ -812,10 +813,13 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     return challenge
   }
 
-  /** A new password cancels any passkey still being added, as on the backend. */
+  /** A new password, or turning on two-factor, cancels any passkey still being
+   * added, as on the backend. */
   private cancelPasskeyChallenges(userId: string): void {
-    for (const [challenge, owner] of this.passkeyChallenges) {
-      if (owner === userId) this.passkeyChallenges.delete(challenge)
+    for (const pending of [this.passkeyChallenges, this.passkeyGoogleNonces]) {
+      for (const [challenge, owner] of pending) {
+        if (owner === userId) pending.delete(challenge)
+      }
     }
   }
 
@@ -864,13 +868,26 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     }
   }
 
+  async getPasskeyGoogleNonce(): Promise<string> {
+    const nonce = newId()
+    this.passkeyGoogleNonces.set(nonce, this.requireUser().id)
+    return nonce
+  }
+
   async startAddingPasskey(
     body: StartAddingPasskeyRequest,
   ): Promise<PublicKeyCredentialCreationOptionsJSON> {
     const user = this.requireUser()
-    const isOwner = user.passwordHash.startsWith('no-password-')
-      ? body.id_token !== undefined && decodeIdTokenClaims(body.id_token)?.sub === user.googleSub
-      : body.password === user.passwordHash
+    let isOwner = body.password === user.passwordHash
+    if (user.passwordHash.startsWith('no-password-')) {
+      const claims = decodeIdTokenClaims(body.id_token ?? '')
+      const nonce = claims?.nonce ?? ''
+      isOwner =
+        claims !== null &&
+        claims.sub === user.googleSub &&
+        this.passkeyGoogleNonces.get(nonce) === user.id
+      if (isOwner) this.passkeyGoogleNonces.delete(nonce)
+    }
     if (!isOwner) throw new ApiError(400, 'reauthentication_required')
     if (
       user.totpEnabled &&
@@ -942,6 +959,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       throw new ApiError(400, 'Invalid two-factor code')
     }
     user.totpEnabled = true
+    this.cancelPasskeyChallenges(user.id)
     user.recoveryCodes = new Set(
       Array.from({ length: STUB_RECOVERY_CODE_COUNT }, stubRecoveryCode),
     )
