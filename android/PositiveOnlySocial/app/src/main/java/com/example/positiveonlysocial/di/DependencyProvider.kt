@@ -8,8 +8,10 @@ import com.example.positiveonlysocial.data.auth.AuthenticationManager
 import com.example.positiveonlysocial.data.security.InstallId
 import com.example.positiveonlysocial.data.security.KeychainHelper
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
 
 object DependencyProvider {
 
@@ -18,7 +20,9 @@ object DependencyProvider {
     // 1. Call this method once in your Application class
     fun initialize(context: Context) {
         // Crucial: Use .applicationContext to prevent memory leaks!
-        this.appContext = context.applicationContext
+        val appContext = context.applicationContext
+        this.appContext = appContext
+        installIdLoad = CoroutineScope(Dispatchers.IO).async { InstallId(appContext.noBackupFilesDir).value }
     }
 
     // Flag to force UI testing mode
@@ -39,12 +43,12 @@ object DependencyProvider {
         AuthenticationManager(keychainHelper)
     }
 
-    private val storedInstallId: String? by lazy { appContext?.let { InstallId(it.noBackupFilesDir).value } }
+    private var installIdLoad: Deferred<String?>? = null
 
     /**
-     * Sent with every sign-in; see [InstallId]. Null in previews, which have no
-     * context. Suspends because the first call reads or creates a file, and the
-     * auth screens build their requests on the main thread.
+     * Sent with every sign-in; see [InstallId]. Null in previews, which never
+     * call [initialize]. Loading starts at app launch, off the main thread, so
+     * this has normally finished and returns at once.
      */
-    suspend fun installId(): String? = withContext(Dispatchers.IO) { storedInstallId }
+    suspend fun installId(): String? = installIdLoad?.await()
 }
