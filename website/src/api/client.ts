@@ -9,6 +9,7 @@
 // Android Constants.kt both target https://api.smiling.social/user_index/.
 
 import { dropWaitingSaves } from '../utils/audienceSaves'
+import { withRememberMeCookieLock } from './rememberMeCookieLock'
 import type { PositiveOnlySocialAPI } from './PositiveOnlySocialAPI'
 import type {
   AuthResponse,
@@ -489,7 +490,9 @@ export class ApiClient implements PositiveOnlySocialAPI {
   }
 
   async login(body: LoginRequest): Promise<LoginResponse> {
-    const result = await this.signIn<LoginResponse>('/login/', body)
+    const result = await withRememberMeCookieLock(() =>
+      this.signIn<LoginResponse>('/login/', body),
+    )
     if (isTwoFactorRequired(result)) {
       // A 2FA-enrolled account gets a challenge, not a session — clear any
       // prior token so isAuthenticated() doesn't report true before the
@@ -502,7 +505,9 @@ export class ApiClient implements PositiveOnlySocialAPI {
   }
 
   async loginWithGoogle(body: GoogleLoginRequest): Promise<LoginResponse> {
-    const result = await this.signIn<LoginResponse>('/login/google/', body)
+    const result = await withRememberMeCookieLock(() =>
+      this.signIn<LoginResponse>('/login/google/', body),
+    )
     if (isTwoFactorRequired(result)) {
       // Holding the Google account is a first factor, not a bypass of the
       // second — no session until loginWithTwoFactor completes.
@@ -514,7 +519,9 @@ export class ApiClient implements PositiveOnlySocialAPI {
   }
 
   async loginWithTwoFactor(body: LoginTwoFactorRequest): Promise<AuthResponse> {
-    const result = await this.signIn<AuthResponse>('/login/2fa/', body)
+    const result = await withRememberMeCookieLock(() =>
+      this.signIn<AuthResponse>('/login/2fa/', body),
+    )
     this.setToken(result.session_management_token)
     return result
   }
@@ -531,6 +538,7 @@ export class ApiClient implements PositiveOnlySocialAPI {
     return this.request<DisableTotpResponse>('POST', '/2fa/disable/', { auth: true, body })
   }
 
+  /** The caller must hold withRememberMeCookieLock (see rememberMe.ts). */
   async loginWithRememberMe(
     body: LoginWithRememberMeRequest,
   ): Promise<LoginWithRememberMeResponse> {
@@ -556,10 +564,12 @@ export class ApiClient implements PositiveOnlySocialAPI {
 
   async logout(): Promise<MessageResponse> {
     // With cookies, so the backend can revoke and clear the remember-me one.
-    const result = await this.request<MessageResponse>('POST', '/logout/', {
-      auth: true,
-      cookies: true,
-    })
+    const result = await withRememberMeCookieLock(() =>
+      this.request<MessageResponse>('POST', '/logout/', {
+        auth: true,
+        cookies: true,
+      }),
+    )
     this.setToken(null)
     return result
   }
