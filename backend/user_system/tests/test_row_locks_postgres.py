@@ -40,7 +40,8 @@ TIMEOUT = 15
 POST_ROW_LOCK = ('FROM "user_system_post"', 'FOR NO KEY UPDATE')
 COMMENT_ROW_LOCK = ('FROM "user_system_comment"', 'FOR NO KEY UPDATE')
 USER_ROW_LOCK = ('FROM "user_system_positiveonlysocialuser"', 'FOR NO KEY UPDATE')
-USER_ROW_RESET_LOCK = ('FROM "user_system_positiveonlysocialuser"', 'FOR UPDATE')
+USER_ROW_FULL_LOCK = ('FROM "user_system_positiveonlysocialuser"', 'FOR UPDATE')
+PASSKEY_CHALLENGE_DELETE = ('DELETE FROM "user_system_passkeychallenge"',)
 SESSION_INSERT = ('INSERT INTO "user_system_session"',)
 POST_UPDATE = ('UPDATE "user_system_post"',)
 COMMENT_UPDATE = ('UPDATE "user_system_comment"',)
@@ -402,18 +403,26 @@ class RowLockOrderTests(PositiveOnlySocialTransactionTestCase):
     def test_account_delete_waits_for_a_save_without_deadlocking(self):
         self._delete_account_during('save_post')
 
-    # -- passkey sign-in vs password reset (issue #694) -------------------------
+    # -- passkeys vs password resets and changes (issue #694) -------------------
+
+    def _post_json(self, view, data, **headers):
+        return Client().post(reverse(view), data=data, content_type='application/json', **headers)
+
+    def _new_passkey(self, device):
+        """A passkey the author's password has approved, ready to be added."""
+        options = self._post_json('passkey_registration_options', {Fields.password: self.local_password},
+                                  **self.author_header)
+        credential = device.create(options.json()[Fields.public_key])
+        return lambda: self._post_json('register_passkey', {Fields.credential: credential}, **self.author_header)
+
+    def _change_password(self):
+        return self._post_json('change_password', {
+            Fields.password: self.local_password, Fields.new_password: 'NewPassword1-'}, **self.author_header)
 
     def _passkey_login_and_reset(self):
         """A passkey sign-in ready to send, and a password reset for its account."""
-        author, device = self.post.author, SoftwareAuthenticator()
-
-        def post(view, data, **headers):
-            return Client().post(reverse(view), data=data, content_type='application/json', **headers)
-
-        options = post('passkey_registration_options', {Fields.password: self.local_password}, **self.author_header)
-        added = post('register_passkey', {Fields.credential: device.create(options.json()[Fields.public_key])},
-                     **self.author_header)
+        author, device, post = self.post.author, SoftwareAuthenticator(), self._post_json
+        added = self._new_passkey(device)()
         self.assertEqual(added.status_code, 201, added.content)
         credential = device.sign_in(post('passkey_login_options', {}).json()[Fields.public_key])
         reset_token = 'a' * 64
@@ -446,11 +455,30 @@ class RowLockOrderTests(PositiveOnlySocialTransactionTestCase):
     def test_passkey_login_waiting_on_a_password_reset_is_refused(self):
         login, reset = self._passkey_login_and_reset()
 
-        was_reset, logged_in = self._run_second_while_first_holds_lock(reset, USER_ROW_RESET_LOCK, login)
+        was_reset, logged_in = self._run_second_while_first_holds_lock(reset, USER_ROW_FULL_LOCK, login)
 
         self.assertEqual(was_reset.status_code, 200, was_reset.content)
         self.assertEqual((logged_in.status_code, logged_in.json()), (400, {'error': INVALID_PASSKEY}))
         self._assert_nothing_outlived_the_reset()
+
+    @override_settings(PASSKEY_RP_ID=RP_ID, PASSKEY_ORIGINS=[WEBSITE_ORIGIN], RATELIMIT_ENABLE=False)
+    def test_password_change_waits_for_a_passkey_being_added(self):
+        added, changed = self._run_second_while_first_holds_lock(
+            self._new_passkey(SoftwareAuthenticator()), PASSKEY_CHALLENGE_DELETE, self._change_password)
+
+        # The passkey was there first, and a change keeps the finished ones.
+        self.assertEqual((added.status_code, changed.status_code), (201, 200), added.content)
+        self.assertEqual(self.post.author.passkeys.count(), 1)
+
+    @override_settings(PASSKEY_RP_ID=RP_ID, PASSKEY_ORIGINS=[WEBSITE_ORIGIN], RATELIMIT_ENABLE=False)
+    def test_passkey_approved_with_the_old_password_is_refused_after_a_change(self):
+        add = self._new_passkey(SoftwareAuthenticator())
+
+        changed, added = self._run_second_while_first_holds_lock(self._change_password, USER_ROW_FULL_LOCK, add)
+
+        self.assertEqual(changed.status_code, 200, changed.content)
+        self.assertEqual((added.status_code, added.json()), (400, {'error': INVALID_PASSKEY}))
+        self.assertFalse(self.post.author.passkeys.exists())
 
     # -- new-device alerts -----------------------------------------------------
 

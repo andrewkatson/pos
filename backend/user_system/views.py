@@ -2124,28 +2124,33 @@ def register_passkey(request):
     if invalid_fields:
         return log_and_return_json("register_passkey", {'error': f"Invalid fields {invalid_fields}"}, status=400)
 
-    try:
-        passkey = passkeys.verify_registration(request.user, credential)
-    except passkeys.PasskeyError as e:
-        logger.warning(f"Adding a passkey failed for user_id: {request.user.id}: {e}")
-        return log_and_return_json("register_passkey", {'error': INVALID_PASSKEY}, status=400)
-    passkey.name = name.strip() or DEFAULT_PASSKEY_NAME
+    with transaction.atomic():
+        # Held from spending the challenge to saving the passkey. The challenge is
+        # what shows the owner approved this, and a password change or reset takes
+        # it back by deleting it under this same lock; between the two, a passkey
+        # approved with the old password would slip through.
+        #
+        # Refusals return rather than raise, so the spent challenge stays spent.
+        user = get_user_model().objects.select_for_update(no_key=True).get(pk=request.user.pk)
+        try:
+            passkey = passkeys.verify_registration(user, credential)
+        except passkeys.PasskeyError as e:
+            logger.warning(f"Adding a passkey failed for user_id: {user.id}: {e}")
+            return log_and_return_json("register_passkey", {'error': INVALID_PASSKEY}, status=400)
+        passkey.name = name.strip() or DEFAULT_PASSKEY_NAME
 
-    try:
-        with transaction.atomic():
-            user = get_user_model().objects.select_for_update(no_key=True).get(pk=request.user.pk)
-            # A password reset can land between authentication and this lock; it
-            # removes every passkey, so none may be added after it on the
-            # strength of a session it revoked.
-            if not Session.objects.filter(management_user=user, management_token=request.token).exists():
-                return log_and_return_json("register_passkey", {'error': "Invalid session"}, status=401)
-            if user.passkeys.count() >= MAX_PASSKEYS_PER_USER:
-                return log_and_return_json("register_passkey", {'error': PASSKEY_LIMIT_REACHED}, status=400)
-            passkey.save(force_insert=True)
-    except IntegrityError:
-        # credential_id is unique: this exact passkey is already on an account.
-        logger.warning(f"Adding a passkey failed: already registered, user_id: {request.user.id}")
-        return log_and_return_json("register_passkey", {'error': INVALID_PASSKEY}, status=400)
+        # The session may have been revoked since the request was authenticated.
+        if not Session.objects.filter(management_user=user, management_token=request.token).exists():
+            return log_and_return_json("register_passkey", {'error': "Invalid session"}, status=401)
+        if user.passkeys.count() >= MAX_PASSKEYS_PER_USER:
+            return log_and_return_json("register_passkey", {'error': PASSKEY_LIMIT_REACHED}, status=400)
+        try:
+            with transaction.atomic():
+                passkey.save(force_insert=True)
+        except IntegrityError:
+            # credential_id is unique: this exact passkey is already on an account.
+            logger.warning(f"Adding a passkey failed: already registered, user_id: {user.id}")
+            return log_and_return_json("register_passkey", {'error': INVALID_PASSKEY}, status=400)
 
     try:
         send_mail(
