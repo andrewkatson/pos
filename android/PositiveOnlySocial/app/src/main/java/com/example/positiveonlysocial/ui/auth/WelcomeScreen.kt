@@ -13,6 +13,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import androidx.navigation.compose.rememberNavController
+import com.example.positiveonlysocial.di.DependencyProvider
 import com.example.positiveonlysocial.api.PositiveOnlySocialAPI
 import com.example.positiveonlysocial.data.auth.AuthenticationManager
 import com.example.positiveonlysocial.data.model.RememberMeTokens
@@ -82,6 +83,7 @@ fun WelcomeScreen(
                         seriesIdentifier = tokens.seriesId,
                         loginCookieToken = tokens.cookieToken,
                         ip = "127.0.0.1",
+                        deviceId = DependencyProvider.installId(),
                     )
                 )
 

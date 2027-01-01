@@ -438,6 +438,8 @@ class Fields:
     # cookie instead of the JSON body (issue #268).
     remember_me_cookie = "remember_me_cookie"
     session_management_token = "session_management_token"
+    # The random ID an app install sends with every login (issue #693).
+    device_id = "device_id"
     post_identifier = "post_identifier"
     image_url = "image_url"
     original_image_url = "original_image_url"

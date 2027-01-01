@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('user_system', '0046_post_image_replacement'),
+        ('user_system', '0047_known_device_install_id'),
     ]
 
     operations = [

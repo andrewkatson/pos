@@ -46,6 +46,33 @@ final class CapturingURLProtocol: URLProtocol {
         }
     }
 
+    nonisolated(unsafe) private static var _lastBody: Data?
+    static var lastBody: Data? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _lastBody
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            _lastBody = newValue
+        }
+    }
+
+    /// URLSession hands a protocol the body as a stream, never as `httpBody`.
+    private static func readBody(of request: URLRequest) -> Data? {
+        guard let stream = request.httpBodyStream else { return request.httpBody }
+        stream.open()
+        defer { stream.close() }
+        var body = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 {
+            body.append(contentsOf: buffer[..<count])
+        }
+        return body
+    }
+
     override class func canInit(with request: URLRequest) -> Bool {
         guard request.url?.host == interceptedHost else { return false }
         lastRequestURL = request.url
@@ -56,6 +83,7 @@ final class CapturingURLProtocol: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
+        Self.lastBody = Self.readBody(of: request)
         let response = HTTPURLResponse(
             url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -71,6 +99,59 @@ final class CapturingURLProtocol: URLProtocol {
 /// fetches a batch of threads, so POSTing there 404s (regression for #275).
 @Suite(.serialized)
 struct Positive_Only_SocialTests_RealAPI {
+
+    /// Every way of signing in sends the install ID, so the backend can tell
+    /// two iPhones of the same model apart (issue #693).
+    @Test func testEverySignInSendsTheInstallID() async throws {
+        URLProtocol.registerClass(CapturingURLProtocol.self)
+        defer { URLProtocol.unregisterClass(CapturingURLProtocol.self) }
+        let api = RealAPI()
+        let installID = try #require(InstallID.value)
+
+        func sentDeviceID(_ signIn: () async throws -> Data) async throws -> String? {
+            CapturingURLProtocol.lastBody = nil
+            _ = try await signIn()
+            let body = try #require(CapturingURLProtocol.lastBody)
+            return (try JSONSerialization.jsonObject(with: body) as? [String: Any])?["device_id"] as? String
+        }
+
+        #expect(try await sentDeviceID {
+            try await api.register(
+                username: "u", email: "e", password: "p", rememberMe: "false", ip: "127.0.0.1",
+                dateOfBirth: "1970-01-01")
+        } == installID)
+        #expect(try await sentDeviceID {
+            try await api.loginUser(usernameOrEmail: "u", password: "p", rememberMe: "false", ip: "127.0.0.1")
+        } == installID)
+        #expect(try await sentDeviceID {
+            try await api.loginUserWithRememberMe(
+                sessionManagementToken: "s", seriesIdentifier: "i", loginCookieToken: "c", ip: "127.0.0.1")
+        } == installID)
+        #expect(try await sentDeviceID {
+            try await api.loginWithGoogle(idToken: "t", rememberMe: "false", ip: "127.0.0.1")
+        } == installID)
+        #expect(try await sentDeviceID {
+            try await api.loginUser2FA(challengeToken: "c", totpCode: "1", recoveryCode: nil, ip: "127.0.0.1")
+        } == installID)
+    }
+
+    @Test func testInstallIDIsCreatedOnceAndKept() throws {
+        let keychain = MockKeychainHelper()
+        let first = try #require(InstallID.value(in: keychain))
+
+        #expect(UUID(uuidString: first) != nil)
+        #expect(InstallID.value(in: keychain) == first)
+        #expect(InstallID.value(in: MockKeychainHelper()) != first)
+    }
+
+    @Test func testInstallIDIsNilWhenItCannotBeStored() {
+        struct LockedKeychain: KeychainHelperProtocol {
+            func save<T: Codable>(_ value: T, for service: String, account: String) throws { throw CocoaError(.fileWriteNoPermission) }
+            func load<T: Codable>(_ type: T.Type, from service: String, account: String) throws -> T? { nil }
+            func delete(service: String, account: String) throws {}
+        }
+        #expect(InstallID.value(in: LockedKeychain()) == nil)
+    }
 
     /// The backend names the device in new-login emails from this header, and
     /// URLSession's default doesn't identify it (issue #693).

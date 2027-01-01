@@ -65,7 +65,7 @@ from .constants import Patterns, Params, POST_BATCH_SIZE, \
     USERNAME_CHANGE_COOLDOWN_DAYS, USERNAME_HOLD_DAYS, USERNAME_TAKEN, USERNAME_CHANGE_TOO_SOON, \
     EMAIL_IN_USE, EMAIL_CHANGE_TOKEN_HOURS, REAUTHENTICATION_REQUIRED, \
     REMEMBER_ME_COOKIE_NAME, REMEMBER_ME_COOKIE_MAX_AGE_SECONDS, INVALID_SESSION_TOKEN
-from .device_identity import get_device_key, get_device_type, is_superseded_by
+from .device_identity import get_device_key, get_device_type, is_superseded_by, parse_device_id
 from .feed_algorithm import feed_algorithm
 from .google_auth import GoogleTokenError, is_google_sign_in_configured, verify_google_id_token
 from .input_validator import is_valid_pattern
@@ -465,53 +465,72 @@ def api_login_required(view_func):
     return _wrapped_view
 
 
-def _remember_device(user, ip, user_agent):
+def _remember_device(user, ip, user_agent, device_id):
     """Record this device for `user` unless it is known. Returns whether it was new.
+
+    An app's install ID settles whether it is known. A login without one (a
+    browser, or an older app version) is compared by User-Agent, and only with
+    devices that had none either: otherwise leaving the ID out would be enough
+    to pass for a phone we know.
 
     Call inside a transaction holding the user's row lock: devices that differ
     only in version numbers are the same one, which no database constraint can
     say, so nothing else stops two logins at once from both finding it new.
     """
     known_devices = KnownDevice.objects.filter(user=user, ip=ip)
+    unidentified = known_devices.filter(device_id='')
     device_key = get_device_key(user_agent)
-    user_agents = dict(known_devices.order_by('pk').values_list('pk', 'user_agent'))
-    is_new = device_key not in map(get_device_key, user_agents.values())
+    same_key, superseded = [], []
+    for pk, known in unidentified.order_by('pk').values_list('pk', 'user_agent'):
+        if get_device_key(known) == device_key:
+            same_key.append(pk)
+        elif is_superseded_by(known, user_agent):
+            superseded.append(pk)
 
-    if is_new:
-        # Let this login take over what was recorded before we could tell
-        # devices apart, rather than treating it as new. All of it: each row
-        # left behind would let one more device in without an alert.
-        superseded = [pk for pk, known in user_agents.items() if is_superseded_by(known, user_agent)]
-        if superseded:
-            known_devices.filter(pk__in=superseded[1:]).delete()
-            known_devices.filter(pk=superseded[0]).update(user_agent=user_agent)
-            return False
-        KnownDevice.objects.create(user=user, ip=ip, user_agent=user_agent)
-    elif user_agent:
-        # Left behind, a blank row would let some other device take it over.
-        known_devices.filter(user_agent='').delete()
-    return is_new
+    if device_id:
+        is_known = known_devices.filter(device_id=device_id).exists()
+    else:
+        is_known = bool(same_key)
+    if is_known:
+        if user_agent:
+            # Left behind, a blank row would let some other device take it over.
+            unidentified.filter(user_agent='').delete()
+        return False
+
+    # Let this login take over what was recorded before we could tell devices
+    # apart, rather than treating it as new. All of it: each row left behind
+    # would let one more device in without an alert.
+    takeover = same_key + superseded
+    if takeover:
+        known_devices.filter(pk__in=takeover[1:]).delete()
+        known_devices.filter(pk=takeover[0]).update(user_agent=user_agent, device_id=device_id)
+        return False
+    KnownDevice.objects.create(user=user, ip=ip, user_agent=user_agent, device_id=device_id)
+    return True
 
 
 def _record_device_and_maybe_notify(user, ip, request=None, notify=True):
     """Record that a user has logged in from this IP and device.
 
     Registration passes notify=False so the first device is saved without
-    sending a new-login alert. Later logins from a new IP/device pair trigger
-    the email. Devices are compared by `get_device_key`, which ignores version
-    numbers, so an update does not make a known device look new.
+    sending a new-login alert. Later logins from a device `_remember_device`
+    finds new trigger the email.
     """
     if not ip:
         return
 
     user_agent = ''
+    device_id = ''
     if request is not None:
         user_agent = sessions.get_user_agent(request)
+        data = _get_json_body(request)
+        if isinstance(data, dict):
+            device_id = parse_device_id(data.get(Fields.device_id))
 
     with transaction.atomic():
         if get_user_model().objects.select_for_update(no_key=True).filter(pk=user.pk).first() is None:
             return  # The account was deleted while this login was finishing.
-        is_new = _remember_device(user, ip, user_agent)
+        is_new = _remember_device(user, ip, user_agent, device_id)
 
     # Outside the transaction, so a slow mail server doesn't hold the lock.
     if not (is_new and notify):
