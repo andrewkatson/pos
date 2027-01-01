@@ -290,6 +290,19 @@ test('shows verify-your-email message when redirected with the verify_email flag
   expect(screen.getByText(EMAIL_NOT_VERIFIED_MESSAGE)).toBeInTheDocument()
 })
 
+test('says the session ended when redirected with the signed_out flag', async () => {
+  const { SIGNED_OUT_MESSAGE } = await import('../api/client')
+  render(
+    <MemoryRouter initialEntries={['/login?signed_out=1']}>
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+
+  expect(screen.getByText(SIGNED_OUT_MESSAGE)).toBeInTheDocument()
+})
+
 test('a two-factor challenge swaps the form for the code step', async () => {
   await loginIntoTwoFactorStep()
 

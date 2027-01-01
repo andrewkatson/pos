@@ -1,0 +1,97 @@
+//
+//  Positive_Only_SocialTests_SignedInDevicesViewModel.swift
+//  Positive Only Social
+//
+//  Tests for the Signed-In Devices screen (issue #699).
+//
+
+import Testing
+import Foundation
+@testable import Positive_Only_Social
+
+@MainActor
+struct Positive_Only_SocialTests_SignedInDevicesViewModel {
+    private let stubAPI = StatefulStubbedAPI()
+    private let keychainHelper: KeychainHelperProtocol = MockKeychainHelper()
+    private let account = "devices_account"
+
+    private struct LoginFields: Decodable { let session_management_token: String }
+
+    private func token(from data: Data) throws -> String {
+        try JSONDecoder().decode(LoginFields.self, from: data).session_management_token
+    }
+
+    /// An account signed in on two other devices, then on this one.
+    private func makeSUT() async throws -> (sut: SignedInDevicesViewModel, otherToken: String) {
+        let other = try token(from: await stubAPI.register(
+            username: "deviceUser", email: "device@test.com", password: "123", rememberMe: "false",
+            ip: "127.0.0.1", dateOfBirth: "1970-01-01"))
+        func login() async throws -> String {
+            try token(from: await stubAPI.loginUser(
+                usernameOrEmail: "deviceUser", password: "123", rememberMe: "false", ip: "127.0.0.1"))
+        }
+        _ = try await login()
+        let session = UserSession(sessionToken: try await login(), username: "deviceUser", userId: "1",
+                                  isIdentityVerified: false)
+        try keychainHelper.save(session, for: GVOAppConstants.keychainService, account: account)
+        return (SignedInDevicesViewModel(api: stubAPI, keychainHelper: keychainHelper, account: account), other)
+    }
+
+    @Test func testLoad_ListsThisDeviceFirst() async throws {
+        let (sut, _) = try await makeSUT()
+
+        await sut.load()
+
+        #expect(sut.devices.map(\.isCurrent) == [true, false, false])
+        #expect(sut.hasOtherDevices)
+        #expect(sut.errorMessage == nil)
+    }
+
+    @Test func testSignOut_EndsThatSessionAndRemovesTheRow() async throws {
+        let (sut, otherToken) = try await makeSUT()
+        await sut.load()
+        let other = try #require(sut.devices.last)
+
+        await sut.signOut(other)
+
+        #expect(sut.devices.count == 2)
+        #expect(!sut.devices.contains { $0.id == other.id })
+        #expect(sut.signingOut.isEmpty)
+        #expect(stubAPI.findSession(byToken: otherToken) == nil)
+    }
+
+    @Test func testSignOut_Failure_KeepsTheRow() async throws {
+        let (sut, _) = try await makeSUT()
+        await sut.load()
+
+        // The current device is refused.
+        await sut.signOut(sut.devices[0])
+
+        #expect(sut.devices.count == 3)
+        #expect(sut.errorMessage != nil)
+    }
+
+    @Test func testSignOutOthers_LeavesOnlyThisDevice() async throws {
+        let (sut, otherToken) = try await makeSUT()
+        await sut.load()
+
+        await sut.signOutOthers()
+
+        #expect(sut.devices.map(\.isCurrent) == [true])
+        #expect(!sut.hasOtherDevices)
+        #expect(stubAPI.findSession(byToken: otherToken) == nil)
+        await sut.load()
+        #expect(sut.devices.count == 1)
+    }
+
+    @Test func testDetails_LeavesOutWhatIsNotKnown() throws {
+        let now = try #require(RelativeTime.date(from: "2027-01-15T12:00:00+00:00"))
+        var device = SignedInDevice(id: "1", deviceName: "Vibes for iOS", ip: "203.0.113.7", loginTime: nil,
+                                    lastActiveTime: "2027-01-15T09:00:00.123456+00:00", isCurrent: false)
+        #expect(device.details(now: now) == "Last active 2 hr ago · 203.0.113.7")
+
+        device = SignedInDevice(id: "1", deviceName: "Earlier sign-ins", ip: nil, loginTime: nil,
+                                lastActiveTime: nil, isCurrent: false)
+        #expect(device.details(now: now) == "")
+    }
+}

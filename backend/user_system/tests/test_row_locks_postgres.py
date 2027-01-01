@@ -25,7 +25,7 @@ from .. import moderation, tasks
 from ..classifiers.classifier_utils import ClassificationResult
 from ..classifiers.classifier_constants import POSITIVE_IMAGE_FILENAME, POSITIVE_TEXT
 from ..constants import Fields, HIDDEN_REASON_REPORTS, REVIEW_STATUS_HIDDEN, REVIEW_STATUS_PENDING
-from ..models import Comment, ModerationReview, Post, PostImageReplacement
+from ..models import Comment, LoginCookie, ModerationReview, Post, PostImageReplacement, Session
 from ..uncompressed_images import has_free_slot
 
 # Generous: a timeout here means a lock was never released, not a slow runner.
@@ -393,3 +393,44 @@ class RowLockOrderTests(PositiveOnlySocialTransactionTestCase):
 
     def test_account_delete_waits_for_a_save_without_deadlocking(self):
         self._delete_account_during('save_post')
+
+    # -- signing a device out vs its remember-me refresh (issue #699) ----------
+
+    def _remembered_login(self):
+        return self._login_user(self.local_username, self.local_password, remember_me='true')
+
+    def _refresh(self, login):
+        return Client().post(reverse('login_user_with_remember_me'), data={
+            field: login[field] for field in (
+                Fields.session_management_token, Fields.series_identifier, Fields.login_cookie_token)
+        }, content_type='application/json')
+
+    def _sign_out(self, login):
+        identifier = Session.objects.get(
+            management_token=login[Fields.session_management_token]).login_identifier
+        return Client().post(reverse('sign_out_device', args=[identifier]), **self.author_header)
+
+    def _assert_login_ended(self, login, identifier):
+        self.assertFalse(Session.objects.filter(login_identifier=identifier).exists())
+        self.assertFalse(LoginCookie.objects.filter(
+            series_identifier=login[Fields.series_identifier]).exists())
+
+    def test_sign_out_waits_for_a_refresh_and_ends_its_new_session_too(self):
+        login = self._remembered_login()
+        identifier = LoginCookie.objects.get(series_identifier=login[Fields.series_identifier]).login_identifier
+
+        refreshed, signed_out = self._run_second_while_first_holds_lock(
+            lambda: self._refresh(login), USER_ROW_LOCK, lambda: self._sign_out(login))
+
+        self.assertEqual((refreshed.status_code, signed_out.status_code), (200, 200))
+        self._assert_login_ended(login, identifier)
+
+    def test_refresh_waiting_on_a_sign_out_is_refused(self):
+        login = self._remembered_login()
+        identifier = LoginCookie.objects.get(series_identifier=login[Fields.series_identifier]).login_identifier
+
+        signed_out, refreshed = self._run_second_while_first_holds_lock(
+            lambda: self._sign_out(login), USER_ROW_LOCK, lambda: self._refresh(login))
+
+        self.assertEqual((signed_out.status_code, refreshed.status_code), (200, 400))
+        self._assert_login_ended(login, identifier)

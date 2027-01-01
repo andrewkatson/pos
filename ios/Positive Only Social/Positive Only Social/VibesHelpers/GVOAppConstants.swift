@@ -51,6 +51,9 @@ import Foundation
     static let bearer = "Bearer"
     static let decodingError = "Failed to decode the server response: "
     static let emailNotVerifiedError = "email_not_verified"
+    /// The 401 error for a session that has ended: signed out from another
+    /// device (issue #699), or evicted by a password change.
+    static let invalidSessionTokenError = "Invalid session token"
 
     // Error codes from the username and email change endpoints (issue #594),
     // and the copy each maps to (see APIError.userFacingMessage).
@@ -168,6 +171,8 @@ import Foundation
     static let pathSegmentLogout = "logout"
     // GET /me/ — the signed-in account's own username + email (#194/#197).
     static let pathSegmentMe = "me"
+    static let pathSegmentSignOut = "sign-out"
+    static let pathSegmentSignOutOthers = "sign-out-others"
     // POST me/username/, me/email/ and me/email/cancel/ — changing the
     // username or email from Settings (issue #594).
     static let pathSegmentUsername = "username"

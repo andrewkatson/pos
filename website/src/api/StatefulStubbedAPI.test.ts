@@ -9,7 +9,7 @@ import {
 } from './client'
 import { STUB_TOTP_CODE, StatefulStubbedAPI } from './StatefulStubbedAPI'
 import { isTwoFactorRequired } from './types'
-import type { RegisterRequest } from './types'
+import type { AuthResponse, RegisterRequest } from './types'
 import { MAX_MOOD_LENGTH, MOOD_PRESETS } from '../auth/requirements'
 
 function register(api: StatefulStubbedAPI, username: string) {
@@ -230,6 +230,29 @@ test('blocking a user hides their profile stats and severs following', async () 
   const profile = await api.getProfile('author')
   expect(profile.is_blocked).toBe(true)
   expect(profile.is_following).toBe(false)
+})
+
+test('signed-in devices can be listed and signed out (issue #699)', async () => {
+  const api = new StatefulStubbedAPI()
+  const body = { username_or_email: 'viewer', password: 'password123', remember_me: true }
+  await register(api, 'viewer')
+  const phone = (await api.login(body)) as AuthResponse
+  // A refresh stays the same device.
+  const tablet = (await api.login(body)) as AuthResponse
+  await api.loginWithRememberMe({ session_management_token: tablet.session_management_token })
+
+  const { devices } = await api.getSignedInDevices()
+  expect(devices.map((d) => d.is_current)).toEqual([true, false, false])
+  await expect(api.signOutDevice(devices[0].device_identifier)).rejects.toThrow()
+
+  await api.signOutDevice(devices[1].device_identifier)
+  expect((await api.getSignedInDevices()).devices).toHaveLength(2)
+
+  await api.signOutOtherDevices()
+  expect((await api.getSignedInDevices()).devices).toEqual([devices[0]])
+
+  api.setToken(phone.session_management_token)
+  await expect(api.getCurrentUser()).rejects.toThrow('Invalid session')
 })
 
 test('getBlockedUsers lists blocks sorted by username and empties after unblock', async () => {

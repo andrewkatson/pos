@@ -358,6 +358,10 @@ final class RealAPI: Networking {
                     if authToken != nil && message == GVOAppConstants.emailNotVerifiedError {
                         NotificationCenter.default.post(name: .emailNotVerified, object: nil)
                     }
+                    if let authToken, httpResponse.statusCode == 401,
+                       message == GVOAppConstants.invalidSessionTokenError {
+                        NotificationCenter.default.post(name: .sessionEnded, object: authToken)
+                    }
                     throw APIError.serverError(statusCode: httpResponse.statusCode, serverMessage: sanitizeErrorMessage(message))
                 }
                 throw APIError.badServerResponse(statusCode: httpResponse.statusCode)
@@ -490,6 +494,32 @@ final class RealAPI: Networking {
         return try await performRequest(
             pathSegments: [GVOAppConstants.pathSegmentMe],
             method: .get,
+            authToken: sessionManagementToken
+        )
+    }
+
+    func getSignedInDevices(sessionManagementToken: String) async throws -> Data {
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmentMe, GVOAppConstants.pathSegmentDevices],
+            method: .get,
+            authToken: sessionManagementToken
+        )
+    }
+
+    func signOutDevice(sessionManagementToken: String, deviceIdentifier: String) async throws -> Data {
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmentMe, GVOAppConstants.pathSegmentDevices,
+                           deviceIdentifier, GVOAppConstants.pathSegmentSignOut],
+            method: .post,
+            authToken: sessionManagementToken
+        )
+    }
+
+    func signOutOtherDevices(sessionManagementToken: String) async throws -> Data {
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmentMe, GVOAppConstants.pathSegmentDevices,
+                           GVOAppConstants.pathSegmentSignOutOthers],
+            method: .post,
             authToken: sessionManagementToken
         )
     }

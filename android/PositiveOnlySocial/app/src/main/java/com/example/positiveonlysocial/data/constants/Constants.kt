@@ -42,6 +42,10 @@ object Constants {
     const val EMAIL_NOT_VERIFIED_MESSAGE =
         "Please verify your email address first — check your inbox for the verification link."
 
+    // The 401 error for a session that has ended: signed out from another device
+    // (issue #699), or evicted by a password change.
+    const val INVALID_SESSION_TOKEN = "Invalid session token"
+
     // Shown when a session was issued but couldn't be written to secure storage
     // (issue #503). Every screen reads the session back out of the keychain, so
     // an unpersisted session can't load anything — the user is told instead of

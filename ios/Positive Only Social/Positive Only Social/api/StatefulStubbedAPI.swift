@@ -107,6 +107,9 @@ struct MockSession {
     let managementToken: String
     let userId: UUID
     let ip: String
+    /// Shared by every session one sign-in was refreshed into (issue #699).
+    var loginIdentifier = UUID().uuidString
+    var loginTime = Date()
 }
 
 fileprivate struct MockLoginCookie {
@@ -694,7 +697,6 @@ final class StatefulStubbedAPI: Networking {
             return try createSerializedResponse(fields: Fields(two_factor_required: true, challenge_token: challenge.challengeToken))
         }
 
-        sessions.removeAll { $0.userId == user.id }
         let newSession = MockSession(managementToken: generateToken(), userId: user.id, ip: ip)
         sessions.append(newSession)
 
@@ -802,7 +804,6 @@ final class StatefulStubbedAPI: Networking {
             return try createSerializedResponse(fields: Fields(two_factor_required: true, challenge_token: challenge.challengeToken))
         }
 
-        sessions.removeAll { $0.userId == user.id }
         let newSession = MockSession(managementToken: generateToken(), userId: user.id, ip: ip)
         sessions.append(newSession)
 
@@ -869,7 +870,11 @@ final class StatefulStubbedAPI: Networking {
         loginCookies[cookieIndex].token = newCookieToken
         
         // 2. Create a new session for the user
-        let newSession = MockSession(managementToken: generateToken(), userId: user.id, ip: ip)
+        var newSession = MockSession(managementToken: generateToken(), userId: user.id, ip: ip)
+        if let refreshed = findSession(byToken: sessionManagementToken), refreshed.userId == user.id {
+            newSession.loginIdentifier = refreshed.loginIdentifier
+            newSession.loginTime = refreshed.loginTime
+        }
         sessions.append(newSession)
 
         struct Fields: Codable {
@@ -913,7 +918,6 @@ final class StatefulStubbedAPI: Networking {
         twoFactorChallenges.remove(at: challengeIndex)
         let user = users[userIndex]
 
-        sessions.removeAll { $0.userId == user.id }
         // Record the IP this second step came from, not the one from the
         // password step — they can differ, and the other login endpoints all
         // store the IP of the request that issued the session.
@@ -1085,6 +1089,38 @@ final class StatefulStubbedAPI: Networking {
         return try createEmptySuccessResponse()
     }
 
+    func getSignedInDevices(sessionManagementToken: String) async throws -> Data {
+        await simulateNetwork()
+        guard let current = findSession(byToken: sessionManagementToken) else { throw APIError.badServerResponse(statusCode: 401) }
+        var devices: [SignedInDevice] = []
+        for session in sessions.reversed() where session.userId == current.userId {
+            guard !devices.contains(where: { $0.id == session.loginIdentifier }) else { continue }
+            let time = ISO8601DateFormatter().string(from: session.loginTime)
+            devices.append(SignedInDevice(
+                id: session.loginIdentifier, deviceName: "Vibes for iOS", ip: session.ip, loginTime: time,
+                lastActiveTime: time, isCurrent: session.loginIdentifier == current.loginIdentifier))
+        }
+        return try createSerializedResponse(fields: SignedInDevicesResponse(
+            devices: devices.filter(\.isCurrent) + devices.filter { !$0.isCurrent }))
+    }
+
+    func signOutDevice(sessionManagementToken: String, deviceIdentifier: String) async throws -> Data {
+        await simulateNetwork()
+        guard let current = findSession(byToken: sessionManagementToken) else { throw APIError.badServerResponse(statusCode: 401) }
+        guard deviceIdentifier != current.loginIdentifier else {
+            throw APIError.serverError(statusCode: 400, serverMessage: "Use log out to sign out of this device")
+        }
+        sessions.removeAll { $0.userId == current.userId && $0.loginIdentifier == deviceIdentifier }
+        return try createEmptySuccessResponse()
+    }
+
+    func signOutOtherDevices(sessionManagementToken: String) async throws -> Data {
+        await simulateNetwork()
+        guard let current = findSession(byToken: sessionManagementToken) else { throw APIError.badServerResponse(statusCode: 401) }
+        sessions.removeAll { $0.userId == current.userId && $0.loginIdentifier != current.loginIdentifier }
+        return try createEmptySuccessResponse()
+    }
+
     func getCurrentUser(sessionManagementToken: String) async throws -> Data {
         await simulateNetwork()
         guard let user = findUser(bySessionToken: sessionManagementToken) else { throw APIError.badServerResponse(statusCode: 401) }
@@ -1233,8 +1269,8 @@ final class StatefulStubbedAPI: Networking {
 
     func logoutUser(sessionManagementToken: String) async throws -> Data {
         await simulateNetwork()
-        if let sessionIndex = sessions.firstIndex(where: { $0.managementToken == sessionManagementToken }) {
-            sessions.remove(at: sessionIndex)
+        if let session = findSession(byToken: sessionManagementToken) {
+            sessions.removeAll { $0.loginIdentifier == session.loginIdentifier }
             return try createEmptySuccessResponse()
         }
         throw APIError.badServerResponse(statusCode: 400)

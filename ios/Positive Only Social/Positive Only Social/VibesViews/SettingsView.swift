@@ -273,6 +273,12 @@ struct SettingsView: View {
                     } label: {
                         Text("Disable Two-Factor Authentication")
                     }.accessibilityIdentifier("DisableTwoFactorButton")
+
+                    NavigationLink {
+                        SignedInDevicesView(api: api, keychainHelper: keychainHelper)
+                    } label: {
+                        Text("Signed-In Devices")
+                    }.accessibilityIdentifier("SignedInDevicesButton")
                 }
             
                 

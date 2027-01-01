@@ -167,7 +167,10 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
     private data class SessionMock(
         val managementToken: String,
         val userId: String,
-        val ip: String
+        val ip: String,
+        // Shared by every session one sign-in was refreshed into (issue #699).
+        val loginIdentifier: String = UUID.randomUUID().toString(),
+        val loginTime: String = java.time.Instant.now().toString()
     )
 
     private data class LoginCookieMock(
@@ -631,8 +634,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             val user = users.find { it.id == cookie.userId }!!
             sessions.add(SessionMock(newSessionToken, user.id, request.ip))
         } else {
-            val user = users.find { it.id == oldSession.userId }!!
-            sessions.add(SessionMock(newSessionToken, user.id, request.ip))
+            sessions.add(oldSession.copy(managementToken = newSessionToken, ip = request.ip))
         }
 
         simulatedAuthToken = newSessionToken
@@ -642,8 +644,9 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
 
     override suspend fun logout(token: String): Response<GenericResponse> {
         val user = getAuthorizedUser(token) ?: return error(401, "Invalid session")
-        // Delete specific session
-        sessions.removeIf { it.managementToken == token }
+        // The whole login, including sessions it was refreshed from
+        val login = loginOf(token)
+        sessions.removeIf { it.userId == user.id && it.loginIdentifier == login }
         return Response.success(GenericResponse("Logout successful", null))
     }
 
@@ -693,6 +696,40 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
     // ============================================================================================
     // ACCOUNT / CONTACT (issue #197/#194)
     // ============================================================================================
+
+    private fun loginOf(token: String): String? =
+        sessions.find { it.managementToken == token }?.loginIdentifier
+
+    override suspend fun getSignedInDevices(token: String): Response<SignedInDevicesResponse> {
+        val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Invalid session")
+        val current = loginOf(token)
+        val devices = sessions.filter { it.userId == user.id }
+            .asReversed()
+            .distinctBy { it.loginIdentifier }
+            .map {
+                SignedInDevice(
+                    it.loginIdentifier, "Vibes for Android", it.ip, it.loginTime, it.loginTime,
+                    it.loginIdentifier == current
+                )
+            }
+        return Response.success(SignedInDevicesResponse(devices.sortedByDescending { it.isCurrent }))
+    }
+
+    override suspend fun signOutDevice(token: String, deviceIdentifier: String): Response<GenericResponse> {
+        val user = getAuthorizedUser(token) ?: return error(401, "Invalid session")
+        if (deviceIdentifier == loginOf(token)) {
+            return error(400, "Use log out to sign out of this device")
+        }
+        sessions.removeIf { it.userId == user.id && it.loginIdentifier == deviceIdentifier }
+        return Response.success(GenericResponse("Signed out", null))
+    }
+
+    override suspend fun signOutOtherDevices(token: String): Response<GenericResponse> {
+        val user = getAuthorizedUser(token) ?: return error(401, "Invalid session")
+        val current = loginOf(token)
+        sessions.removeIf { it.userId == user.id && it.loginIdentifier != current }
+        return Response.success(GenericResponse("Signed out", null))
+    }
 
     override suspend fun getCurrentUser(token: String): Response<CurrentUserResponse> {
         val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Invalid session")

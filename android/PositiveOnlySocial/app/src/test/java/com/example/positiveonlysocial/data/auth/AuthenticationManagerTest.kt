@@ -91,6 +91,20 @@ class AuthenticationManagerTest {
     }
 
     @Test
+    fun `an ended session is dropped, unless it was already replaced (issue 699)`() = runTest {
+        val manager = AuthenticationManager(FakeKeychainHelper())
+        manager.login(session)
+
+        manager.onSessionEnded("older-token")
+        assertTrue(manager.isLoggedIn.value)
+        assertFalse(manager.forcedLogout.value)
+
+        manager.onSessionEnded(session.sessionToken)
+        assertFalse(manager.isLoggedIn.value)
+        assertTrue(manager.forcedLogout.value)
+    }
+
+    @Test
     fun `login throws when the session cannot be persisted`() = runTest {
         val cause = GeneralSecurityException("keystore is unreadable")
         val manager = AuthenticationManager(FakeKeychainHelper(saveFailure = cause))

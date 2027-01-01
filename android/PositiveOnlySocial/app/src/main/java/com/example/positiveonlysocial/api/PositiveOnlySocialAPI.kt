@@ -70,6 +70,20 @@ interface PositiveOnlySocialAPI {
     @GET("me/")
     suspend fun getCurrentUser(@Header("Authorization") token: String): Response<CurrentUserResponse>
 
+    // Where the account is signed in, this device first (issue #699).
+    @GET("me/devices/")
+    suspend fun getSignedInDevices(@Header("Authorization") token: String): Response<SignedInDevicesResponse>
+
+    // Sign one other device out. The current one is refused: use logout.
+    @POST("me/devices/{device_identifier}/sign-out/")
+    suspend fun signOutDevice(
+        @Header("Authorization") token: String,
+        @Path("device_identifier") deviceIdentifier: String
+    ): Response<GenericResponse>
+
+    @POST("me/devices/sign-out-others/")
+    suspend fun signOutOtherDevices(@Header("Authorization") token: String): Response<GenericResponse>
+
     // Record that the signed-in user accepted the privacy policy re-accept
     // prompt (issue #620), and which version: the one this build bundles
     // (Constants.POLICY_VERSION). getCurrentUser reads it back.

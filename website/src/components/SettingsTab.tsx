@@ -374,6 +374,13 @@ function SettingsTab({ onStartTutorial }: SettingsTabProps) {
         >
           Disable Two-Factor Authentication
         </button>
+        <button
+          type="button"
+          className="settings-row"
+          onClick={() => navigate('/devices')}
+        >
+          Signed-In Devices
+        </button>
       </div>
 
       <div className="settings-group">

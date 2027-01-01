@@ -1,0 +1,190 @@
+"""Logins, as the "Signed-In Devices" list in Settings shows them (issue #699).
+
+One sign-in on one device can own many Session rows: every remember-me refresh
+issues a new session token and leaves the old one valid, since another tab may
+still be using it. They all carry the `login_identifier` the sign-in was given,
+and so do its LoginCookie and the push token registered under it. A device in
+the list is one such login, and signing it out removes all of them together.
+
+Callers that end or extend a login hold the user's row lock (lock_user), so a
+remember-me refresh in flight can't bring back a login that was just ended.
+"""
+import uuid
+from datetime import timedelta
+
+from django.contrib.auth import get_user_model
+from django.db.models import F, Q
+from django.utils import timezone
+
+from .constants import Fields
+from .models import DeviceToken, LoginCookie, Session
+from .utils import generate_management_token
+
+MAX_USER_AGENT_LENGTH = Session._meta.get_field('user_agent').max_length
+
+# How stale last_active_time may get before a request writes it again, so that
+# browsing the app doesn't cost a write per request.
+SESSION_ACTIVITY_INTERVAL = timedelta(minutes=15)
+
+# Stands for every session from before logins were identified that has not been
+# used since: nothing says which device those belong to, so they are one entry.
+EARLIER_LOGINS_IDENTIFIER = uuid.UUID(int=0)
+EARLIER_LOGINS_NAME = 'Earlier sign-ins'
+
+UNKNOWN_DEVICE = 'Unknown device'
+
+# Checked in order: most browsers also name the ones they descend from.
+_BROWSERS = [
+    ('edg', 'Edge'),
+    ('opr/', 'Opera'),
+    ('samsungbrowser', 'Samsung Internet'),
+    ('firefox', 'Firefox'),
+    ('fxios', 'Firefox'),
+    ('chrome', 'Chrome'),
+    ('crios', 'Chrome'),
+    ('safari', 'Safari'),
+]
+
+
+def get_user_agent(request):
+    return (request.META.get('HTTP_USER_AGENT', '') or '')[:MAX_USER_AGENT_LENGTH]
+
+
+def get_device_type(user_agent):
+    """The operating system a User-Agent names. The apps send their HTTP
+    library's default one: OkHttp on Android, CFNetwork on iOS."""
+    user_agent = user_agent.lower()
+
+    if 'android' in user_agent or 'okhttp' in user_agent:
+        return 'Android'
+    if any(name in user_agent for name in ('iphone', 'ipad', 'ipod', 'cfnetwork')):
+        return 'iOS'
+    if 'windows' in user_agent:
+        return 'Windows'
+    if 'macintosh' in user_agent or 'mac os x' in user_agent:
+        return 'macOS'
+    if 'linux' in user_agent:
+        return 'Linux'
+
+    return UNKNOWN_DEVICE
+
+
+def describe_device(user_agent):
+    """A short name for the device, e.g. "Chrome on macOS" or "Vibes for iOS"."""
+    device_type = get_device_type(user_agent)
+    user_agent = user_agent.lower()
+    if 'okhttp' in user_agent or 'cfnetwork' in user_agent:
+        return f'Vibes for {device_type}'
+    browser = next((name for marker, name in _BROWSERS if marker in user_agent), None)
+    if browser is None:
+        return device_type
+    return browser if device_type == UNKNOWN_DEVICE else f'{browser} on {device_type}'
+
+
+def lock_user(user):
+    """Lock the user's row. Call inside a transaction."""
+    return get_user_model().objects.select_for_update(no_key=True).get(pk=user.pk)
+
+
+def create_session(user, ip, request, login_identifier, **fields):
+    """A new session belonging to `login_identifier`. `login_time` defaults to
+    now; a refresh passes on the one of the login it continues."""
+    now = timezone.now()
+    return user.session_set.create(**{
+        'management_token': generate_management_token(),
+        'ip': ip,
+        'user_agent': get_user_agent(request),
+        'login_identifier': login_identifier,
+        'login_time': now,
+        'last_active_time': now,
+        **fields,
+    })
+
+
+def ensure_login_identifier(session, login_identifier=None):
+    """The session's login identifier, giving it one first if it predates them.
+
+    A conditional update, so that of two requests doing this at once one wins
+    and both return its value."""
+    if session.login_identifier is None:
+        Session.objects.filter(pk=session.pk, login_identifier__isnull=True).update(
+            login_identifier=login_identifier or uuid.uuid4())
+        session.login_identifier = Session.objects.filter(pk=session.pk).values_list(
+            'login_identifier', flat=True).first()
+    return session.login_identifier
+
+
+def record_activity(session, ip, request):
+    """Note that the session was just used, from where and by what."""
+    ensure_login_identifier(session)
+    now = timezone.now()
+    if session.last_active_time is not None and now - session.last_active_time < SESSION_ACTIVITY_INTERVAL:
+        return
+    # update(), not save(): save() would put back a session signed out meanwhile.
+    Session.objects.filter(pk=session.pk).update(
+        last_active_time=now, ip=ip, user_agent=get_user_agent(request))
+
+
+def list_devices(user, current_token):
+    """The user's logins: the current one first, then the most recently used."""
+    latest = {}
+    current = None
+    # Least recently used first. Re-inserting moves a login to the end, so the
+    # dict finishes in order of each login's most recently used session.
+    sessions = Session.objects.filter(management_user=user).order_by(
+        F('last_active_time').asc(nulls_first=True), 'pk')
+    for session in sessions:
+        latest.pop(session.login_identifier, None)
+        latest[session.login_identifier] = session
+        if session.management_token == current_token:
+            current = session.login_identifier
+    earlier = latest.pop(None, None)
+
+    devices = [{
+        Fields.device_identifier: identifier,
+        Fields.device_name: describe_device(session.user_agent),
+        Fields.ip: session.ip,
+        Fields.login_time: session.login_time,
+        Fields.last_active_time: session.last_active_time,
+        Fields.is_current: identifier == current,
+    } for identifier, session in reversed(latest.items())]
+    devices.sort(key=lambda device: not device[Fields.is_current])
+    if earlier is not None:
+        devices.append({
+            Fields.device_identifier: EARLIER_LOGINS_IDENTIFIER,
+            Fields.device_name: EARLIER_LOGINS_NAME,
+            Fields.ip: None,
+            Fields.login_time: None,
+            Fields.last_active_time: None,
+            Fields.is_current: False,
+        })
+    return devices
+
+
+def end_login(user, login_identifier):
+    """Sign out one device. Call with the user's row locked."""
+    if login_identifier == EARLIER_LOGINS_IDENTIFIER:
+        _end_logins(user, Q(login_identifier__isnull=True))
+    else:
+        _end_logins(user, Q(login_identifier=login_identifier))
+
+
+def end_other_logins(user, login_identifier):
+    """Sign out every device but this one. Call with the user's row locked."""
+    _end_logins(user, ~Q(login_identifier=login_identifier))
+
+
+def _end_logins(user, logins):
+    LoginCookie.objects.filter(logins, cookie_user=user).delete()
+    Session.objects.filter(logins, management_user=user).delete()
+    # Or the device would go on showing this account's notifications. It
+    # registers again the next time someone signs in on it.
+    DeviceToken.objects.filter(logins, user=user).delete()
+
+
+def drop_unverified_logins(user):
+    """Discard the session registration issued. It was no use until the email
+    was verified and no client keeps it, so once it is, it would only show up as
+    a device nobody is signed in on."""
+    Session.objects.filter(management_user=user).delete()
+    LoginCookie.objects.filter(cookie_user=user).delete()

@@ -45,6 +45,7 @@ import type {
   ProfileDetails,
   PublicProfileDetails,
   RegisterDeviceRequest,
+  SignedInDevicesResponse,
   RegisterRequest,
   SetNotificationPreferenceResponse,
   RemoveProfilePhotoResponse,
@@ -97,6 +98,11 @@ export interface PositiveOnlySocialAPI {
   deleteAccount(): Promise<MessageResponse>
   /** The signed-in account's own username and registered email (Settings). */
   getCurrentUser(): Promise<CurrentUser>
+  /** Where the account is signed in, this device first (issue #699). */
+  getSignedInDevices(): Promise<SignedInDevicesResponse>
+  /** Sign one other device out. The current one is refused: use logout(). */
+  signOutDevice(deviceIdentifier: string): Promise<MessageResponse>
+  signOutOtherDevices(): Promise<MessageResponse>
   /** Rename the signed-in account (issue #594). */
   changeUsername(body: ChangeUsernameRequest): Promise<ChangeUsernameResponse>
   /** Ask to move to a new email; applies once the emailed link is followed. */

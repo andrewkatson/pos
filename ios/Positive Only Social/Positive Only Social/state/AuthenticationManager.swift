@@ -97,6 +97,17 @@ final class AuthenticationManager: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.logout() }
             .store(in: &cancellables)
+
+        // Signed out from another device (issue #699). A late answer for a
+        // session that has since been replaced must not end the new one.
+        notificationCenter.publisher(for: .sessionEnded)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] notification in
+                guard let self, let token = notification.object as? String,
+                      token == self.session?.sessionToken, !self.isLoggingOut else { return }
+                self.logout()
+            }
+            .store(in: &cancellables)
     }
     
     private func checkInitialState() {

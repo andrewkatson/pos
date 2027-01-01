@@ -104,6 +104,45 @@ struct DisableTotpFields: Codable {
     }
 }
 
+/// One place the account is signed in, from GET /me/devices/ (issue #699).
+struct SignedInDevice: Codable, Identifiable, Equatable {
+    let id: String
+    /// Ready to show, e.g. "Chrome on macOS" or "Vibes for iOS".
+    let deviceName: String
+    /// These three are nil when the backend doesn't know. The times are ISO.
+    let ip: String?
+    let loginTime: String?
+    let lastActiveTime: String?
+    let isCurrent: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id = "device_identifier"
+        case deviceName = "device_name"
+        case ip
+        case loginTime = "login_time"
+        case lastActiveTime = "last_active_time"
+        case isCurrent = "is_current"
+    }
+
+    /// "Last active 3 hr ago · Signed in March 3, 2027 · 203.0.113.7", leaving
+    /// out whatever isn't known.
+    func details(now: Date = Date()) -> String {
+        var parts: [String] = []
+        if let lastActive = lastActiveTime.flatMap(RelativeTime.date(from:)) {
+            parts.append("Last active \(RelativeTime.string(from: lastActive, now: now)) ago")
+        }
+        if let signedIn = loginTime.flatMap(RelativeTime.date(from:)) {
+            parts.append("Signed in \(signedIn.formatted(date: .long, time: .omitted))")
+        }
+        if let ip { parts.append(ip) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+struct SignedInDevicesResponse: Codable {
+    let devices: [SignedInDevice]
+}
+
 /// The signed-in account's own username and registered email, from GET /me/
 /// (issues #194/#197). Shown in the Settings "Contact Information" section.
 struct CurrentUserFields: Codable {

@@ -423,6 +423,15 @@ class AuthenticationManager(
     }
 
     /**
+     * The backend says [sessionToken] has ended, e.g. it was signed out from
+     * another device (issue #699). Ignored for a session that has since been
+     * replaced, so a late answer can't end the new one.
+     */
+    suspend fun onSessionEnded(sessionToken: String) {
+        if (_session.value?.sessionToken == sessionToken) forceLogout()
+    }
+
+    /**
      * Call after the UI has reacted to [forcedLogout].
      */
     fun clearForcedLogout() {

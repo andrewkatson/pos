@@ -5,6 +5,7 @@ import { vi, beforeEach, test, expect } from 'vitest'
 const handlers: {
   onAccountBanned?: () => void
   onEmailNotVerified?: () => void
+  onSessionEnded?: (token: string) => void
 } = {}
 
 vi.mock('./client', () => ({
@@ -15,17 +16,22 @@ vi.mock('./client', () => ({
     setOnEmailNotVerified: (fn: () => void) => {
       handlers.onEmailNotVerified = fn
     },
+    setOnSessionEnded: (fn: (token: string) => void) => {
+      handlers.onSessionEnded = fn
+    },
   },
 }))
 
 vi.mock('./session', () => ({
   clearSession: vi.fn(),
+  getStoredSessionToken: vi.fn(),
 }))
 
 import { installAuthFailureHandlers } from './authFailureRedirects'
-import { clearSession } from './session'
+import { clearSession, getStoredSessionToken } from './session'
 
 const mockClearSession = vi.mocked(clearSession)
+const mockStoredToken = vi.mocked(getStoredSessionToken)
 
 function install(pathname: string) {
   const assign = vi.fn()
@@ -35,8 +41,10 @@ function install(pathname: string) {
 
 beforeEach(() => {
   mockClearSession.mockReset()
+  mockStoredToken.mockReset().mockReturnValue('token')
   handlers.onAccountBanned = undefined
   handlers.onEmailNotVerified = undefined
+  handlers.onSessionEnded = undefined
 })
 
 test('a suspended session on a private page lands on the login page', () => {
@@ -97,4 +105,33 @@ test('the deletion page still redirects a suspended session', () => {
   handlers.onAccountBanned!()
 
   expect(assign).toHaveBeenCalledWith('/login?suspended=1')
+})
+
+// Signed out from another device (issue #699).
+test('an ended session on a private page lands on the login page', () => {
+  const assign = install('/home')
+
+  handlers.onSessionEnded!('token')
+
+  expect(mockClearSession).toHaveBeenCalled()
+  expect(assign).toHaveBeenCalledWith('/login?signed_out=1')
+})
+
+test('an ended session stays on the support page', () => {
+  const assign = install('/support')
+
+  handlers.onSessionEnded!('token')
+
+  expect(mockClearSession).toHaveBeenCalled()
+  expect(assign).not.toHaveBeenCalled()
+})
+
+test("an ended session does not clear another tab's newer one", () => {
+  const assign = install('/home')
+  mockStoredToken.mockReturnValue('newer')
+
+  handlers.onSessionEnded!('token')
+
+  expect(mockClearSession).not.toHaveBeenCalled()
+  expect(assign).toHaveBeenCalledWith('/home')
 })

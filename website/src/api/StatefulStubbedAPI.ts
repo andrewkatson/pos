@@ -74,6 +74,7 @@ import type {
   PublicProfileDetails,
   ProfileImageStatus,
   RegisterDeviceRequest,
+  SignedInDevicesResponse,
   RegisterRequest,
   RemoveProfilePhotoResponse,
   SetNotificationPreferenceResponse,
@@ -239,6 +240,9 @@ interface TwoFactorChallengeMock {
 interface SessionMock {
   managementToken: string
   userId: string
+  /** Shared by every session one sign-in was refreshed into (issue #699). */
+  loginIdentifier: string
+  loginTime: string
 }
 
 interface LoginCookieMock {
@@ -397,6 +401,24 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
   // Helpers
   // ---------------------------------------------------------------------------
 
+  /** A session for a new login, or for the one `refreshed` belongs to. */
+  private addSession(managementToken: string, userId: string, refreshed?: SessionMock): void {
+    this.sessions.push({
+      managementToken,
+      userId,
+      loginIdentifier: refreshed?.loginIdentifier ?? newId(),
+      loginTime: refreshed?.loginTime ?? new Date().toISOString(),
+    })
+  }
+
+  private currentLogin(): string | undefined {
+    return this.sessions.find((s) => s.managementToken === this.token)?.loginIdentifier
+  }
+
+  private endLogins(userId: string, matches: (loginIdentifier: string) => boolean): void {
+    this.sessions = this.sessions.filter((s) => s.userId !== userId || !matches(s.loginIdentifier))
+  }
+
   private requireUser(): UserMock {
     if (!this.token) {
       throw new ApiError(401, 'Unauthorized')
@@ -533,7 +555,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     }
 
     const sessionToken = newId()
-    this.sessions.push({ managementToken: sessionToken, userId: user.id })
+    this.addSession(sessionToken, user.id)
 
     this.setRememberMeCookie(user.id, Boolean(body.remember_me))
 
@@ -570,7 +592,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     }
 
     const sessionToken = newId()
-    this.sessions.push({ managementToken: sessionToken, userId: user.id })
+    this.addSession(sessionToken, user.id)
 
     this.setRememberMeCookie(user.id, Boolean(body.remember_me))
 
@@ -696,7 +718,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     }
 
     const sessionToken = newId()
-    this.sessions.push({ managementToken: sessionToken, userId: user.id })
+    this.addSession(sessionToken, user.id)
 
     this.setRememberMeCookie(user.id, Boolean(body.remember_me))
 
@@ -745,7 +767,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     )
     const userId = oldSession ? oldSession.userId : cookie.userId
     const newSessionToken = newId()
-    this.sessions.push({ managementToken: newSessionToken, userId })
+    this.addSession(newSessionToken, userId, oldSession)
 
     this.setToken(newSessionToken)
     return { session_management_token: newSessionToken }
@@ -781,7 +803,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     )
 
     const sessionToken = newId()
-    this.sessions.push({ managementToken: sessionToken, userId: user.id })
+    this.addSession(sessionToken, user.id)
 
     this.setRememberMeCookie(user.id, challenge.rememberMe)
 
@@ -857,9 +879,42 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
   async logout(): Promise<MessageResponse> {
     const user = this.requireUser()
     this.setRememberMeCookie(user.id, false)
-    this.sessions = this.sessions.filter((s) => s.managementToken !== this.token)
+    this.endLogins(user.id, (identifier) => identifier === this.currentLogin())
     this.setToken(null)
     return { message: 'Logout successful' }
+  }
+
+  async getSignedInDevices(): Promise<SignedInDevicesResponse> {
+    const user = this.requireUser()
+    const current = this.currentLogin()
+    const logins = new Map(
+      this.sessions.filter((s) => s.userId === user.id).map((s) => [s.loginIdentifier, s]),
+    )
+    const devices = [...logins.values()].reverse().map((session) => ({
+      device_identifier: session.loginIdentifier,
+      device_name: 'Chrome on macOS',
+      ip: '127.0.0.1',
+      login_time: session.loginTime,
+      last_active_time: session.loginTime,
+      is_current: session.loginIdentifier === current,
+    }))
+    return { devices: devices.sort((a, b) => Number(b.is_current) - Number(a.is_current)) }
+  }
+
+  async signOutDevice(deviceIdentifier: string): Promise<MessageResponse> {
+    const user = this.requireUser()
+    if (deviceIdentifier === this.currentLogin()) {
+      throw new ApiError(400, 'Use log out to sign out of this device')
+    }
+    this.endLogins(user.id, (identifier) => identifier === deviceIdentifier)
+    return { message: 'Signed out' }
+  }
+
+  async signOutOtherDevices(): Promise<MessageResponse> {
+    const user = this.requireUser()
+    const current = this.currentLogin()
+    this.endLogins(user.id, (identifier) => identifier !== current)
+    return { message: 'Signed out' }
   }
 
   async verifyIdentity(dateOfBirth: string): Promise<MessageResponse> {

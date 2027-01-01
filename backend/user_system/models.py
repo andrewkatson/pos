@@ -309,18 +309,28 @@ class PositiveOnlySocialUser(AbstractUser):
         return self.username
 
 
-# The session information (no changes needed here)
+# An API session token. login_identifier ties together everything one sign-in on
+# one device owns, which is what the signed-in devices list shows and signs out
+# (issue #699, see user_system.sessions). It and the fields after it are null or
+# blank on sessions from before they existed, until the session is next used.
 class Session(models.Model):
     management_token = models.TextField(null=True)
     management_user = models.ForeignKey(PositiveOnlySocialUser, on_delete=models.CASCADE)
     ip = models.TextField(null=True)
+    login_identifier = models.UUIDField(null=True, blank=True, default=None)
+    user_agent = models.CharField(max_length=512, default='', blank=True)
+    # When the device signed in. A remember-me refresh carries it over.
+    login_time = models.DateTimeField(null=True, blank=True, default=None)
+    last_active_time = models.DateTimeField(null=True, blank=True, default=None)
 
 
-# The login cookie information (no changes needed here)
+# The remember-me credentials of a login.
 class LoginCookie(models.Model):
     series_identifier = models.UUIDField(default=uuid.uuid4, primary_key=True, unique=True, editable=False)
     token = models.TextField(null=True)
     cookie_user = models.ForeignKey(PositiveOnlySocialUser, on_delete=models.CASCADE)
+    # The same value as on the login's sessions (see Session).
+    login_identifier = models.UUIDField(null=True, blank=True, default=None)
 
 
 # A username an account recently gave up by renaming (issue #594). For
@@ -415,6 +425,9 @@ class DeviceToken(models.Model):
     # token) UNIQUE btree index.
     token = models.CharField(max_length=MAX_DEVICE_TOKEN_LENGTH)
     updated_at = models.DateTimeField(auto_now=True)
+    # The login the token was registered under (see Session), so signing that
+    # device out also stops its notifications (issue #699).
+    login_identifier = models.UUIDField(null=True, blank=True, default=None)
 
     class Meta:
         app_label = 'user_system'

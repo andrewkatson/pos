@@ -160,6 +160,23 @@ struct Positive_Only_SocialTests_AuthenticationManager {
         #expect(sut.logoutCallCount == 1)
     }
 
+    @Test mutating func testSessionEndedNotification_LogsOutOnlyThatSession() async throws {
+        sut = AuthenticationManager(shouldAutoLogin: false, keychainHelper: keychain, notificationCenter: notificationCenter)
+        sut.login(with: UserSession(sessionToken: "token", username: "username", userId: "user-id", isIdentityVerified: false))
+
+        // A late answer for a session this one replaced (issue #699).
+        notificationCenter.post(name: .sessionEnded, object: "older-token")
+        try await Task.sleep(for: .seconds(TestConstants.shortTimeout))
+        #expect(sut.isLoggedIn == true)
+        #expect(sut.logoutCallCount == 0)
+
+        notificationCenter.post(name: .sessionEnded, object: "token")
+        try await Task.sleep(for: .seconds(TestConstants.shortTimeout))
+        #expect(sut.isLoggedIn == false)
+        #expect(sut.session == nil)
+        #expect(sut.logoutCallCount == 1)
+    }
+
     // MARK: - Privacy policy re-accept (issue #620)
 
     /// A stub backend with no simulated latency, and a signed-up account on it.

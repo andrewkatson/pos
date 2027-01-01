@@ -39,5 +39,12 @@ class PositiveOnlySocialApp : Application() {
                 DependencyProvider.authManager.forceLogout()
             }
         }
+
+        // Signed out from another device (issue #699).
+        APIProvider.onSessionEnded = { token ->
+            CoroutineScope(Dispatchers.IO).launch {
+                DependencyProvider.authManager.onSessionEnded(token)
+            }
+        }
     }
 }

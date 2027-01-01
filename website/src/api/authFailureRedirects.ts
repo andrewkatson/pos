@@ -1,5 +1,5 @@
 import { apiClient } from './client'
-import { clearSession } from './session'
+import { clearSession, getStoredSessionToken } from './session'
 import { isPublicPath } from '../publicPaths'
 
 /**
@@ -14,7 +14,7 @@ export interface LocationLike {
 /**
  * Install the global "this session is no longer usable" handlers.
  *
- * A restored session that turns out to be suspended or unverified is dead: the
+ * A restored session that turns out to be suspended, unverified or ended is dead: the
  * endpoints it would call all refuse it. Dropping it and landing on /login,
  * which explains why, is right nearly everywhere — but not on the pages that
  * are meant to be read signed out. A suspended user opening the support page to
@@ -33,5 +33,19 @@ export function installAuthFailureHandlers(location: LocationLike): void {
     clearSession()
     if (isPublicPath(location.pathname())) return
     location.assign('/login?verify_email=1')
+  })
+
+  // Signed out from another device (issue #699).
+  apiClient.setOnSessionEnded(token => {
+    const stored = getStoredSessionToken()
+    if (stored !== null && stored !== token) {
+      // Another tab has signed in again or refreshed the session since this one
+      // loaded. Leave that one alone and restart with it.
+      location.assign(location.pathname())
+      return
+    }
+    clearSession()
+    if (isPublicPath(location.pathname())) return
+    location.assign('/login?signed_out=1')
   })
 }

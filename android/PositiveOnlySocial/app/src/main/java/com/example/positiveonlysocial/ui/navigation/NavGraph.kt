@@ -334,6 +334,11 @@ fun NavGraph(
             BlockedUsersScreen(navController, api, keychainHelper)
         }
 
+        // Where the account is signed in (issue #699).
+        composable(Screen.SignedInDevices.route) {
+            SignedInDevicesScreen(navController, api, keychainHelper)
+        }
+
         // The push notification toggles (issue #593).
         composable(Screen.NotificationSettings.route) {
             NotificationSettingsScreen(navController, api, keychainHelper)
