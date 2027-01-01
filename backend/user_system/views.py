@@ -65,6 +65,7 @@ from .constants import Patterns, Params, POST_BATCH_SIZE, \
     USERNAME_CHANGE_COOLDOWN_DAYS, USERNAME_HOLD_DAYS, USERNAME_TAKEN, USERNAME_CHANGE_TOO_SOON, \
     EMAIL_IN_USE, EMAIL_CHANGE_TOKEN_HOURS, REAUTHENTICATION_REQUIRED, \
     REMEMBER_ME_COOKIE_NAME, REMEMBER_ME_COOKIE_MAX_AGE_SECONDS
+from .device_identity import get_device_key, get_device_type, is_superseded_by
 from .feed_algorithm import feed_algorithm
 from .google_auth import GoogleTokenError, is_google_sign_in_configured, verify_google_id_token
 from .input_validator import is_valid_pattern
@@ -461,29 +462,13 @@ def api_login_required(view_func):
     return _wrapped_view
 
 
-def _get_device_type(user_agent):
-    user_agent = user_agent.lower()
-
-    if 'android' in user_agent:
-        return 'Android'
-    if 'iphone' in user_agent or 'ipad' in user_agent or 'ipod' in user_agent:
-        return 'iOS'
-    if 'windows' in user_agent:
-        return 'Windows'
-    if 'macintosh' in user_agent or 'mac os x' in user_agent:
-        return 'macOS'
-    if 'linux' in user_agent:
-        return 'Linux'
-
-    return 'Unknown device'
-
-
 def _record_device_and_maybe_notify(user, ip, request=None, notify=True):
-    """Record that a user has logged in from this IP and User-Agent.
+    """Record that a user has logged in from this IP and device.
 
     Registration passes notify=False so the first device is saved without
-    sending a new-login alert. Later logins from a new IP/User-Agent pair
-    trigger the email.
+    sending a new-login alert. Later logins from a new IP/device pair trigger
+    the email. Devices are compared by `get_device_key`, which ignores version
+    numbers, so an update does not make a known device look new.
     """
     if not ip:
         return
@@ -494,30 +479,28 @@ def _record_device_and_maybe_notify(user, ip, request=None, notify=True):
             request.META.get('HTTP_USER_AGENT', '') or ''
         )[:512]
 
-    # Rows created before User-Agent tracking have a blank User-Agent.
-    # Upgrade the legacy row on the first login after deployment without
-    # treating that login as a new device.
-    if user_agent:
-        legacy_device = KnownDevice.objects.filter(
-            user=user,
-            ip=ip,
-            user_agent='',
-        ).first()
+    device_key = get_device_key(user_agent)
+    known_devices = list(KnownDevice.objects.filter(user=user, ip=ip).order_by('pk'))
+    if any(get_device_key(device.user_agent) == device_key for device in known_devices):
+        if user_agent:
+            # Left behind, a blank row would let some other device claim it below.
+            KnownDevice.objects.filter(user=user, ip=ip, user_agent='').delete()
+        return
 
-        if legacy_device is not None:
-            try:
-                with transaction.atomic():
-                    legacy_device.user_agent = user_agent
-                    legacy_device.save(update_fields=['user_agent'])
-            except IntegrityError:
-                # Another request may already have created the same
-                # user/IP/User-Agent record. Remove the old blank row only
-                # if it is still blank.
-                KnownDevice.objects.filter(
-                    pk=legacy_device.pk,
-                    user_agent='',
-                ).delete()
-
+    # Let this login take over a row recorded before we could tell devices
+    # apart, rather than treating it as new.
+    for device in known_devices:
+        if not is_superseded_by(device.user_agent, user_agent):
+            continue
+        row = KnownDevice.objects.filter(pk=device.pk, user_agent=device.user_agent)
+        try:
+            with transaction.atomic():
+                claimed = row.update(user_agent=user_agent)
+        except IntegrityError:
+            # A concurrent login from this same device has just recorded it.
+            row.delete()
+            return
+        if claimed:
             return
 
     _, created = KnownDevice.objects.get_or_create(
@@ -529,7 +512,7 @@ def _record_device_and_maybe_notify(user, ip, request=None, notify=True):
     if not (created and notify):
         return
 
-    device_type = _get_device_type(user_agent)
+    device_type = get_device_type(user_agent)
 
     try:
         send_mail(
@@ -548,6 +531,7 @@ def _record_device_and_maybe_notify(user, ip, request=None, notify=True):
             "Failed to send new-device login email for user_id %s",
             user.id,
         )
+
 
 def _assign_membership_number(user):
     """Give ``user`` the next sequential "I'm #n on the app!" number (issue #198).
