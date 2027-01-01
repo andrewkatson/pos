@@ -267,7 +267,7 @@ the email is sent. Subsequent logins from the same pair are silent.
 - **Older app versions** send their HTTP library's default (`okhttp/…` or
   `… CFNetwork/… Darwin/…`), which the server still recognizes as Android or
   iOS. It can't tell two such phones apart. The first login from the updated
-  app on the same IP takes over that record instead of sending an email.
+  app on the same IP takes over every such record instead of sending an email.
 - **Version numbers are ignored** when comparing, so updating a browser, an app
   or an OS does not make a device look new. Two devices of the same model, or
   two computers with the same browser and OS, on one IP still look the same.

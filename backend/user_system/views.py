@@ -462,6 +462,34 @@ def api_login_required(view_func):
     return _wrapped_view
 
 
+def _remember_device(user, ip, user_agent):
+    """Record this device for `user` unless it is known. Returns whether it was new.
+
+    Call inside a transaction holding the user's row lock: devices that differ
+    only in version numbers are the same one, which no database constraint can
+    say, so nothing else stops two logins at once from both finding it new.
+    """
+    known_devices = KnownDevice.objects.filter(user=user, ip=ip)
+    device_key = get_device_key(user_agent)
+    user_agents = dict(known_devices.order_by('pk').values_list('pk', 'user_agent'))
+    is_new = device_key not in map(get_device_key, user_agents.values())
+
+    if is_new:
+        # Let this login take over what was recorded before we could tell
+        # devices apart, rather than treating it as new. All of it: each row
+        # left behind would let one more device in without an alert.
+        superseded = [pk for pk, known in user_agents.items() if is_superseded_by(known, user_agent)]
+        if superseded:
+            known_devices.filter(pk__in=superseded[1:]).delete()
+            known_devices.filter(pk=superseded[0]).update(user_agent=user_agent)
+            return False
+        KnownDevice.objects.create(user=user, ip=ip, user_agent=user_agent)
+    elif user_agent:
+        # Left behind, a blank row would let some other device take it over.
+        known_devices.filter(user_agent='').delete()
+    return is_new
+
+
 def _record_device_and_maybe_notify(user, ip, request=None, notify=True):
     """Record that a user has logged in from this IP and device.
 
@@ -479,37 +507,13 @@ def _record_device_and_maybe_notify(user, ip, request=None, notify=True):
             request.META.get('HTTP_USER_AGENT', '') or ''
         )[:512]
 
-    device_key = get_device_key(user_agent)
-    known_devices = list(KnownDevice.objects.filter(user=user, ip=ip).order_by('pk'))
-    if any(get_device_key(device.user_agent) == device_key for device in known_devices):
-        if user_agent:
-            # Left behind, a blank row would let some other device claim it below.
-            KnownDevice.objects.filter(user=user, ip=ip, user_agent='').delete()
-        return
+    with transaction.atomic():
+        if get_user_model().objects.select_for_update(no_key=True).filter(pk=user.pk).first() is None:
+            return  # The account was deleted while this login was finishing.
+        is_new = _remember_device(user, ip, user_agent)
 
-    # Let this login take over a row recorded before we could tell devices
-    # apart, rather than treating it as new.
-    for device in known_devices:
-        if not is_superseded_by(device.user_agent, user_agent):
-            continue
-        row = KnownDevice.objects.filter(pk=device.pk, user_agent=device.user_agent)
-        try:
-            with transaction.atomic():
-                claimed = row.update(user_agent=user_agent)
-        except IntegrityError:
-            # A concurrent login from this same device has just recorded it.
-            row.delete()
-            return
-        if claimed:
-            return
-
-    _, created = KnownDevice.objects.get_or_create(
-        user=user,
-        ip=ip,
-        user_agent=user_agent,
-    )
-
-    if not (created and notify):
+    # Outside the transaction, so a slow mail server doesn't hold the lock.
+    if not (is_new and notify):
         return
 
     device_type = get_device_type(user_agent)

@@ -251,6 +251,22 @@ class NewDeviceEmailTests(PositiveOnlySocialTestCase):
         self._login(REGISTRATION_IP, user_agent='Vibes-Android/1.01.07 (Android 14; SM-S911B)')
         self.assertEqual(len(mail.outbox), 1)
 
+    def test_every_version_of_the_old_app_is_claimed_at_once(self):
+        for old_user_agents, new, other in [
+            (['okhttp/4.11.0', 'okhttp/4.12.0', ''],
+             ANDROID_APP_USER_AGENT, 'Vibes-Android/1.01.07 (Android 14; Pixel 8)'),
+            (['App/7 CFNetwork/1490.0 Darwin/23.1.0', OLD_IOS_APP_USER_AGENT],
+             IOS_APP_USER_AGENT, 'Vibes-iOS/1.05.04 (iOS 18.1.0; iPhone17,1)'),
+        ]:
+            with self.subTest(new=new):
+                self._set_known_user_agents(*old_user_agents)
+                mail.outbox.clear()
+                self._login(REGISTRATION_IP, user_agent=new)
+                self.assertEqual(len(mail.outbox), 0)
+                self.assertEqual(self._known_user_agents(), [new])
+                self._login(REGISTRATION_IP, user_agent=other)
+                self.assertEqual(len(mail.outbox), 1)
+
     def test_old_app_row_is_not_claimed_by_the_other_platform(self):
         self._set_known_user_agents(OLD_ANDROID_APP_USER_AGENT)
         self._login(REGISTRATION_IP, user_agent=IOS_APP_USER_AGENT)
