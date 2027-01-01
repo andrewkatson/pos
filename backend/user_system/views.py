@@ -73,7 +73,7 @@ from .models import LoginCookie, Session, Post, CommentThread, PositiveOnlySocia
     PostLike, SavedPost, UserBlock, UserBan, UserFollow, KnownDevice, Appeal, TwoFactorChallenge, RecoveryCode, \
     InterestCategory, UserFreeformInterest, DeviceToken, NotificationPreference, FollowRequest, AccountReport, \
     UsernameHold, PostImageReplacement
-from .utils import convert_to_bool, generate_login_cookie_token, generate_series_identifier, \
+from .utils import convert_to_bool, generate_login_cookie_token, \
     get_queryset_batch
 from .cloudfront import sign_compressed_url, sign_original_url
 from .s3 import delete_image, generate_presigned_upload, image_url_to_key, is_source_bucket_url, \
@@ -895,14 +895,7 @@ def _create_authenticated_session(view_name, request, user, ip, remember_me, ext
     else:
         login(request, user)  # Logs into Django's session auth
 
-    login_identifier = uuid.uuid4()
-    new_login_cookie = None
-    if remember_me:
-        new_login_cookie = user.logincookie_set.create(series_identifier=generate_series_identifier(),
-                                                       token=generate_login_cookie_token(),
-                                                       login_identifier=login_identifier)
-
-    new_session = sessions.create_session(user, ip, request, login_identifier)
+    new_session, new_login_cookie = sessions.start_login(user, ip, request, remember_me)
 
     # Alert the user by email if this login is from a device we have not seen
     # for them before. `request` is required: device identity includes the
@@ -1083,15 +1076,7 @@ def register(request):
         )
     except Exception:
         logger.exception("Failed to send welcome email for user: %s",new_user.id)
-    login_identifier = uuid.uuid4()
-    new_login_cookie = None
-    if remember_me:
-        new_login_cookie = new_user.logincookie_set.create(series_identifier=generate_series_identifier(),
-                                                           token=generate_login_cookie_token(),
-                                                           login_identifier=login_identifier)
-        # .create() already saves
-
-    new_session = sessions.create_session(new_user, ip, request, login_identifier)
+    new_session, new_login_cookie = sessions.start_login(new_user, ip, request, remember_me)
 
     # Record the registering device as known so the user's first real login
     # from it is not flagged as new, but don't email them about it.

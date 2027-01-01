@@ -20,7 +20,7 @@ from django.utils import timezone
 from .constants import Fields
 from .device_identity import ANDROID_APP, ANDROID_LIBRARY, IOS_APP, IOS_LIBRARY, get_device_type
 from .models import DeviceToken, LoginCookie, Session
-from .utils import generate_management_token
+from .utils import generate_login_cookie_token, generate_management_token, generate_series_identifier
 
 MAX_USER_AGENT_LENGTH = Session._meta.get_field('user_agent').max_length
 
@@ -80,6 +80,24 @@ def create_session(user, ip, request, login_identifier, **fields):
         'last_active_time': now,
         **fields,
     })
+
+
+def start_login(user, ip, request, remember_me):
+    """The session of a new login, and its remember-me cookie or None.
+
+    Made together under the user's row lock: a sign-out of the other devices
+    must end both or neither, not take the cookie and leave the session."""
+    login_identifier = uuid.uuid4()
+    login_cookie = None
+    with transaction.atomic():
+        lock_user(user)
+        if remember_me:
+            login_cookie = user.logincookie_set.create(
+                series_identifier=generate_series_identifier(),
+                token=generate_login_cookie_token(),
+                login_identifier=login_identifier)
+        session = create_session(user, ip, request, login_identifier)
+    return session, login_cookie
 
 
 def ensure_login_identifier(session, login_identifier=None):

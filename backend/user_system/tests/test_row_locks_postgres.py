@@ -39,6 +39,7 @@ COMMENT_ROW_LOCK = ('FROM "user_system_comment"', 'FOR NO KEY UPDATE')
 USER_ROW_LOCK = ('FROM "user_system_positiveonlysocialuser"', 'FOR NO KEY UPDATE')
 POST_UPDATE = ('UPDATE "user_system_post"',)
 COMMENT_UPDATE = ('UPDATE "user_system_comment"',)
+LOGIN_COOKIE_INSERT = ('INSERT INTO "user_system_logincookie"',)
 
 edited_text = 'positive and edited #sunny'
 
@@ -427,6 +428,18 @@ class RowLockOrderTests(PositiveOnlySocialTransactionTestCase):
 
         self.assertEqual((refreshed.status_code, signed_out.status_code), (200, 200))
         self._assert_login_ended(login, identifier)
+
+    def test_signing_others_out_waits_for_a_login_and_ends_all_of_it(self):
+        # Without the wait it took the new cookie but not the session after it.
+        logged_in, signed_out = self._run_second_while_first_holds_lock(
+            self._remembered_login, LOGIN_COOKIE_INSERT,
+            lambda: Client().post(reverse('sign_out_other_devices'), **self.author_header))
+
+        self.assertEqual(signed_out.status_code, 200)
+        self.assertFalse(LoginCookie.objects.filter(
+            series_identifier=logged_in[Fields.series_identifier]).exists())
+        self.assertFalse(Session.objects.filter(
+            management_token=logged_in[Fields.session_management_token]).exists())
 
     def _request(self, method, view, login, data=None):
         return getattr(Client(), method)(
