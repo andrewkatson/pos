@@ -275,7 +275,10 @@ What identifies the device depends on what the client can tell us:
   `User-Agent`, only with records that have no ID either. Otherwise leaving the
   ID out would be enough to pass for a known phone.
 - **The first login that sends an ID takes over** whatever records the same kind
-  of device left at that IP before, so updating the app doesn't send an email.
+  of device left at that IP before, so updating the app doesn't send an email. This
+  holds even if the ID is already known at another IP (one phone, used in two
+  places before it was updated), and for a record that itself sent an email (a
+  phone that signed in on the old version and was then updated).
 
 `backend/user_system/device_identity.py` interprets the `User-Agent`:
 

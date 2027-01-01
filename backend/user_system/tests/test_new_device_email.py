@@ -1,7 +1,10 @@
 import os
+from importlib import import_module
 from unittest.mock import patch
 
+from django.apps import apps
 from django.core import mail
+from django.db import connection
 from django.urls import reverse
 from .test_constants import false, true
 from .test_parent_case import PositiveOnlySocialTestCase
@@ -345,6 +348,30 @@ class NewDeviceEmailTests(PositiveOnlySocialTestCase):
         self.assertEqual(len(mail.outbox), 0)
         self.assertEqual(self._known_device_ids(), [PHONE_ID])
 
+    def test_known_phone_takes_over_its_old_record_at_another_ip(self):
+        # One phone used at home and at work before the app sent IDs: updating
+        # it must not send an email from each place it was already known.
+        self._set_known_user_agents(ANDROID_APP_USER_AGENT)
+        user = PositiveOnlySocialUser.objects.get(username=self.local_username)
+        KnownDevice.objects.create(user=user, ip=NEW_IP, user_agent=ANDROID_APP_USER_AGENT)
+        for ip in (REGISTRATION_IP, NEW_IP):
+            self._login(ip, user_agent=ANDROID_APP_USER_AGENT, device_id=PHONE_ID)
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertEqual(set(user.known_devices.values_list('ip', 'device_id')),
+                         {(REGISTRATION_IP, PHONE_ID), (NEW_IP, PHONE_ID)})
+
+    def test_phone_that_sent_an_email_before_updating_does_not_send_another(self):
+        self._set_known_user_agents()
+        self._login_from_phone(PHONE_ID)
+        mail.outbox.clear()
+        # A second phone of the same model, first on the old version...
+        self._login_from_phone(None)
+        self.assertEqual(len(mail.outbox), 1)
+        # ...then updated. The user has already been told about it.
+        self._login_from_phone(OTHER_PHONE_ID)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(self._known_device_ids(), [PHONE_ID, OTHER_PHONE_ID])
+
     def test_leaving_out_the_id_does_not_pass_for_a_known_phone(self):
         self._set_known_user_agents()
         self._login_from_phone(PHONE_ID)
@@ -383,3 +410,24 @@ class NewDeviceEmailTests(PositiveOnlySocialTestCase):
             HTTP_USER_AGENT=ANDROID_APP_USER_AGENT)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(mail.outbox), 1)
+
+    # --- migration 0047 ---
+
+    def test_old_code_can_still_insert_after_the_migration(self):
+        """A deploy migrates first and restarts the servers after."""
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO user_system_knowndevice (user_id, ip, user_agent, first_seen) "
+                "SELECT user_id, '192.0.2.1', user_agent, first_seen FROM user_system_knowndevice")
+        self.assertEqual(KnownDevice.objects.get(ip='192.0.2.1').device_id, '')
+
+    def test_rollback_keeps_the_earliest_of_each_old_key(self):
+        self._set_known_user_agents()
+        user = PositiveOnlySocialUser.objects.get(username=self.local_username)
+        first, _, other_ip = [
+            KnownDevice.objects.create(user=user, ip=ip, user_agent=ANDROID_APP_USER_AGENT, device_id=device_id)
+            for ip, device_id in [(NEW_IP, PHONE_ID), (NEW_IP, OTHER_PHONE_ID), (ANOTHER_NEW_IP, PHONE_ID)]
+        ]
+        migration = import_module('user_system.migrations.0047_known_device_install_id')
+        migration.drop_duplicates_without_device_id(apps, None)
+        self.assertCountEqual(user.known_devices.values_list('pk', flat=True), [first.pk, other_ip.pk])
