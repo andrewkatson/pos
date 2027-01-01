@@ -1604,6 +1604,12 @@ def login_user_with_remember_me(request):
         if presented is None:
             logger.warning("Login with remember me failed: Session ended during the request")
             return log_and_return_json("login_user_with_remember_me", {'error': "Original session token is invalid"}, status=400)
+        if matching_login_cookie.login_identifier and presented.login_identifier \
+                and matching_login_cookie.login_identifier != presented.login_identifier:
+            # Moving the cookie to the other login would leave it usable after
+            # the one it came from was signed out (issue #699).
+            logger.warning(f"Login with remember me failed: Session token belongs to another login than series: {series_identifier}")
+            return log_and_return_json("login_user_with_remember_me", {'error': "Original session token is invalid"}, status=400)
         # The new session belongs to the login it refreshes.
         login_identifier = sessions.ensure_login_identifier(presented, matching_login_cookie.login_identifier)
         rotated = LoginCookie.objects.filter(

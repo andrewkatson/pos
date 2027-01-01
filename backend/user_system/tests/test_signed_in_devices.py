@@ -347,6 +347,18 @@ class SignedInDevicesTests(PositiveOnlySocialTestCase):
         self.assertEqual(identifiers, {LoginCookie.objects.get(cookie_user=self.user).login_identifier})
         self.assertNotIn(None, identifiers)
 
+    def test_a_cookie_cannot_be_refreshed_with_another_logins_session(self):
+        # Or it would move to that login and outlive signing out its own.
+        mac = self._login(remember_me=true)
+        phone = self._login(IOS_APP, remember_me=true)
+        mixed = {**phone, Fields.session_management_token: mac[Fields.session_management_token]}
+
+        self.assertEqual(self._refresh(mixed).status_code, 400)
+
+        # Nothing was rotated: each still refreshes with its own session.
+        self.assertEqual(self._refresh(phone, IOS_APP).status_code, 200)
+        self.assertEqual(self._refresh(mac).status_code, 200)
+
     # --- The session registration issues ---
 
     def _registration_session_exists(self, username):
