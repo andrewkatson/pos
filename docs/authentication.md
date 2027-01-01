@@ -230,6 +230,10 @@ from the last visit.
   the same account.
 - **Overlapping requests:** the token is only replaced if it is still the one that
   was checked, so a refresh can't bring back a login that was revoked meanwhile.
+  The website also runs its refresh, sign-in and logout requests one at a time
+  across tabs (`rememberMeCookieLock.ts`), because the browser stores a late
+  response's cookie before the page can reject it. A request waits at most 10
+  seconds for its turn, then goes ahead.
 - **Admin sessions:** the browser sends its API cookies on these requests, which
   includes a Django session from `/admin`. Website logins don't open or replace
   that session, and logging out only ends one that belongs to the same account.

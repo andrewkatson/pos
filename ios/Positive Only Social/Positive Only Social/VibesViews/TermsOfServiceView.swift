@@ -164,6 +164,11 @@ struct PolicyAgreementPrompt: ViewModifier {
             .sheet(item: $openDocument, onDismiss: { isReading = false }) { document in
                 PolicyDocumentView(document: document) { read.insert(document) }
             }
+            // The modifier outlives the prompt, so a cancelled one must not
+            // leave the next one already unlocked.
+            .onChange(of: isPresented) { _, isPresented in
+                if !isPresented { read = [] }
+            }
     }
 }
 
