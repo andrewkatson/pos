@@ -64,31 +64,24 @@ struct Positive_Only_SocialApp: App {
                     HomeView(api: api, keychainHelper: keychainHelper)
                         .environmentObject(authManager) // Make the manager available to all subviews
                         // Ask the backend whether this member has already
-                        // accepted the current privacy policy (issue #620);
-                        // re-runs for every new session.
+                        // accepted the current terms and privacy policy (issue
+                        // #620); re-runs for every new session.
                         .task(id: authManager.session?.sessionToken) {
                             await authManager.checkPrivacyPolicyAcceptance(api: api)
                         }
-                        // Re-accept the privacy policy on opening the app (issue
-                        // #620) unless it is already on record. There is no way
-                        // to dismiss it without choosing: the setter ignores
-                        // SwiftUI's dismissal, and each button clears the flag
-                        // itself.
-                        .alert("Privacy Policy Updated", isPresented: Binding(
-                            get: { authManager.needsPrivacyPolicyAcceptance },
-                            set: { _ in }
-                        )) {
-                            Button("Accept") {
-                                authManager.acceptPrivacyPolicy(recordingWith: api)
-                            }
-                            .accessibilityIdentifier("AcceptPrivacyPolicyButton")
-                            Button("Log Out", role: .cancel) {
-                                declinePrivacyPolicy()
-                            }
-                            .accessibilityIdentifier("DeclinePrivacyPolicyButton")
-                        } message: {
-                            Text(GVOAppConstants.privacyPolicyUpdatedIntro + "\n\n" + GVOAppConstants.privacyPolicyText)
-                        }
+                        // Re-accept the terms and privacy policy on opening the
+                        // app (issues #620/#632), unless the current version is
+                        // on record. Applied inside the signed-in branch so its
+                        // state lives and dies with the session.
+                        .modifier(PolicyAgreementPrompt(
+                            title: GVOAppConstants.policiesUpdatedTitle,
+                            message: GVOAppConstants.policiesUpdatedIntro,
+                            agreeLabel: "Accept",
+                            declineLabel: "Log Out",
+                            isPresented: authManager.needsPrivacyPolicyAcceptance,
+                            onAgree: { authManager.acceptPrivacyPolicy(recordingWith: api) },
+                            onDecline: { declinePolicies() }
+                        ))
                 } else {
                     WelcomeView(api: api, keychainHelper: keychainHelper)
                         .environmentObject(authManager)
@@ -114,10 +107,10 @@ struct Positive_Only_SocialApp: App {
         }
     }
 
-    /// Declining the privacy policy signs the user out (issue #620). The local
+    /// Declining the updated policies signs the user out (issue #620). The local
     /// session goes first so the alert closes at once; telling the backend is
     /// best-effort, the same as Settings' logout.
-    private func declinePrivacyPolicy() {
+    private func declinePolicies() {
         let sessionToken = authManager.session?.sessionToken
         authManager.logout()
         guard let sessionToken else { return }

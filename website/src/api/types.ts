@@ -27,9 +27,6 @@ export interface AuthResponse {
   /** UUID string matching PositiveOnlySocialUser.id (UUIDField on the backend). */
   user_id: string
   username?: string
-  // Only present when remember_me was requested.
-  series_identifier?: string
-  login_cookie_token?: string
   /**
    * Sequential join number (#198). Present on the /register/ response so the
    * client can greet a new member with "You're member #n!". Null in the rare
@@ -127,15 +124,17 @@ export interface DisableTotpResponse {
   totp_enabled: boolean
 }
 
+/** The remember-me credentials travel in an HttpOnly cookie (issue #268). */
 export interface LoginWithRememberMeRequest {
   session_management_token: string
-  series_identifier: string
-  login_cookie_token: string
+  /** Only sent once, to move credentials an older version of the site kept in
+   * localStorage into the cookie. */
+  series_identifier?: string
+  login_cookie_token?: string
 }
 
 export interface LoginWithRememberMeResponse {
   session_management_token: string
-  login_cookie_token: string
 }
 
 export interface MessageResponse {
@@ -259,7 +258,7 @@ export interface RequestEmailChangeResponse {
   message: string
 }
 
-/** `POST /policies/accept/`: the user accepted the privacy policy re-accept prompt. */
+/** `POST /policies/accept/`: the user accepted the terms and privacy policy re-accept prompt. */
 export interface AcceptPoliciesRequest {
   /** The version (POLICY_VERSION) of the policies the user was shown. */
   policy_version: string

@@ -631,14 +631,14 @@ test('deleting your own post removes it without reloading the feed', async () =>
   mockGetFollowed.mockResolvedValue([])
   renderTab()
 
-  await userEvent.click(await screen.findByRole('button', { name: 'Options for post by me' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Options for your post' }))
   // The menu row, then the confirmation modal's button.
   await userEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
   await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
 
   await waitFor(() => expect(mockDeletePost).toHaveBeenCalledWith('p1'))
   await waitFor(() =>
-    expect(screen.queryByRole('button', { name: 'Open post by me' })).not.toBeInTheDocument(),
+    expect(screen.queryByRole('button', { name: 'Open your post' })).not.toBeInTheDocument(),
   )
   expect(mockGetFeed).toHaveBeenCalledTimes(1)
 })
@@ -650,14 +650,14 @@ test('turning off commenting from the feed menu closes the menu (#492)', async (
   mockGetFollowed.mockResolvedValue([])
   renderTab()
 
-  await userEvent.click(await screen.findByRole('button', { name: 'Options for post by me' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Options for your post' }))
   await userEvent.click(screen.getByRole('menuitem', { name: 'Turn off commenting' }))
 
   await waitFor(() => expect(mockLockComments).toHaveBeenCalledWith('p1'))
   expect(screen.queryByRole('menu')).not.toBeInTheDocument()
 
   // Reopening offers the opposite action.
-  await userEvent.click(screen.getByRole('button', { name: 'Options for post by me' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Options for your post' }))
   expect(screen.getByRole('menuitem', { name: 'Turn on commenting' })).toBeInTheDocument()
 })
 
@@ -675,7 +675,7 @@ test('changing the audience from the feed menu updates the badge in place (#650)
   mockSetPostAudience.mockReset().mockResolvedValue({ audience: 'family' })
   renderTab()
 
-  await userEvent.click(await screen.findByRole('button', { name: 'Options for post by me' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Options for your post' }))
   await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
   const picker = screen.getByLabelText('Who can see this?')
   expect(picker).toHaveValue('friends')
@@ -698,7 +698,7 @@ test('a saved audience outlasts a refresh sent before it, but not one sent after
   let finishStaleRefresh: (rows: (typeof row)[]) => void = () => {}
   mockGetFeed.mockReturnValueOnce(new Promise(resolve => (finishStaleRefresh = resolve)))
   await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Options for post by me' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Options for your post' }))
   await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
   await userEvent.selectOptions(screen.getByLabelText('Who can see this?'), 'family')
   await userEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -722,7 +722,7 @@ test('a failed audience change keeps the old badge and says so (#650)', async ()
   mockSetPostAudience.mockReset().mockRejectedValue(new Error('No connection'))
   renderTab()
 
-  await userEvent.click(await screen.findByRole('button', { name: 'Options for post by me' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Options for your post' }))
   await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
   await userEvent.selectOptions(screen.getByLabelText('Who can see this?'), 'family')
   await userEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -743,7 +743,7 @@ test('a second audience change waits for the first, and focus returns to the men
     .mockResolvedValueOnce({ audience: 'friends' })
   renderTab()
 
-  const options = await screen.findByRole('button', { name: 'Options for post by me' })
+  const options = await screen.findByRole('button', { name: 'Options for your post' })
   for (const audience of ['family', 'friends']) {
     await userEvent.click(options)
     await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
@@ -780,7 +780,7 @@ test('editing your own caption from the feed menu updates the row in place (#462
   mockGetFollowed.mockResolvedValue([])
   const { container } = renderTab()
 
-  await userEvent.click(await screen.findByRole('button', { name: 'Options for post by me' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Options for your post' }))
   await userEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
   const field = screen.getByLabelText('Caption text')
   expect(field).toHaveValue('mine')
@@ -813,7 +813,7 @@ test('a refreshed row edited elsewhere replaces the locally saved caption (#462)
   mockGetFollowed.mockResolvedValue([])
   const { container } = renderTab()
 
-  await userEvent.click(await screen.findByRole('button', { name: 'Options for post by me' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Options for your post' }))
   await userEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
   const field = screen.getByLabelText('Caption text')
   await userEvent.clear(field)
@@ -845,7 +845,7 @@ test('overlapping caption saves answered newest-first keep the newest (#462)', a
   const { container } = renderTab()
 
   async function saveCaption(text: string) {
-    await userEvent.click(await screen.findByRole('button', { name: 'Options for post by me' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Options for your post' }))
     await userEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
     const field = screen.getByLabelText('Caption text')
     await userEvent.clear(field)
@@ -884,7 +884,7 @@ test("the feed menu offers no Edit on someone else's post or your own pending on
   await userEvent.click(await screen.findByRole('button', { name: 'Options for post by ada' }))
   expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument()
   await userEvent.keyboard('{Escape}')
-  await userEvent.click(screen.getByRole('button', { name: 'Options for post by me' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Options for your post' }))
   expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument()
 })
 
@@ -895,7 +895,7 @@ test('hides the like control on your own post in the feed', async () => {
   mockGetFollowed.mockResolvedValue([])
   renderTab()
 
-  await screen.findByRole('button', { name: 'Open post by me' })
+  await screen.findByRole('button', { name: 'Open your post' })
   expect(screen.queryByRole('button', { name: 'Like post' })).not.toBeInTheDocument()
 })
 
@@ -914,7 +914,7 @@ test('shows who can see your own post on its feed row', async () => {
   mockGetFollowed.mockResolvedValue([])
   renderTab()
 
-  await screen.findByRole('button', { name: 'Open post by me' })
+  await screen.findByRole('button', { name: 'Open your post' })
   // Feed rows have room for the label, not just the icon.
   expect(screen.getByLabelText('Visible to family only')).toHaveTextContent('Family')
 })
@@ -926,7 +926,7 @@ test('labels your own post public when the payload has no audience', async () =>
   mockGetFollowed.mockResolvedValue([])
   renderTab()
 
-  await screen.findByRole('button', { name: 'Open post by me' })
+  await screen.findByRole('button', { name: 'Open your post' })
   expect(screen.getByLabelText('Visible to anyone')).toBeInTheDocument()
 })
 

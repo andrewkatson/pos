@@ -17,10 +17,11 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import path, include
 
-from pos_backend.views import health
+from pos_backend.views import health, robots_txt
 
 urlpatterns = [
     path('admin/', admin.site.urls),
     path("user_index/", include("user_system.urls")),
     path("health/", health, name="health"),
+    path("robots.txt", robots_txt, name="robots_txt"),
 ]

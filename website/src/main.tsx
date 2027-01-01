@@ -2,15 +2,13 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router'
 import App from './App'
-import { SessionSupersededError, apiClient } from './api/client'
+import { apiClient } from './api/client'
 import {
-  clearRememberMeTokens,
   getCurrentUsername,
   getStoredSessionToken,
-  loadRememberMeTokens,
-  saveRememberMeTokens,
   updateStoredUsername,
 } from './api/session'
+import { refreshRememberMeSession } from './api/rememberMe'
 import { registerForPush } from './push/webPush'
 import { installAuthFailureHandlers } from './api/authFailureRedirects'
 import './index.css'
@@ -24,46 +22,6 @@ if (storedToken) {
   apiClient.setToken(storedToken)
 }
 
-// If the user chose "Remember Me", rotate the session + cookie tokens on startup
-// so the login survives across browser restarts (parity with the native clients'
-// WelcomeScreen auto-login). Remember-me tokens only ever accompany a persistent
-// (localStorage) session, so we read the session token straight from localStorage
-// — never from an ephemeral sessionStorage session, which we must not silently
-// upgrade to persistent. Best-effort and non-blocking: on any inconsistency or
-// failure we drop the stale remember-me tokens and fall back to the existing
-// session.
-async function refreshRememberMeSession(): Promise<void> {
-  const tokens = loadRememberMeTokens()
-  if (!tokens) return
-  const rememberedToken = localStorage.getItem('session_token')
-  if (!rememberedToken) {
-    // Tokens with no matching persistent session — stale, so drop them.
-    clearRememberMeTokens()
-    return
-  }
-  try {
-    const result = await apiClient.loginWithRememberMe({
-      session_management_token: rememberedToken,
-      series_identifier: tokens.seriesIdentifier,
-      login_cookie_token: tokens.loginCookieToken,
-    })
-    localStorage.setItem('session_token', result.session_management_token)
-    // The remembered session lives only in localStorage; make sure no stray
-    // ephemeral copies can shadow it.
-    sessionStorage.removeItem('session_token')
-    sessionStorage.removeItem('user_id')
-    sessionStorage.removeItem('username')
-    saveRememberMeTokens({
-      seriesIdentifier: tokens.seriesIdentifier,
-      loginCookieToken: result.login_cookie_token,
-    })
-  } catch (err) {
-    // The user logged out or signed in again while this was in flight: leave
-    // storage to whatever they did rather than writing over it.
-    if (err instanceof SessionSupersededError) return
-    clearRememberMeTokens()
-  }
-}
 // A banned account has its sessions revoked server-side, and an unverified
 // email blocks every authenticated endpoint, so a restored session that hits
 // either is useless: drop it and land on the login page, which explains why.

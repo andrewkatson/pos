@@ -304,6 +304,7 @@ describe('two-factor authentication endpoints', () => {
     expect(JSON.parse((init as RequestInit).body as string)).toEqual({
       challenge_token: 'c'.repeat(64),
       totp_code: '123456',
+      remember_me_cookie: true,
     })
     expect(client.getToken()).toBe('tok')
   })
@@ -453,6 +454,7 @@ describe('google sign-in (issue #10)', () => {
     expect(JSON.parse((init as RequestInit).body as string)).toEqual({
       id_token: 'a.b.c',
       remember_me: true,
+      remember_me_cookie: true,
     })
     expect(client.getToken()).toBe('tok')
     expect('created_account' in response && response.created_account).toBe(true)
@@ -544,12 +546,8 @@ describe('searchUsers batching (#512)', () => {
 })
 
 describe('loginWithRememberMe and a session that changes mid-flight (issue #620)', () => {
-  const refreshBody = {
-    session_management_token: 'old-token',
-    series_identifier: 'series',
-    login_cookie_token: 'cookie',
-  }
-  const refreshed = { session_management_token: 'rotated-token', login_cookie_token: 'new-cookie' }
+  const refreshBody = { session_management_token: 'old-token' }
+  const refreshed = { session_management_token: 'rotated-token' }
 
   /** A fetch whose response is held until `release` is called. */
   function heldFetch() {
@@ -587,8 +585,8 @@ describe('loginWithRememberMe and a session that changes mid-flight (issue #620)
   })
 
   test('a failure after a newer sign-in is reported as superseded, not as a failure', async () => {
-    // The caller clears remember-me tokens on an ordinary failure; doing that
-    // here would wipe the ones the newer remembered sign-in wrote.
+    // The caller forgets the remembered login on an ordinary failure; doing
+    // that here would drop the one the newer sign-in made.
     let reject: () => void = () => {}
     const fetchFn = vi.fn(
       () =>
@@ -625,5 +623,51 @@ describe('loginWithRememberMe and a session that changes mid-flight (issue #620)
 
     await expect(pending).rejects.toBeInstanceOf(SessionSupersededError)
     expect(client.getToken()).toBe('fresh-login-token')
+  })
+})
+
+describe('remember-me cookie (issue #268)', () => {
+  const session = { session_management_token: 'tok', user_id: 'u1' }
+
+  test.each([
+    ['login', (c: ApiClient) => c.login({ username_or_email: 'ada', password: 'pw' })],
+    ['loginWithGoogle', (c: ApiClient) => c.loginWithGoogle({ id_token: 'a.b.c' })],
+    [
+      'loginWithTwoFactor',
+      (c: ApiClient) => c.loginWithTwoFactor({ challenge_token: 'ch', totp_code: '123456' }),
+    ],
+    [
+      'loginWithRememberMe',
+      (c: ApiClient) => c.loginWithRememberMe({ session_management_token: 'old' }),
+    ],
+  ])('%s asks for the cookie and lets the browser store it', async (_name, call) => {
+    const fetchFn = vi.fn().mockResolvedValue(jsonResponse(200, session))
+    await call(new ApiClient({ fetchFn }))
+
+    const init = fetchFn.mock.calls[0][1] as RequestInit
+    expect(init.credentials).toBe('include')
+    expect(JSON.parse(init.body as string)).toMatchObject({ remember_me_cookie: true })
+  })
+
+  test('logout sends the cookie so the backend can revoke it', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(jsonResponse(200, { message: 'ok' }))
+    await new ApiClient({ token: 'tok', fetchFn }).logout()
+
+    expect((fetchFn.mock.calls[0][1] as RequestInit).credentials).toBe('include')
+  })
+
+  test('passes its signal on, so a stalled refresh can be cancelled', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(jsonResponse(200, session))
+    const { signal } = new AbortController()
+    await new ApiClient({ fetchFn }).loginWithRememberMe({ session_management_token: 'old' }, signal)
+
+    expect((fetchFn.mock.calls[0][1] as RequestInit).signal).toBe(signal)
+  })
+
+  test('other requests send no cookies', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(jsonResponse(200, {}))
+    await new ApiClient({ token: 'tok', fetchFn }).getCurrentUser()
+
+    expect((fetchFn.mock.calls[0][1] as RequestInit).credentials).toBeUndefined()
   })
 })

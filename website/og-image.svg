@@ -1,0 +1,19 @@
+<!--
+  Source for public/og-image.png, the picture a texted link shows when it has no
+  photo of its own (issue #590). Link previews don't render SVG, so the PNG is
+  checked in. After editing, regenerate it from website/:
+    rsvg-convert -w 1200 -h 630 og-image.svg -o public/og-image.png
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#5BA4DC"/>
+  <g transform="translate(600 225)" fill="none" stroke="#FFFFFF" stroke-width="13">
+    <circle r="150"/>
+    <ellipse cx="-54" cy="-36" rx="18" ry="32" fill="#FFFFFF" stroke="none"/>
+    <ellipse cx="54" cy="-36" rx="18" ry="32" fill="#FFFFFF" stroke="none"/>
+    <path d="M-72 36 Q0 104 72 36" stroke-linecap="round"/>
+  </g>
+  <g fill="#FFFFFF" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" text-anchor="middle">
+    <text x="600" y="495" font-size="104" font-weight="700">Vibes</text>
+    <text x="600" y="560" font-size="38">The positivity-only social network</text>
+  </g>
+</svg>

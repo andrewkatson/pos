@@ -15,7 +15,7 @@ final class AuthenticationManager: ObservableObject {
     // This is the new source of truth for the session data
     @Published var session: UserSession?
 
-    /// Whether the signed-in user still has to accept the privacy policy before
+    /// Whether the signed-in user still has to accept the policies (terms and privacy) before
     /// using the app (issue #620). Drives the re-accept alert.
     ///
     /// Every launch that restores a session, and every fresh login, starts a

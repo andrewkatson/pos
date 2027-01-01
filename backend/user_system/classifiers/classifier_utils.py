@@ -1,9 +1,11 @@
+import json
 import os
 import re
 import logging
 import base64
 from collections import Counter
 from io import BytesIO
+from pathlib import Path
 from dataclasses import dataclass, field
 import openai as openai_lib
 from .classifier_constants import (
@@ -28,16 +30,14 @@ API_CLAUDE = 'claude'
 API_MISTRAL = 'mistral'
 
 # Priority order: cheapest first, most expensive last, by OpenRouter's
-# per-token price for each tier's default model (see _DEFAULT_MODELS). Re-check
-# this whenever the defaults change. As of December 2026 (issues #618, #636):
-#   gemma   (Gemma 4 26B)           ~$0.07 in / $0.23 out per million tokens
-#   openai  (GPT-6 Luna)            ~$0.10 / $0.50
-#   claude  (Claude Haiku 5.5)      ~$0.10 / $0.50
-#   mistral (Mistral Small 4)       ~$0.15 / $0.60
-# GPT-6 Luna and Haiku 5.5 cost the same, so they keep their old relative order.
+# per-token price for each tier's default model. The prices are recorded beside
+# the model IDs in default_models.json. Re-check this whenever the defaults
+# change (the model bot, tools/update_models.py, warns when its replacement
+# breaks the order). GPT-6 Luna and Haiku 5.5 cost the same, so they keep their
+# old relative order.
 # Until #618 the order was gemma, gemini, openai, claude, back when Claude was
 # by far the priciest tier. Issue #636 replaced the Gemini tier with Mistral
-# (see the ZDR note above _DEFAULT_MODELS); it is still the priciest, so it
+# (see the ZDR note above _DEFAULT_MODELS); it was also the priciest, so it
 # kept the last slot.
 #
 # NOTE: classify_with_thresholds consults at most THREE tiers (it decides by the
@@ -52,6 +52,10 @@ CASCADE_ORDER = (API_GEMMA, API_OPENAI, API_CLAUDE, API_MISTRAL)
 # Default OpenRouter model ID per tier. Override any one of them with the env
 # var OPENROUTER_MODEL_<TIER> (e.g. OPENROUTER_MODEL_GEMMA) to switch models
 # without touching code.
+#
+# The IDs live in default_models.json so that the daily model bot
+# (.github/workflows/update-models.yml, issue #551) can replace one that
+# OpenRouter retires. See docs/post-classification.md.
 #
 # Defaults last refreshed against OpenRouter's model catalog in December 2026
 # (issues #618, #636). Every default is vision-capable, so the same tiers serve both
@@ -78,10 +82,9 @@ CASCADE_ORDER = (API_GEMMA, API_OPENAI, API_CLAUDE, API_MISTRAL)
 # Google Vertex, whose endpoints all require Safety Retention. That is why the
 # old `gemini` tier was replaced with Mistral Small 4 (served by Mistral itself).
 _DEFAULT_MODELS = {
-    API_GEMMA:   'google/gemma-4-26b-a4b-it',
-    API_OPENAI:  'openai/gpt-6-luna',
-    API_CLAUDE:  'anthropic/claude-haiku-5.5',
-    API_MISTRAL: 'mistralai/mistral-small-2603',
+    tier: entry['model']
+    for tier, entry in json.loads(
+        Path(__file__).with_name('default_models.json').read_text(encoding='utf-8')).items()
 }
 
 # OpenRouter-specific request fields sent (as extra_body) on every call, text

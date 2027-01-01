@@ -1,0 +1,79 @@
+name: Update Models
+
+# Proposes a replacement when OpenRouter retires a classifier model (issue #551).
+# See "Keeping the models current" in docs/post-classification.md.
+
+on:
+  schedule:
+    - cron: '23 14 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Show the plan without opening PRs or issues
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-models
+
+jobs:
+  update:
+    name: Check OpenRouter models
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ./backend
+    env:
+      PLAN: ${{ github.workspace }}/plan.json
+      HAS_APP: ${{ secrets.MODEL_BOT_CLIENT_ID != '' && secrets.MODEL_BOT_PRIVATE_KEY != '' }}
+      HAS_OPENROUTER_KEY: ${{ secrets.OPENROUTER_API_KEY != '' }}
+
+    steps:
+    # Schedules run from main, but PRs target dev, so check the models on dev.
+    - uses: actions/checkout@v4
+      with:
+        ref: dev
+        persist-credentials: false
+
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.14"
+
+    - name: Warn if the bot is not set up
+      if: env.HAS_APP != 'true'
+      run: echo "::warning::MODEL_BOT_CLIENT_ID / MODEL_BOT_PRIVATE_KEY are not set, so the bot cannot open PRs. See docs/post-classification.md."
+
+    - name: Compare our models with OpenRouter
+      id: plan
+      run: python -m tools.update_models plan "$PLAN"
+
+    - name: Install what the classifiers need
+      if: steps.plan.outputs.replacements > 0 && env.HAS_OPENROUTER_KEY == 'true'
+      run: pip install openai Pillow
+
+    - name: Try the replacements
+      if: steps.plan.outputs.replacements > 0 && env.HAS_OPENROUTER_KEY == 'true'
+      env:
+        OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      run: python -m tools.update_models probe "$PLAN"
+
+    - name: Get a token for the bot
+      id: token
+      if: steps.plan.outputs.actions > 0 && !inputs.dry_run
+      uses: actions/create-github-app-token@v3
+      with:
+        client-id: ${{ secrets.MODEL_BOT_CLIENT_ID }}
+        private-key: ${{ secrets.MODEL_BOT_PRIVATE_KEY }}
+        permission-contents: write
+        permission-pull-requests: write
+        permission-issues: write
+
+    - name: Open PRs and issues
+      if: steps.plan.outputs.actions > 0 && !inputs.dry_run
+      env:
+        GH_TOKEN: ${{ steps.token.outputs.token }}
+      run: python -m tools.update_models publish "$PLAN"

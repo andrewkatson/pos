@@ -9,7 +9,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -87,9 +86,8 @@ class GoogleSignUpConsentTest {
 
         // Asking is not a failure: no error dialog alongside it.
         composeTestRule.onNodeWithText("Login Failed").assertDoesNotExist()
-        composeTestRule.onNodeWithText(Constants.PRIVACY_POLICY_TEXT).assertExists()
 
-        composeTestRule.onNodeWithTag("GoogleConsentCancelButton").performClick()
+        composeTestRule.onNodeWithTag("DeclinePoliciesButton").performClick()
 
         composeTestRule.onNodeWithText(Constants.GOOGLE_SIGN_UP_CONSENT_TITLE).assertDoesNotExist()
         composeTestRule.onNodeWithText(homeMarker).assertDoesNotExist()
@@ -103,14 +101,9 @@ class GoogleSignUpConsentTest {
     fun readingTheTermsKeepsTheConsentDialogAndAgreeingSignsIn() {
         tapGoogleAndWaitForConsent()
 
-        // Below the full privacy policy in a scrolling column, so it can be
-        // off screen on a short phone.
-        composeTestRule.onNodeWithTag("GoogleConsentTermsButton").performScrollTo().performClick()
-        composeTestRule.onNodeWithText("Terms of Service").assertExists()
-        composeTestRule.onNodeWithText("Ok").performClick()
-
-        // Still there once the terms close: the held token wasn't discarded.
-        composeTestRule.onNodeWithTag("GoogleConsentAgreeButton").assertExists().performClick()
+        // Still there once each text closes: the held token wasn't discarded.
+        composeTestRule.readBothPolicies()
+        composeTestRule.onNodeWithTag("AgreePoliciesButton").performClick()
 
         composeTestRule.waitUntil(timeoutMillis = 5_000) {
             composeTestRule.onAllNodesWithText(homeMarker).fetchSemanticsNodes().isNotEmpty()

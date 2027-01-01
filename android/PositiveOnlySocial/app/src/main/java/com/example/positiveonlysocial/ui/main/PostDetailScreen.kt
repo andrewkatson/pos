@@ -219,8 +219,12 @@ fun PostDetailScreen(
         }
 
         threadToReplyTo?.let { thread ->
+            // The viewer's own comment is "your comment", never their username
+            // (issue #682).
+            val rootAuthor = thread.comments.firstOrNull()?.authorUsername
             CommentComposerDialog(
-                title = "Reply to ${thread.comments.firstOrNull()?.authorUsername ?: "Comment"}",
+                title = if (rootAuthor != null && rootAuthor == currentUsername) "Reply to your comment"
+                    else "Reply to ${rootAuthor ?: "Comment"}",
                 onDismiss = { viewModel.setThreadToReplyTo(null) },
                 onSubmit = { text, formatting, audience -> viewModel.replyToCommentThread(thread, text, formatting, audience) }
             )
@@ -839,7 +843,8 @@ fun CommentRow(
                     ) {
                         Icon(
                             Icons.Default.MoreHoriz,
-                            contentDescription = "Options for comment by ${comment.authorUsername}",
+                            contentDescription = if (isOwn) "Options for your comment"
+                                else "Options for comment by ${comment.authorUsername}",
                             tint = Color.Gray,
                             modifier = Modifier.size(16.dp)
                         )

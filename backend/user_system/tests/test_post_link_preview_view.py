@@ -112,15 +112,15 @@ class PostLinkPreviewViewTests(PositiveOnlySocialTestCase):
         # The image URL comes off the post, not a placeholder.
         self.assertIn(self.post.image_url.rsplit('/', 1)[-1], image)
 
-    def test_text_only_post_degrades_to_a_summary_card(self):
-        """A text-only post (#307) has no image, so there is no large-image card
-        to render and no empty og:image tag to emit."""
+    def test_text_only_post_uses_the_branded_image(self):
+        """A text-only post (#307) has no image of its own; without a fallback
+        it would show in Messages as a bare box (issue #590)."""
         Post.objects.filter(pk=self.post.pk).update(image_url=None)
 
         html = self._html()
 
-        self.assertEqual(meta_content(html, 'name', 'twitter:card'), 'summary')
-        self.assertIsNone(meta_content(html, 'property', 'og:image'))
+        self.assertEqual(meta_content(html, 'name', 'twitter:card'), 'summary_large_image')
+        self.assertEqual(meta_content(html, 'property', 'og:image'), 'https://smiling.social/og-image.png')
 
     def test_caption_markup_is_escaped(self):
         """A caption is user text; it must not be able to close the meta tag or
@@ -154,13 +154,20 @@ class PostLinkPreviewViewTests(PositiveOnlySocialTestCase):
     # =========================================================================
 
     def _assert_generic_card(self):
-        html = self._html(expected_status=404)
+        # A 200: Messages drops the card entirely on an error status (#590).
+        html = self._html()
 
         self.assertEqual(meta_content(html, 'property', 'og:title'), link_preview.SITE_NAME)
         self.assertEqual(meta_content(html, 'property', 'og:type'), 'website')
-        self.assertIsNone(meta_content(html, 'property', 'og:image'))
-        # Nothing about the post leaks — not even its id.
-        self.assertNotIn(str(self.post_identifier), html)
+        # The branded image, never the post's own.
+        self.assertEqual(meta_content(html, 'property', 'og:image'), 'https://smiling.social/og-image.png')
+        self.assertEqual(meta_content(html, 'name', 'robots'), 'noindex')
+        # The card still points at the link that was shared, not the home page.
+        self.assertEqual(meta_content(html, 'property', 'og:url'),
+                         f'https://smiling.social/post/{self.post_identifier}')
+        # Nothing about the post leaks.
+        self.assertNotIn(self.author['username'], html)
+        self.assertNotIn(self.post.caption, html)
 
     def test_hidden_post_gets_the_generic_card(self):
         Post.objects.filter(pk=self.post.pk).update(
@@ -183,18 +190,22 @@ class PostLinkPreviewViewTests(PositiveOnlySocialTestCase):
 
         response = self.client.get(url)
 
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 200)
         self.assertIn('no longer available', response.content.decode('utf-8'))
 
     def test_hidden_and_missing_posts_are_indistinguishable(self):
         """A crawler must not be able to tell a moderated post from one that
         never existed."""
+        missing_id = str(uuid.uuid4())
         missing = self.client.get(
-            reverse('get_post_link_preview', kwargs={'post_identifier': str(uuid.uuid4())}))
+            reverse('get_post_link_preview', kwargs={'post_identifier': missing_id}))
 
         Post.objects.filter(pk=self.post.pk).update(
             hidden=True, hidden_reason=HIDDEN_REASON_CLASSIFIER)
         hidden = self.client.get(self.url)
 
         self.assertEqual(missing.status_code, hidden.status_code)
-        self.assertEqual(missing.content, hidden.content)
+        self.assertEqual(missing.headers['Cache-Control'], hidden.headers['Cache-Control'])
+        # Identical but for the id the requester supplied.
+        self.assertEqual(missing.content.decode().replace(missing_id, 'ID'),
+                         hidden.content.decode().replace(str(self.post_identifier), 'ID'))

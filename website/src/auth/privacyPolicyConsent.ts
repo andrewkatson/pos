@@ -1,4 +1,5 @@
-// Whether the signed-in user has accepted the current privacy policy (issue #620).
+// Whether the signed-in user has accepted the current privacy policy and terms of
+// service, which share one version (issues #620/#632).
 //
 // The backend records the version each member last accepted
 // (`policies_accepted_version`, read from GET /me/), so the re-accept prompt only

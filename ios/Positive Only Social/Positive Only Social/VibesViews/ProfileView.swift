@@ -608,7 +608,7 @@ struct ProfileBodyView: View {
                 .padding(.top, 50)
             // Show a message if the user has no posts
         } else if viewModel.userPosts.isEmpty && !viewModel.isLoading {
-            Text("\(viewModel.user.username) hasn't posted anything yet.")
+            Text(viewModel.emptyPostsMessage)
                 .foregroundColor(.gray)
                 .padding(.top, 50)
             // Display the post grid
