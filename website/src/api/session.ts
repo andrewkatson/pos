@@ -16,7 +16,9 @@ import { resetPrivacyPolicyAcceptance } from '../auth/privacyPolicyConsent'
 
 // former_usernames: names this account gave up during the session (issue #594),
 // one "name<TAB>held-until epoch ms" per line. See useOwnUsernames.
-const SESSION_KEYS = ['session_token', 'user_id', 'username', 'former_usernames'] as const
+// sign_in_id: marks one sign-in. Refreshing a remembered login replaces the token
+// but not this, so the two can be told apart.
+const SESSION_KEYS = ['session_token', 'user_id', 'username', 'former_usernames', 'sign_in_id'] as const
 
 function readSessionValue(key: string): string | null {
   return localStorage.getItem(key) ?? sessionStorage.getItem(key)
@@ -36,6 +38,7 @@ export function persistSession(
   const other = rememberMe ? sessionStorage : localStorage
   store.setItem('session_token', session.session_management_token)
   store.setItem('user_id', session.user_id)
+  store.setItem('sign_in_id', crypto.getRandomValues(new Uint32Array(4)).join('-'))
   // A fresh sign-in starts with no names given up.
   store.removeItem('former_usernames')
   if (session.username) {
@@ -127,14 +130,34 @@ export function clearSession(): void {
   resetPrivacyPolicyAcceptance()
 }
 
+/** The session in use when a request that ends it starts. */
+export interface SessionInUse {
+  /** The token this tab sends. */
+  token: string | null
+  /** The stored sign-in, which another tab may have made or refreshed. */
+  signInId: string | null
+}
+
+export function getSessionInUse(): SessionInUse {
+  return { token: apiClient.getToken(), signInId: readSessionValue('sign_in_id') }
+}
+
 /**
- * Clears the session unless the stored one is not `expected`. Then another tab
- * has signed in, and this one restarts with that session instead. Returns
- * whether it was cleared.
+ * Clears the session after a request that ends it, unless another tab has
+ * signed in again since `before`. Then this tab restarts with that session
+ * instead. Returns whether it was cleared. `error` is what the request failed
+ * with, if it did.
  */
-export function clearSessionUnlessReplaced(expected: string | null): boolean {
+export function clearSessionUnlessReplaced(before: SessionInUse, error?: unknown): boolean {
   const stored = getStoredSessionToken()
-  if (stored !== null && stored !== expected) {
+  // Compares sign-ins, not tokens: each new tab refreshes a remembered login,
+  // which replaces its token. After a 401, though, this tab's login had ended
+  // already, and any other token may belong to a newer one (issue #699).
+  const ended = (error as { status?: number } | undefined)?.status === 401
+  const replaced = ended
+    ? stored !== before.token
+    : readSessionValue('sign_in_id') !== before.signInId
+  if (stored !== null && replaced) {
     window.location.reload()
     return false
   }
@@ -147,17 +170,14 @@ export function clearSessionUnlessReplaced(expected: string | null): boolean {
  * tab's newer session was left in place (see clearSessionUnlessReplaced).
  */
 export async function logOut(): Promise<boolean> {
-  const sent = apiClient.getToken()
-  // The stored token can already differ from this tab's, because each new tab
-  // refreshes a remembered login. Logging out is still meant for that one...
-  let expected = getStoredSessionToken()
+  const before = getSessionInUse()
+  let error: unknown
   try {
     await apiClient.logout()
   } catch (err) {
-    // ...unless this tab's login turns out to have ended before (issue #699).
-    if ((err as { status?: number }).status === 401) expected = sent
+    error = err
   }
-  return clearSessionUnlessReplaced(expected)
+  return clearSessionUnlessReplaced(before, error)
 }
 
 // "Remember Me" credentials live in an HttpOnly cookie the backend sets, so no

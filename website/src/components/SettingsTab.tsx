@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router'
 import { apiClient } from '../api/client'
 import {
   clearSessionUnlessReplaced,
-  getStoredSessionToken,
+  getSessionInUse,
   logOut,
   updateStoredUsername,
 } from '../api/session'
@@ -144,10 +144,10 @@ function SettingsTab({ onStartTutorial }: SettingsTabProps) {
 
   async function handleDelete() {
     close()
-    const session = getStoredSessionToken()
+    const before = getSessionInUse()
     try {
       await apiClient.deleteAccount()
-      if (clearSessionUnlessReplaced(session)) navigate('/')
+      if (clearSessionUnlessReplaced(before)) navigate('/')
     } catch {
       setErrorMessage('Failed to delete account. Please try again.')
     }

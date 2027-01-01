@@ -253,7 +253,10 @@ This needs `CORS_ALLOW_CREDENTIALS` on (the default), and the CloudFront
 distribution in front of the API must forward the `Cookie` and `Origin` request
 headers and `Set-Cookie` responses.
 
-The session token itself is still in localStorage or sessionStorage.
+The session token itself is still in localStorage or sessionStorage. Next to it
+is `sign_in_id`, which marks the sign-in and stays the same when a refresh
+replaces the token. Logging out or deleting the account uses it to clear a login
+another tab has just refreshed, but not a newer sign-in made there.
 
 ## Signed-in devices (issue #699)
 

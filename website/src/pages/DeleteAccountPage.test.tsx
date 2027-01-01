@@ -12,7 +12,6 @@ vi.mock('../api/client', async importOriginal => {
       login: vi.fn(),
       loginWithTwoFactor: vi.fn(),
       deleteAccount: vi.fn(),
-      getToken: vi.fn(),
       setToken: vi.fn(),
     },
   }
@@ -21,10 +20,11 @@ vi.mock('../api/client', async importOriginal => {
 vi.mock('../api/session', () => ({
   getStoredSessionToken: vi.fn(),
   clearSessionUnlessReplaced: vi.fn(),
+  getSessionInUse: vi.fn(),
 }))
 
 import { apiClient } from '../api/client'
-import { clearSessionUnlessReplaced, getStoredSessionToken } from '../api/session'
+import { clearSessionUnlessReplaced, getSessionInUse, getStoredSessionToken } from '../api/session'
 
 const mockLogin = vi.mocked(apiClient.login)
 const mockLoginWithTwoFactor = vi.mocked(apiClient.loginWithTwoFactor)
@@ -197,15 +197,17 @@ test('an expired session (401) sends the user back to sign in', async () => {
 
 test("an expired session does not take another tab's newer one with it", async () => {
   mockGetStoredSessionToken.mockReturnValue('newer-token')
-  vi.mocked(apiClient.getToken).mockReturnValue('stale-token')
+  const before = { token: 'stale-token', signInId: 'newer' }
+  vi.mocked(getSessionInUse).mockReturnValue(before)
   // The page is reloading with the newer session.
   mockClearSession.mockReturnValue(false)
   renderPage()
   await userEvent.click(await screen.findByRole('checkbox'))
-  mockDeleteAccount.mockRejectedValueOnce({ status: 401, message: 'Invalid session token' })
+  const error = { status: 401, message: 'Invalid session token' }
+  mockDeleteAccount.mockRejectedValueOnce(error)
   await userEvent.click(screen.getByRole('button', { name: 'Delete my account and data' }))
 
-  expect(mockClearSession).toHaveBeenCalledWith('stale-token')
+  expect(mockClearSession).toHaveBeenCalledWith(before, error)
   expect(screen.queryByLabelText('Username or Email')).not.toBeInTheDocument()
 })
 

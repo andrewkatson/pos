@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { ApiClient, ApiError, SessionSupersededError, apiClient } from './client'
 import { refreshRememberMeSession } from './rememberMe'
+import { getStoredSessionToken, logOut, markRemembered, persistSession } from './session'
 
 const refresh = vi.spyOn(apiClient, 'loginWithRememberMe')
 
@@ -30,6 +31,20 @@ test('rotates a remembered session without handling any credentials', async () =
   expect(refresh).toHaveBeenCalledWith({ session_management_token: 'old' }, expect.any(AbortSignal))
   expect(localStorage.getItem('session_token')).toBe('new')
   expect(localStorage.getItem('remembered')).toBe('1')
+})
+
+test('a refresh that finishes while logging out offline is logged out too', async () => {
+  persistSession({ session_management_token: 'old', user_id: 'user' }, true)
+  markRemembered()
+  const logout = vi.spyOn(apiClient, 'logout').mockImplementation(async () => {
+    await refreshRememberMeSession()
+    expect(getStoredSessionToken()).toBe('new')
+    throw new ApiError(0, 'offline')
+  })
+
+  expect(await logOut()).toBe(true)
+  expect(getStoredSessionToken()).toBeNull()
+  logout.mockRestore()
 })
 
 test('moves tokens left by an older version of the site out of localStorage', async () => {
