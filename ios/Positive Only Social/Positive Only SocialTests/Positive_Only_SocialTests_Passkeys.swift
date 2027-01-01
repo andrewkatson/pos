@@ -68,6 +68,30 @@ struct Positive_Only_SocialTests_Passkeys {
         return try JSONDecoder().decode(ConfirmTotpFields.self, from: data).recoveryCodes
     }
 
+    /// A passkey the password has approved, ready to be added.
+    private func newCredential(_ token: String) async throws -> PasskeyCredential {
+        let options = try await JSONDecoder().decode(
+            PasskeyOptionsFields<PasskeyCreationOptions>.self,
+            from: api.startAddingPasskey(
+                sessionManagementToken: token, password: Self.password, idToken: nil, totpCode: nil, recoveryCode: nil))
+        return try await provider.create(options.publicKey)
+    }
+
+    private func expectRefused(_ credential: PasskeyCredential, _ token: String) async {
+        await #expect(throws: APIError.self) {
+            try await api.finishAddingPasskey(sessionManagementToken: token, credential: credential, name: "")
+        }
+    }
+
+    private func resetPassword() async throws {
+        _ = try await api.requestPasswordReset(usernameOrEmail: "passkeyuser")
+        _ = try await api.verifyPasswordReset(
+            usernameOrEmail: "passkeyuser", verificationToken: "stub_verification_token_passkeyuser")
+        _ = try await api.resetPassword(
+            username: "passkeyuser", email: "passkeyuser@test.com", newPassword: "Another1-",
+            resetToken: "stub_reset_token_passkeyuser")
+    }
+
     private func signInWithPasskey() async throws -> SessionFields {
         let options = try await JSONDecoder().decode(
             PasskeyOptionsFields<PasskeyRequestOptions>.self, from: api.getPasskeyLoginOptions())
@@ -163,13 +187,39 @@ struct Positive_Only_SocialTests_Passkeys {
         let sut = await makeSUT()
         #expect(await sut.add(name: "", proof: .password(Self.password), code: "", isRecoveryCode: false))
 
-        _ = try await api.requestPasswordReset(usernameOrEmail: "passkeyuser")
-        _ = try await api.verifyPasswordReset(
-            usernameOrEmail: "passkeyuser", verificationToken: "stub_verification_token_passkeyuser")
-        _ = try await api.resetPassword(
-            username: "passkeyuser", email: "passkeyuser@test.com", newPassword: "Another1-",
-            resetToken: "stub_reset_token_passkeyuser")
+        try await resetPassword()
         await #expect(throws: APIError.self) { try await signInWithPasskey() }
+    }
+
+    @Test func testResettingThePasswordCancelsAPasskeyBeingAdded() async throws {
+        let token = try await signUp()
+        let pending = try await newCredential(token)
+        try await resetPassword()
+        await expectRefused(pending, token)
+    }
+
+    @Test func testChangingThePasswordCancelsAPasskeyBeingAddedButKeepsFinishedOnes() async throws {
+        let token = try await signUp()
+        let finished = try await newCredential(token)
+        _ = try await api.finishAddingPasskey(sessionManagementToken: token, credential: finished, name: "")
+        let pending = try await newCredential(token)
+        _ = try await api.changePassword(sessionManagementToken: token, currentPassword: Self.password, newPassword: "Another1-")
+        await expectRefused(pending, token)
+        let sut = await makeSUT()
+        #expect(sut.passkeys.count == 1)
+    }
+
+    @Test func testSamePasskeyCannotBeAddedTwice() async throws {
+        let token = try await signUp()
+        let first = try await newCredential(token)
+        _ = try await api.finishAddingPasskey(sessionManagementToken: token, credential: first, name: "First")
+        let clientData = try #require(try await newCredential(token).response["clientDataJSON"].flatMap(Base64URL.decode))
+        let again = PasskeyCredential(
+            credentialID: try #require(Base64URL.decode(first.id)), response: ["clientDataJSON": clientData])
+        #expect(again.id == first.id)
+        await expectRefused(again, token)
+        let sut = await makeSUT()
+        #expect(sut.passkeys.map(\.name) == ["First"])
     }
 
     @Test func testUsedPasskeyAnswerCannotBeReplayed() async throws {

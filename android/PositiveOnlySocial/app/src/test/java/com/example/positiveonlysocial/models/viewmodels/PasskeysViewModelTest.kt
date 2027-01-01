@@ -9,13 +9,16 @@ import com.example.positiveonlysocial.data.auth.PasskeyFailure
 import com.example.positiveonlysocial.data.auth.StubbedGoogleSignIn
 import com.example.positiveonlysocial.data.auth.StubbedPasskeyProvider
 import com.example.positiveonlysocial.data.model.AuthResponse
+import com.example.positiveonlysocial.data.model.ChangePasswordRequest
 import com.example.positiveonlysocial.data.model.ConfirmTotpRequest
+import com.example.positiveonlysocial.data.model.FinishAddingPasskeyRequest
 import com.example.positiveonlysocial.data.model.GoogleLoginRequest
 import com.example.positiveonlysocial.data.model.Passkey
 import com.example.positiveonlysocial.data.model.PasskeyLoginRequest
 import com.example.positiveonlysocial.data.model.PasswordResetSubmitRequest
 import com.example.positiveonlysocial.data.model.RegisterRequest
 import com.example.positiveonlysocial.data.model.ResetRequest
+import com.example.positiveonlysocial.data.model.StartAddingPasskeyRequest
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.model.VerificationRequest
 import com.example.positiveonlysocial.ui.main.passkeyDetails
@@ -77,6 +80,16 @@ class PasskeysViewModelTest {
         sheetsShown++
         nextFailure?.let { nextFailure = null; throw it }
         device.create(context, options)
+    }
+
+    /** A passkey the password has approved, ready to be added. */
+    private suspend fun newCredential(token: String): JsonObject =
+        device.create(context, api.startAddingPasskey(token, StartAddingPasskeyRequest(PASSWORD)).body()!!.publicKey)
+
+    private suspend fun resetPassword() {
+        api.requestReset(ResetRequest(USERNAME))
+        val reset = api.verifyReset(VerificationRequest(USERNAME, "stub_verification_token_$USERNAME")).body()!!
+        assertTrue(api.resetPassword(PasswordResetSubmitRequest(USERNAME, EMAIL, "Another1-", reset.resetToken!!)).isSuccessful)
     }
 
     private suspend fun signIn(rememberMe: Boolean = false): Response<AuthResponse> {
@@ -184,10 +197,36 @@ class PasskeysViewModelTest {
     fun `resetting the password removes passkeys`() = runTest {
         signUp()
         loadedViewModel().add()
-        api.requestReset(ResetRequest(USERNAME))
-        val reset = api.verifyReset(VerificationRequest(USERNAME, "stub_verification_token_$USERNAME")).body()!!
-        assertTrue(api.resetPassword(PasswordResetSubmitRequest(USERNAME, EMAIL, "Another1-", reset.resetToken!!)).isSuccessful)
+        resetPassword()
         assertEquals(400, signIn().code())
+    }
+
+    @Test
+    fun `resetting the password cancels a passkey being added`() = runTest {
+        val token = signUp()
+        val pending = newCredential(token)
+        resetPassword()
+        assertEquals(400, api.finishAddingPasskey(token, FinishAddingPasskeyRequest(pending, "")).code())
+    }
+
+    @Test
+    fun `changing the password cancels a passkey being added but keeps finished ones`() = runTest {
+        val token = signUp()
+        loadedViewModel().add()
+        val pending = newCredential(token)
+        assertTrue(api.changePassword(token, ChangePasswordRequest(PASSWORD, "Another1-")).isSuccessful)
+        assertEquals(400, api.finishAddingPasskey(token, FinishAddingPasskeyRequest(pending, "")).code())
+        assertEquals(1, api.getPasskeys(token).body()!!.passkeys.size)
+    }
+
+    @Test
+    fun `the same passkey cannot be added twice`() = runTest {
+        val token = signUp()
+        val first = newCredential(token)
+        assertTrue(api.finishAddingPasskey(token, FinishAddingPasskeyRequest(first, "First")).isSuccessful)
+        val again = newCredential(token).apply { add("id", first["id"]) }
+        assertEquals(400, api.finishAddingPasskey(token, FinishAddingPasskeyRequest(again, "Again")).code())
+        assertEquals(listOf("First"), api.getPasskeys(token).body()!!.passkeys.map { it.name })
     }
 
     @Test

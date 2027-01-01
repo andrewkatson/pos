@@ -956,6 +956,11 @@ final class StatefulStubbedAPI: Networking {
         return challenge
     }
 
+    /// A new password cancels any passkey still being added, as on the backend.
+    private func cancelPasskeyChallenges(for userId: UUID) {
+        passkeyChallenges = passkeyChallenges.filter { $0.value != userId }
+    }
+
     private func spendPasskeyChallenge(in credential: PasskeyCredential, for userId: UUID?) throws {
         struct ClientData: Decodable { let challenge: String }
         guard let data = credential.response["clientDataJSON"].flatMap(Base64URL.decode),
@@ -1047,6 +1052,9 @@ final class StatefulStubbedAPI: Networking {
               let userIndex = users.firstIndex(where: { $0.id == user.id })
         else { throw APIError.badServerResponse(statusCode: 401) }
         try spendPasskeyChallenge(in: credential, for: user.id)
+        guard !users.contains(where: { $0.passkeys.contains { $0.credentialId == credential.id } }) else {
+            throw APIError.serverError(statusCode: 400, serverMessage: GVOAppConstants.invalidPasskeyError)
+        }
         let passkey = Passkey(
             passkeyId: UUID().uuidString, name: name.isEmpty ? "Passkey" : name,
             creationTime: ISO8601DateFormatter().string(from: Date()), lastUsedTime: nil)
@@ -1208,6 +1216,7 @@ final class StatefulStubbedAPI: Networking {
         users[userIndex].passwordHash = newPassword
         users[userIndex].resetToken = nil
         users[userIndex].passkeys = []
+        cancelPasskeyChallenges(for: users[userIndex].id)
         return try createEmptySuccessResponse()
     }
 
@@ -1348,6 +1357,7 @@ final class StatefulStubbedAPI: Networking {
             throw APIError.serverError(statusCode: 400, serverMessage: "New password must be different from the current password")
         }
         users[userIndex].passwordHash = newPassword
+        cancelPasskeyChallenges(for: user.id)
         // Mirror the backend: a password change evicts every *other* session and
         // all remember-me cookies, keeping only the caller's current session so
         // they aren't logged out of the device they just used.

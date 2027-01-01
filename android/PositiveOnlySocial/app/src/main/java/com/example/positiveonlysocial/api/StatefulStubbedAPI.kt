@@ -560,6 +560,11 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         }))
     }
 
+    /** A new password cancels any passkey still being added, as on the backend. */
+    private fun cancelPasskeyChallenges(userId: String) {
+        passkeyChallenges.values.removeIf { it == userId }
+    }
+
     private fun spendPasskeyChallenge(credential: JsonObject, userId: String?): Boolean {
         val challenge = try {
             val clientData = credential.getAsJsonObject("response")["clientDataJSON"].asString
@@ -635,12 +640,14 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
     ): Response<AddPasskeyResponse> {
         val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Invalid session")
         if (!spendPasskeyChallenge(request.credential, user.id)) return errorGeneric(400, ApiErrors.INVALID_PASSKEY)
+        val credentialId = request.credential["id"].asString
+        if (users.any { credentialId in it.passkeys }) return errorGeneric(400, ApiErrors.INVALID_PASSKEY)
         val passkey = Passkey(
             passkeyId = UUID.randomUUID().toString(),
             name = request.name.ifBlank { "Passkey" },
             creationTime = System.currentTimeMillis().toString()
         )
-        user.passkeys[request.credential["id"].asString] = passkey
+        user.passkeys[credentialId] = passkey
         return Response.success(AddPasskeyResponse(passkey))
     }
 
@@ -927,6 +934,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             return error(400, "New password must be different from the current password")
         }
         user.passwordHash = request.newPassword
+        cancelPasskeyChallenges(user.id)
         // Evict the account's other sessions (and any remember-me cookies) but
         // keep the current one, so a leaked session can't outlive the change.
         sessions.removeIf { it.userId == user.id && it.managementToken != token }
@@ -967,6 +975,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             user.passwordHash = request.password
             user.resetToken = null
             user.passkeys.clear()
+            cancelPasskeyChallenges(user.id)
             return Response.success(GenericResponse("Password reset successfully", null))
         }
         return error(400, "Invalid reset token or no user with that username or email")

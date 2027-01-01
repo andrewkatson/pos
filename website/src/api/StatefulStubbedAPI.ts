@@ -806,9 +806,17 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
   private passkeyChallenges = new Map<string, string | null>()
 
   private issuePasskeyChallenge(userId: string | null): string {
-    const challenge = newId().replace(/-/g, '')
+    // base64url, as the browser needs: it decodes this and encodes it again.
+    const challenge = btoa(newId()).replace(/=+$/, '')
     this.passkeyChallenges.set(challenge, userId)
     return challenge
+  }
+
+  /** A new password cancels any passkey still being added, as on the backend. */
+  private cancelPasskeyChallenges(userId: string): void {
+    for (const [challenge, owner] of this.passkeyChallenges) {
+      if (owner === userId) this.passkeyChallenges.delete(challenge)
+    }
   }
 
   private spendPasskeyChallenge(clientDataJSON: string, userId: string | null): void {
@@ -1171,6 +1179,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       user.passwordHash = body.password
       user.resetToken = null
       user.passkeys = undefined
+      this.cancelPasskeyChallenges(user.id)
       this.sessions = this.sessions.filter((s) => s.userId !== user.id)
       this.loginCookies = this.loginCookies.filter((c) => c.userId !== user.id)
       return { message: 'Password reset successfully' }
@@ -1192,6 +1201,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       throw new ApiError(400, 'New password must be different from the current password')
     }
     user.passwordHash = body.new_password
+    this.cancelPasskeyChallenges(user.id)
     // Evict other devices but keep the current session (mirrors the backend).
     this.sessions = this.sessions.filter(
       (s) => s.userId !== user.id || s.managementToken === this.token,
