@@ -1,4 +1,5 @@
 import { SessionSupersededError, apiClient } from './client'
+import { withRememberMeCookieLock } from './rememberMeCookieLock'
 import {
   clearRemembered,
   isRemembered,
@@ -18,6 +19,13 @@ import {
  * forget the remembered login and fall back to the existing session.
  */
 export async function refreshRememberMeSession(): Promise<void> {
+  if (!loadLegacyRememberMeTokens() && !isRemembered()) return
+  // Storage is read inside the lock: another tab may rotate the session while
+  // this one waits, and the old token would then be refused.
+  await withRememberMeCookieLock(refreshWhileLocked)
+}
+
+async function refreshWhileLocked(): Promise<void> {
   // Credentials from before issue #268 are sent this once; the backend answers
   // by moving them into the cookie.
   const legacyTokens = loadLegacyRememberMeTokens()
@@ -33,6 +41,8 @@ export async function refreshRememberMeSession(): Promise<void> {
       session_management_token: rememberedToken,
       ...legacyTokens,
     })
+    // Another tab signed in or out meanwhile; its session stands.
+    if (localStorage.getItem('session_token') !== rememberedToken) return
     localStorage.setItem('session_token', result.session_management_token)
     // The remembered session lives only in localStorage; make sure no stray
     // ephemeral copies can shadow it.
@@ -44,6 +54,7 @@ export async function refreshRememberMeSession(): Promise<void> {
     // The user logged out or signed in again while this was in flight: leave
     // storage to whatever they did rather than writing over it.
     if (err instanceof SessionSupersededError) return
+    if (localStorage.getItem('session_token') !== rememberedToken) return
     clearRemembered()
   }
 }
