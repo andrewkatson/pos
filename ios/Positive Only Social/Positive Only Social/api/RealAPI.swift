@@ -36,6 +36,33 @@ enum APIError: Error, LocalizedError {
     }
 }
 
+// MARK: - Device User-Agent
+/// The User-Agent sent with every API request, e.g.
+/// "Vibes-iOS/1.05.04 (iOS 18.1.0; iPhone16,2)".
+///
+/// The backend names the device in new-login emails from it, and uses it to
+/// tell one device from another (backend/user_system/device_identity.py, which
+/// matches on the "Vibes-iOS/" prefix). URLSession's default,
+/// "<app>/<build> CFNetwork/… Darwin/…", says neither.
+enum DeviceUserAgent {
+    static let value: String = {
+        let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        return "Vibes-iOS/\(appVersion ?? "unknown") "
+            + "(iOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion); \(hardwareModel))"
+    }()
+
+    /// The hardware identifier, such as "iPhone16,2". `UIDevice.model` is only
+    /// "iPhone", which would make every iPhone look like the same device.
+    private static var hardwareModel: String {
+        var info = utsname()
+        uname(&info)
+        return withUnsafeBytes(of: &info.machine) { bytes in
+            String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+        }
+    }
+}
+
 // MARK: - Real API Implementation
 /// A concrete class that implements the APIProtocol to make live network requests.
 final class RealAPI: Networking {
@@ -320,6 +347,7 @@ final class RealAPI: Networking {
         request.httpMethod = method.rawValue
         
         // 3. Add Headers
+        request.setValue(DeviceUserAgent.value, forHTTPHeaderField: GVOAppConstants.userAgentHeaderField)
         if let authToken = authToken {
             request.setValue("\(GVOAppConstants.bearer) \(authToken)", forHTTPHeaderField: GVOAppConstants.authHeaderField)
         }

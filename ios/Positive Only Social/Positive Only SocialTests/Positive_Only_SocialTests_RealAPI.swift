@@ -32,9 +32,24 @@ final class CapturingURLProtocol: URLProtocol {
         }
     }
 
+    nonisolated(unsafe) private static var _lastUserAgent: String?
+    static var lastUserAgent: String? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _lastUserAgent
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            _lastUserAgent = newValue
+        }
+    }
+
     override class func canInit(with request: URLRequest) -> Bool {
         guard request.url?.host == interceptedHost else { return false }
         lastRequestURL = request.url
+        lastUserAgent = request.value(forHTTPHeaderField: "User-Agent")
         return true
     }
 
@@ -56,6 +71,22 @@ final class CapturingURLProtocol: URLProtocol {
 /// fetches a batch of threads, so POSTing there 404s (regression for #275).
 @Suite(.serialized)
 struct Positive_Only_SocialTests_RealAPI {
+
+    /// The backend names the device in new-login emails from this header, and
+    /// URLSession's default doesn't identify it (issue #693).
+    @Test func testRequestsIdentifyTheDevice() async throws {
+        CapturingURLProtocol.lastUserAgent = nil
+        URLProtocol.registerClass(CapturingURLProtocol.self)
+        defer { URLProtocol.unregisterClass(CapturingURLProtocol.self) }
+
+        _ = try await RealAPI().getNotificationPreferences(sessionManagementToken: "token")
+
+        let userAgent = try #require(CapturingURLProtocol.lastUserAgent)
+        #expect(userAgent == DeviceUserAgent.value)
+        #expect(
+            userAgent.wholeMatch(of: /Vibes-iOS\/[\w.]+ \(iOS \d+\.\d+\.\d+; [\w,]+\)/) != nil,
+            "Unexpected User-Agent: \(userAgent)")
+    }
 
     @Test func testCommentOnPostUsesSingularCommentPath() async throws {
         // Reset any value left by a prior run so the assertion can't pass on

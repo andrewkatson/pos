@@ -26,6 +26,9 @@ class DescribeDeviceTests(SimpleTestCase):
 
     def test_names(self):
         for user_agent, name in (
+            ('Vibes-iOS/1.05.04 (iOS 18.1.0; iPhone16,2)', 'Vibes for iOS'),
+            ('Vibes-Android/1.01.07 (Android 14; Pixel 7)', 'Vibes for Android'),
+            # App versions from before they named themselves.
             (IOS_APP, 'Vibes for iOS'),
             (ANDROID_APP, 'Vibes for Android'),
             (CHROME_MAC, 'Chrome on macOS'),

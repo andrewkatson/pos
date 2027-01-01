@@ -347,9 +347,29 @@ fun TopFeed(
 
         when (board) {
             TopBoard.POSTS -> TopPostsBoard(navController, api, keychainHelper)
-            TopBoard.PROFILES -> TopProfilesBoard(navController, api, keychainHelper)
+            TopBoard.PROFILES -> {
+                TopBoardNote(
+                    "Public accounts only",
+                    Modifier.padding(top = 8.dp).testTag("TopProfilesNote")
+                )
+                TopProfilesBoard(navController, api, keychainHelper)
+            }
         }
     }
+}
+
+/** The line above a Top board's list saying what it ranks (issue #696). */
+@Composable
+private fun TopBoardNote(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+    )
 }
 
 /** The Posts board of the Top feed (issue #558). */
@@ -401,6 +421,9 @@ private fun TopPostsBoard(
                 )
             }
         }
+
+        // Why a post seen in the other feeds can be missing here (issue #696).
+        TopBoardNote("Public posts from public accounts", Modifier.testTag("TopPostsNote"))
 
         PullToRefreshBox(
             isRefreshing = isRefreshing,

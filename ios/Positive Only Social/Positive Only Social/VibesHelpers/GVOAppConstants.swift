@@ -93,6 +93,7 @@ import Foundation
     static let emptyString = ""
     static let get = "GET"
     static let httpHeaderField = "Content-Type"
+    static let userAgentHeaderField = "User-Agent"
     static let invalidURL = "The URL provided was invalid."
     static let keychainService = "positive-only-social.Positive-Only-Social"
     /// The tab index of the signed-in user's own profile (issue #347). Tapping

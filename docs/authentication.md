@@ -288,9 +288,9 @@ for the current device. The signed-out device finds out on its next request, a 4
 with `Invalid session token`: every client then drops its copy of the session and
 returns to the login or welcome screen, unless it has signed in again meanwhile.
 
-**Names and activity.** The name comes from the User-Agent; the apps send their
-HTTP library's default (CFNetwork on iOS, OkHttp on Android). The time, IP address
-and User-Agent of a session's last use are written at most once every 15 minutes.
+**Names and activity.** The name comes from the User-Agent, read the same way as
+for [new-device login emails](#new-device-login-emails). The time, IP address and
+User-Agent of a session's last use are written at most once every 15 minutes.
 
 **Older sessions.** Sessions from before this existed carry none of this. Each
 becomes a normal row, without a sign-in date, the next time it is used. Those not
@@ -299,12 +299,34 @@ used since are shown together as **Earlier sign-ins**, which signs them all out.
 ## New-device login emails
 
 When a user logs in from a device we have not seen before, they get an email
-alerting them to the login. A "device" is identified by its IP address: the
-first time a user authenticates from a given IP, a `KnownDevice` record (see
-`backend/user_system/models.py`) is created for that user/IP pair and the email
-is sent. Subsequent logins from the same IP are silent.
+alerting them to the login, naming the kind of device (Android, iOS, Windows,
+macOS, ChromeOS or Linux) and its IP address. A "device" is identified by its IP
+address and its `User-Agent`: the first time a user authenticates from a given
+pair, a `KnownDevice` record (see `backend/user_system/models.py`) is created and
+the email is sent. Subsequent logins from the same pair are silent.
 
-The IP recorded at registration is treated as already-known, so a user's first
+`backend/user_system/device_identity.py` interprets the `User-Agent`:
+
+- **The apps describe the device themselves**, as
+  `Vibes-Android/<app version> (Android <version>; <model>)` and
+  `Vibes-iOS/<app version> (iOS <version>; <hardware identifier>)`. The server
+  matches on those prefixes, so changing one means changing both sides.
+- **Older app versions** send their HTTP library's default (`okhttp/…` or
+  `… CFNetwork/… Darwin/…`), which the server still recognizes as Android or
+  iOS. It can't tell two such phones apart. The first login from the updated
+  app on the same IP takes over every such record instead of sending an email.
+- **Version numbers are ignored** when comparing, so updating a browser, an app
+  or an OS does not make a device look new. Two devices of the same model, or
+  two computers with the same browser and OS, on one IP still look the same.
+- **Some browsers misreport the platform.** Safari on an iPad says it is a Mac
+  by default, and Chrome on Android says Linux in "desktop site" mode. The
+  email repeats what they say.
+
+The CloudFront distribution in front of the API must forward the `User-Agent`
+request header. Otherwise every login arrives as `Amazon CloudFront`, and the
+email says "Unknown device".
+
+The device recorded at registration is treated as already-known, so a user's first
 real login from the device they signed up on is not flagged. Both the
 password login and the remember-me login paths perform the check. Sending the
 email is best-effort — a mail failure is logged but never blocks the login.

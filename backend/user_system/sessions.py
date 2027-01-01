@@ -18,6 +18,7 @@ from django.db.models import F, Q
 from django.utils import timezone
 
 from .constants import Fields
+from .device_identity import ANDROID_APP, ANDROID_LIBRARY, IOS_APP, IOS_LIBRARY, get_device_type
 from .models import DeviceToken, LoginCookie, Session
 from .utils import generate_management_token
 
@@ -31,8 +32,6 @@ SESSION_ACTIVITY_INTERVAL = timedelta(minutes=15)
 # used since: nothing says which device those belong to, so they are one entry.
 EARLIER_LOGINS_IDENTIFIER = uuid.UUID(int=0)
 EARLIER_LOGINS_NAME = 'Earlier sign-ins'
-
-UNKNOWN_DEVICE = 'Unknown device'
 
 # Checked in order: most browsers also name the ones they descend from.
 _BROWSERS = [
@@ -51,35 +50,16 @@ def get_user_agent(request):
     return (request.META.get('HTTP_USER_AGENT', '') or '')[:MAX_USER_AGENT_LENGTH]
 
 
-def get_device_type(user_agent):
-    """The operating system a User-Agent names. The apps send their HTTP
-    library's default one: OkHttp on Android, CFNetwork on iOS."""
-    user_agent = user_agent.lower()
-
-    if 'android' in user_agent or 'okhttp' in user_agent:
-        return 'Android'
-    if any(name in user_agent for name in ('iphone', 'ipad', 'ipod', 'cfnetwork')):
-        return 'iOS'
-    if 'windows' in user_agent:
-        return 'Windows'
-    if 'macintosh' in user_agent or 'mac os x' in user_agent:
-        return 'macOS'
-    if 'linux' in user_agent:
-        return 'Linux'
-
-    return UNKNOWN_DEVICE
-
-
 def describe_device(user_agent):
     """A short name for the device, e.g. "Chrome on macOS" or "Vibes for iOS"."""
     device_type = get_device_type(user_agent)
     user_agent = user_agent.lower()
-    if 'okhttp' in user_agent or 'cfnetwork' in user_agent:
+    if any(app in user_agent for app in (ANDROID_APP, ANDROID_LIBRARY, IOS_APP, IOS_LIBRARY)):
         return f'Vibes for {device_type}'
     browser = next((name for marker, name in _BROWSERS if marker in user_agent), None)
     if browser is None:
         return device_type
-    return browser if device_type == UNKNOWN_DEVICE else f'{browser} on {device_type}'
+    return browser if device_type == get_device_type('') else f'{browser} on {device_type}'
 
 
 def lock_user(user):

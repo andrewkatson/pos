@@ -390,11 +390,12 @@ class RecoveryCode(models.Model):
         app_label = 'user_system'
 
 
-# A device (identified by its IP) a user has logged in from. The first time a
-# user logs in from an IP we have not recorded before we email them so they are
-# alerted to the new login. Kept as its own record rather than relying on
-# Session rows because those are deleted on logout/ban, which would make the
-# same device look "new" again.
+# A device a user has logged in from, identified by its IP and its User-Agent.
+# The first time a user logs in from a pair we have not recorded before we email
+# them so they are alerted to the new login. The User-Agent is stored as sent, but
+# compared without version numbers (see device_identity.py). Kept as its own
+# record rather than relying on Session rows because those are deleted on
+# logout/ban, which would make the same device look "new" again.
 class KnownDevice(models.Model):
     user = models.ForeignKey(PositiveOnlySocialUser, related_name='known_devices', on_delete=models.CASCADE)
     ip = models.TextField()

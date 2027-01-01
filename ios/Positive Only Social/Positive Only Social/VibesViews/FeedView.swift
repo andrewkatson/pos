@@ -375,10 +375,22 @@ struct TopFeedView: View {
             case .posts:
                 postsBoard
             case .profiles:
+                boardNote("Public accounts only")
+                    .accessibilityIdentifier("TopProfilesNote")
                 TopProfilesListView(viewModel: profilesViewModel,
                                     currentUsername: postActions.currentUsername)
             }
         }
+    }
+
+    /// The line under a board's pickers saying what it ranks.
+    private func boardNote(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundColor(.secondary)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal)
+            .padding(.top, 8)
     }
 
     private var postsBoard: some View {
@@ -395,6 +407,10 @@ struct TopFeedView: View {
             .padding(.horizontal)
             .padding(.top, 8)
             .accessibilityIdentifier("TopPeriodPicker")
+
+            // Why a post seen in the other feeds can be missing here (issue #696).
+            boardNote("Public posts from public accounts")
+                .accessibilityIdentifier("TopPostsNote")
 
             feedScroll
         }

@@ -1,6 +1,7 @@
 package com.example.positiveonlysocial.api
 
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONObject
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -74,6 +75,16 @@ object APIProvider {
         }
     }
 
+    /** Adds the headers every API request needs. */
+    internal fun prepareRequest(original: Request): Request {
+        val builder = original.newBuilder().header("User-Agent", DeviceUserAgent.value)
+        val authHeader = original.header("Authorization")
+        if (authHeader != null && !authHeader.startsWith("Bearer ")) {
+            builder.header("Authorization", "Bearer $authHeader")
+        }
+        return builder.build()
+    }
+
     private fun createRetrofitService(url: String): PositiveOnlySocialAPI {
         val client = OkHttpClient.Builder()
             // Creating a post waits on server-side AI classification, so the
@@ -84,15 +95,7 @@ object APIProvider {
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
             .addInterceptor { chain ->
-                val original = chain.request()
-                val authHeader = original.header("Authorization")
-                val request = if (authHeader != null && !authHeader.startsWith("Bearer ")) {
-                    original.newBuilder()
-                        .header("Authorization", "Bearer $authHeader")
-                        .build()
-                } else {
-                    original
-                }
+                val request = prepareRequest(chain.request())
                 val response = chain.proceed(request)
                 val sentToken = request.header("Authorization")?.removePrefix("Bearer ")
                 if ((response.code == 401 || response.code == 403) && sentToken != null) {

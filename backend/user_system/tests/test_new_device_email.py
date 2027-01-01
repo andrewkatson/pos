@@ -12,6 +12,11 @@ NEW_IP = '203.0.113.7'
 ANOTHER_NEW_IP = '198.51.100.9'
 IOS_USER_AGENT = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)'
 ANDROID_USER_AGENT = 'Mozilla/5.0 (Linux; Android 14; Pixel 7)'
+# What the apps send, and what versions of them from before issue #693 send.
+ANDROID_APP_USER_AGENT = 'Vibes-Android/1.01.07 (Android 14; Pixel 7)'
+IOS_APP_USER_AGENT = 'Vibes-iOS/1.05.04 (iOS 18.1.0; iPhone16,2)'
+OLD_ANDROID_APP_USER_AGENT = 'okhttp/4.12.0'
+OLD_IOS_APP_USER_AGENT = 'Positive%20Only%20Social/8 CFNetwork/1498.700.2 Darwin/23.6.0'
 
 class NewDeviceEmailTests(PositiveOnlySocialTestCase):
 
@@ -189,3 +194,94 @@ class NewDeviceEmailTests(PositiveOnlySocialTestCase):
         self.assertIn(NEW_IP, mail.outbox[0].body)
         self.assertTrue(
             KnownDevice.objects.filter(user__username=self.local_username, ip=NEW_IP).exists())
+
+    # --- device names and device identity (issue #693) ---
+
+    def _set_known_user_agents(self, *user_agents):
+        """Replace the devices known at the registration IP."""
+        user = PositiveOnlySocialUser.objects.get(username=self.local_username)
+        KnownDevice.objects.filter(user=user).delete()
+        for user_agent in user_agents:
+            KnownDevice.objects.create(user=user, ip=REGISTRATION_IP, user_agent=user_agent)
+
+    def _known_user_agents(self):
+        return sorted(KnownDevice.objects.filter(
+            user__username=self.local_username, ip=REGISTRATION_IP,
+        ).values_list('user_agent', flat=True))
+
+    def test_email_names_the_platform_for_every_app_version(self):
+        for user_agent, name in [
+            (ANDROID_APP_USER_AGENT, 'Android'),
+            (OLD_ANDROID_APP_USER_AGENT, 'Android'),
+            (IOS_APP_USER_AGENT, 'iOS'),
+            (OLD_IOS_APP_USER_AGENT, 'iOS'),
+        ]:
+            with self.subTest(user_agent=user_agent):
+                self._set_known_user_agents()
+                mail.outbox.clear()
+                self._login(NEW_IP, user_agent=user_agent)
+                self.assertEqual(len(mail.outbox), 1)
+                self.assertIn(f'Device type: {name}\n', mail.outbox[0].body)
+
+    def test_app_update_is_not_a_new_device(self):
+        self._set_known_user_agents(ANDROID_APP_USER_AGENT)
+        self._login(REGISTRATION_IP, user_agent='Vibes-Android/2.0 (Android 15; Pixel 7)')
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertEqual(self._known_user_agents(), [ANDROID_APP_USER_AGENT])
+
+    def test_different_phone_model_on_same_ip_sends_email(self):
+        self._set_known_user_agents(ANDROID_APP_USER_AGENT)
+        self._login(REGISTRATION_IP, user_agent='Vibes-Android/1.01.07 (Android 14; Pixel 8)')
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_first_login_after_app_starts_naming_its_device_does_not_email(self):
+        for old, new in [
+            (OLD_ANDROID_APP_USER_AGENT, ANDROID_APP_USER_AGENT),
+            (OLD_IOS_APP_USER_AGENT, IOS_APP_USER_AGENT),
+        ]:
+            with self.subTest(new=new):
+                self._set_known_user_agents(old)
+                self._login(REGISTRATION_IP, user_agent=new)
+                self.assertEqual(len(mail.outbox), 0)
+                self.assertEqual(self._known_user_agents(), [new])
+
+    def test_old_app_row_is_claimed_only_once(self):
+        self._set_known_user_agents(OLD_ANDROID_APP_USER_AGENT)
+        self._login(REGISTRATION_IP, user_agent=ANDROID_APP_USER_AGENT)
+        self._login(REGISTRATION_IP, user_agent='Vibes-Android/1.01.07 (Android 14; SM-S911B)')
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_every_version_of_the_old_app_is_claimed_at_once(self):
+        for old_user_agents, new, other in [
+            (['okhttp/4.11.0', 'okhttp/4.12.0', ''],
+             ANDROID_APP_USER_AGENT, 'Vibes-Android/1.01.07 (Android 14; Pixel 8)'),
+            (['App/7 CFNetwork/1490.0 Darwin/23.1.0', OLD_IOS_APP_USER_AGENT],
+             IOS_APP_USER_AGENT, 'Vibes-iOS/1.05.04 (iOS 18.1.0; iPhone17,1)'),
+        ]:
+            with self.subTest(new=new):
+                self._set_known_user_agents(*old_user_agents)
+                mail.outbox.clear()
+                self._login(REGISTRATION_IP, user_agent=new)
+                self.assertEqual(len(mail.outbox), 0)
+                self.assertEqual(self._known_user_agents(), [new])
+                self._login(REGISTRATION_IP, user_agent=other)
+                self.assertEqual(len(mail.outbox), 1)
+
+    def test_old_app_row_is_not_claimed_by_the_other_platform(self):
+        self._set_known_user_agents(OLD_ANDROID_APP_USER_AGENT)
+        self._login(REGISTRATION_IP, user_agent=IOS_APP_USER_AGENT)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn(OLD_ANDROID_APP_USER_AGENT, self._known_user_agents())
+
+    def test_known_device_leaves_another_phones_old_app_row_alone(self):
+        self._set_known_user_agents(ANDROID_APP_USER_AGENT, OLD_ANDROID_APP_USER_AGENT)
+        self._login(REGISTRATION_IP, user_agent=ANDROID_APP_USER_AGENT)
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertEqual(
+            self._known_user_agents(), [ANDROID_APP_USER_AGENT, OLD_ANDROID_APP_USER_AGENT])
+
+    def test_known_device_clears_a_leftover_blank_row(self):
+        self._set_known_user_agents(ANDROID_APP_USER_AGENT, '')
+        self._login(REGISTRATION_IP, user_agent=ANDROID_APP_USER_AGENT)
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertEqual(self._known_user_agents(), [ANDROID_APP_USER_AGENT])
