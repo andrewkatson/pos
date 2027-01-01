@@ -253,10 +253,32 @@ The session token itself is still in localStorage or sessionStorage.
 
 When a user logs in from a device we have not seen before, they get an email
 alerting them to the login, naming the kind of device (Android, iOS, Windows,
-macOS, ChromeOS or Linux) and its IP address. A "device" is identified by its IP
-address and its `User-Agent`: the first time a user authenticates from a given
-pair, a `KnownDevice` record (see `backend/user_system/models.py`) is created and
-the email is sent. Subsequent logins from the same pair are silent.
+macOS, ChromeOS or Linux) and its IP address. The first time a user authenticates
+from a given device at a given IP address, a `KnownDevice` record (see
+`backend/user_system/models.py`) is created and the email is sent. Subsequent
+logins from the same device and IP are silent.
+
+What identifies the device depends on what the client can tell us:
+
+- **The apps send an install ID**, `device_id`, in the body of every request that
+  signs in or registers: a random UUID the install makes up on first use. It is
+  not a hardware or advertising ID. A known ID is a known device and an unknown
+  one is a new device, whatever the `User-Agent` says, so two phones of the same
+  model are told apart.
+  - Android keeps it in `noBackupFilesDir` and iOS in the keychain as a
+    this-device-only item, so a backup restored onto a second phone doesn't
+    bring the ID along. Uninstalling the Android app or clearing its data
+    discards it, and the next login sends one email. On iOS it can survive
+    deleting the app, as the saved session can.
+  - A missing or malformed ID never blocks a login; it is treated as not sent.
+- **Browsers and older app versions send no ID** and are compared by
+  `User-Agent`, only with records that have no ID either. Otherwise leaving the
+  ID out would be enough to pass for a known phone.
+- **The first login that sends an ID takes over** whatever records the same kind
+  of device left at that IP before, so updating the app doesn't send an email. This
+  holds even if the ID is already known at another IP (one phone, used in two
+  places before it was updated), and for a record that itself sent an email (a
+  phone that signed in on the old version and was then updated).
 
 `backend/user_system/device_identity.py` interprets the `User-Agent`:
 
@@ -269,8 +291,8 @@ the email is sent. Subsequent logins from the same pair are silent.
   iOS. It can't tell two such phones apart. The first login from the updated
   app on the same IP takes over every such record instead of sending an email.
 - **Version numbers are ignored** when comparing, so updating a browser, an app
-  or an OS does not make a device look new. Two devices of the same model, or
-  two computers with the same browser and OS, on one IP still look the same.
+  or an OS does not make a device look new. Two computers with the same browser
+  and OS on one IP still look the same.
 - **Some browsers misreport the platform.** Safari on an iPad says it is a Mac
   by default, and Chrome on Android says Linux in "desktop site" mode. The
   email repeats what they say.

@@ -7,6 +7,7 @@ it here keeps every test about what the *endpoint* does with a set of claims.
 
 from unittest.mock import patch
 
+from django.core import mail
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError
 from django.test import override_settings
@@ -67,6 +68,19 @@ class GoogleLoginTests(PositiveOnlySocialTestCase):
     # =========================================================================
     # Creating an account
     # =========================================================================
+
+    def test_first_sign_in_records_the_install_id_without_a_login_alert(self):
+        device_id = '3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b'
+        mail.outbox.clear()
+        with patch(VERIFY_PATH, return_value=claims()), patch(CLASSIFIER_PATH, return_value=True):
+            response = self.client.post(self.url, data={
+                'id_token': FAKE_ID_TOKEN, 'remember_me': false, 'accepted_policies': true,
+                'policy_version': POLICY_VERSION, 'device_id': device_id,
+            }, content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.content)
+        user = get_user_model().objects.get(id=response.json()[Fields.user_id])
+        self.assertEqual([device.device_id for device in user.known_devices.all()], [device_id])
+        self.assertNotIn('New login to your account', [message.subject for message in mail.outbox])
 
     def test_first_sign_in_creates_an_account_and_a_session(self):
         response = self._sign_in()
