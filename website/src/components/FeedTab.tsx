@@ -295,7 +295,12 @@ function FeedTab() {
         </div>
       )}
 
-      {showingTopProfiles && <TopProfilesList />}
+      {showingTopProfiles && (
+        <>
+          <p className="top-board-note">Public accounts only</p>
+          <TopProfilesList />
+        </>
+      )}
 
       {selected === 'top' && !showingTopProfiles && (
         <label className="feed-group-filter">
@@ -318,6 +323,11 @@ function FeedTab() {
             ))}
           </select>
         </label>
+      )}
+
+      {/* Why a post seen in the other feeds can be missing here (#696). */}
+      {selected === 'top' && !showingTopProfiles && (
+        <p className="top-board-note">Public posts from public accounts</p>
       )}
 
       {!showingTopProfiles && (

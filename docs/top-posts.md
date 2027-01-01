@@ -53,6 +53,9 @@ is a 400.
   a restricted post stays off it even for viewers its audience admits.
 - Posts by private accounts (issue #96) never compete either, even for the
   approved followers who can otherwise see them, for the same reason.
+- So a post can be in For You, Keep Up With and its author's profile but not
+  here. All three clients say so with a note under the period picker, "Public
+  posts from public accounts" (issue #696).
 - Only classifier-approved posts compete, the viewer's own included: an author
   never sees their own pending or rejected post ranked.
 - Everything else is the standard listing rule — `visible_posts` plus the block
@@ -86,7 +89,8 @@ follower total, and opens that profile (your own row opens the Profile tab).
   counts at all), nor do shadow-banned or cross-age-band accounts
   (`searchable_users`, so each age band gets its own board) or accounts blocked
   in either direction. The viewer's own account competes like any other.
-  Accounts with no visible followers are left off.
+  Accounts with no visible followers are left off. All three clients show the
+  note "Public accounts only" above the list (issue #696).
 - **Ranking and paging.** Follower count descending, then username, then the
   primary key. Paging is live LIMIT/OFFSET with the same repeat-dropping on the
   clients as Top posts. Computed on the fly per request, like Top posts.
