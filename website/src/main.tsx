@@ -30,6 +30,7 @@ if (storedToken) {
 installAuthFailureHandlers({
   pathname: () => window.location.pathname,
   assign: url => window.location.assign(url),
+  reload: () => window.location.reload(),
 })
 
 // Refresh a remembered session, then (whether or not it rotated) refresh this

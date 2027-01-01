@@ -48,6 +48,9 @@ class SignedInDevicesViewModel(
     private val _isSigningOutOthers = MutableStateFlow(false)
     val isSigningOutOthers: StateFlow<Boolean> = _isSigningOutOthers.asStateFlow()
 
+    /** How many sign-outs have succeeded, so [load] can tell its answer is out of date. */
+    private var completedSignOuts = 0
+
     private val service = "positive-only-social.Positive-Only-Social"
 
     fun clearError() {
@@ -58,9 +61,13 @@ class SignedInDevicesViewModel(
     fun load() {
         _isLoading.value = true
         viewModelScope.launch {
-            request({ api.getSignedInDevices(it) }) { response ->
-                _devices.value = response.body()?.devices ?: emptyList()
-            }
+            do {
+                // A device signed out meanwhile may still be in the answer: ask again.
+                val signOuts = completedSignOuts
+                request({ api.getSignedInDevices(it) }) { response ->
+                    if (signOuts == completedSignOuts) _devices.value = response.body()?.devices ?: emptyList()
+                }
+            } while (signOuts != completedSignOuts)
             _isLoading.value = false
         }
     }
@@ -70,6 +77,7 @@ class SignedInDevicesViewModel(
         _signingOut.update { it + deviceIdentifier }
         viewModelScope.launch {
             request({ api.signOutDevice(it, deviceIdentifier) }) {
+                completedSignOuts += 1
                 _devices.update { devices -> devices.filterNot { it.deviceIdentifier == deviceIdentifier } }
             }
             _signingOut.update { it - deviceIdentifier }
@@ -81,6 +89,7 @@ class SignedInDevicesViewModel(
         _isSigningOutOthers.value = true
         viewModelScope.launch {
             request({ api.signOutOtherDevices(it) }) {
+                completedSignOuts += 1
                 _devices.update { devices -> devices.filter { it.isCurrent } }
             }
             _isSigningOutOthers.value = false

@@ -246,6 +246,9 @@ final class StatefulStubbedAPI: Networking {
 
     /// Lets a test delay an audience save, given the audience being saved.
     var beforeSetPostAudience: ((String) async -> Void)?
+    /// Runs once the device list has been read but not yet returned, so a test
+    /// can sign one out meanwhile (issue #699).
+    var beforeReturningDevices: (() async -> Void)?
 
     // MARK: - In-Memory "Database"
     private var users: [MockUser] = []
@@ -1102,6 +1105,7 @@ final class StatefulStubbedAPI: Networking {
                 id: session.loginIdentifier, deviceName: "Vibes for iOS", ip: session.ip, loginTime: time,
                 lastActiveTime: time, isCurrent: session.loginIdentifier == current.loginIdentifier))
         }
+        await beforeReturningDevices?()
         return try createSerializedResponse(fields: SignedInDevicesResponse(
             devices: devices.filter(\.isCurrent) + devices.filter { !$0.isCurrent }))
     }

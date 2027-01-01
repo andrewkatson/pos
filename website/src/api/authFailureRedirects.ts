@@ -9,6 +9,7 @@ import { isPublicPath } from '../publicPaths'
 export interface LocationLike {
   pathname: () => string
   assign: (url: string) => void
+  reload: () => void
 }
 
 /**
@@ -40,8 +41,9 @@ export function installAuthFailureHandlers(location: LocationLike): void {
     const stored = getStoredSessionToken()
     if (stored !== null && stored !== token) {
       // Another tab has signed in again or refreshed the session since this one
-      // loaded. Leave that one alone and restart with it.
-      location.assign(location.pathname())
+      // loaded. Leave that one alone and restart with it, on the same URL: its
+      // query may hold a token the page needs.
+      location.reload()
       return
     }
     clearSession()

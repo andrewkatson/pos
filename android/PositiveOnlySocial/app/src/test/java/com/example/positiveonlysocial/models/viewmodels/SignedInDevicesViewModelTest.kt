@@ -8,6 +8,7 @@ import com.example.positiveonlysocial.data.model.SignedInDevicesResponse
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
 import com.example.positiveonlysocial.ui.main.deviceDetails
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -19,6 +20,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 import retrofit2.Response
@@ -106,6 +108,28 @@ class SignedInDevicesViewModelTest {
 
         assertEquals(listOf(thisDevice), viewModel.devices.value)
         assertFalse(viewModel.isSigningOutOthers.value)
+    }
+
+    @Test
+    fun `a reload overtaken by a sign-out does not bring the device back`() = runTest {
+        whenever(mockApi.signOutDevice("token123", "laptop"))
+            .thenReturn(Response.success(GenericResponse("Signed out", null)))
+        viewModel.load()
+        val staleAnswer = CompletableDeferred<Unit>()
+        var calls = 0
+        whenever(mockApi.getSignedInDevices("token123")).doSuspendableAnswer {
+            calls += 1
+            if (calls == 1) staleAnswer.await()
+            Response.success(SignedInDevicesResponse(if (calls == 1) devices else devices - laptop))
+        }
+
+        viewModel.load()
+        viewModel.signOut("laptop")
+        staleAnswer.complete(Unit)
+
+        assertEquals(listOf(thisDevice, earlier), viewModel.devices.value)
+        assertEquals(2, calls)
+        assertFalse(viewModel.isLoading.value)
     }
 
     @Test

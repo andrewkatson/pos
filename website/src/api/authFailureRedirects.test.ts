@@ -33,14 +33,17 @@ import { clearSession, getStoredSessionToken } from './session'
 const mockClearSession = vi.mocked(clearSession)
 const mockStoredToken = vi.mocked(getStoredSessionToken)
 
+const mockReload = vi.fn()
+
 function install(pathname: string) {
   const assign = vi.fn()
-  installAuthFailureHandlers({ pathname: () => pathname, assign })
+  installAuthFailureHandlers({ pathname: () => pathname, assign, reload: mockReload })
   return assign
 }
 
 beforeEach(() => {
   mockClearSession.mockReset()
+  mockReload.mockReset()
   mockStoredToken.mockReset().mockReturnValue('token')
   handlers.onAccountBanned = undefined
   handlers.onEmailNotVerified = undefined
@@ -133,5 +136,7 @@ test("an ended session does not clear another tab's newer one", () => {
   handlers.onSessionEnded!('token')
 
   expect(mockClearSession).not.toHaveBeenCalled()
-  expect(assign).toHaveBeenCalledWith('/home')
+  // Reloaded rather than sent to a path, which would drop the query string.
+  expect(mockReload).toHaveBeenCalled()
+  expect(assign).not.toHaveBeenCalled()
 })

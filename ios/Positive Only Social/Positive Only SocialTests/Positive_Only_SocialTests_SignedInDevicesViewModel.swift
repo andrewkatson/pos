@@ -84,6 +84,22 @@ struct Positive_Only_SocialTests_SignedInDevicesViewModel {
         #expect(sut.devices.count == 1)
     }
 
+    @Test func testLoad_OvertakenByASignOut_DoesNotBringTheDeviceBack() async throws {
+        let (sut, _) = try await makeSUT()
+        await sut.load()
+        let other = try #require(sut.devices.last)
+        stubAPI.beforeReturningDevices = {
+            stubAPI.beforeReturningDevices = nil
+            await sut.signOut(other)
+        }
+
+        await sut.load()
+
+        #expect(sut.devices.count == 2)
+        #expect(!sut.devices.contains { $0.id == other.id })
+        #expect(!sut.isLoading)
+    }
+
     @Test func testSignedOutDevice_CannotRefreshItsWayBackIn() async throws {
         let (sut, _) = try await makeSUT()
         struct Remembered: Decodable {

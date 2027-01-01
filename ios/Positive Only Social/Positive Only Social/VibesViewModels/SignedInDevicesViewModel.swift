@@ -24,6 +24,10 @@ final class SignedInDevicesViewModel: ObservableObject {
     @Published var signingOut: Set<String> = []
     @Published var isSigningOutOthers = false
 
+    /// How many sign-outs have succeeded, so `load` can tell its answer is out
+    /// of date.
+    private var completedSignOuts = 0
+
     var hasOtherDevices: Bool { devices.contains { !$0.isCurrent } }
 
     init(api: Networking, keychainHelper: KeychainHelperProtocol, account: String = "userSessionToken") {
@@ -46,8 +50,14 @@ final class SignedInDevicesViewModel: ObservableObject {
                 NSLog("%@", "No active session found — cannot load signed-in devices")
                 return
             }
-            let data = try await api.getSignedInDevices(sessionManagementToken: session.sessionToken)
-            devices = try JSONDecoder().decode(SignedInDevicesResponse.self, from: data).devices
+            while true {
+                let signOuts = completedSignOuts
+                let data = try await api.getSignedInDevices(sessionManagementToken: session.sessionToken)
+                // A device signed out meanwhile may still be in this: ask again.
+                guard signOuts == completedSignOuts else { continue }
+                devices = try JSONDecoder().decode(SignedInDevicesResponse.self, from: data).devices
+                break
+            }
         } catch {
             if error.isCancellation {
                 NSLog("%@", "Signed-in devices load cancelled")
@@ -64,6 +74,7 @@ final class SignedInDevicesViewModel: ObservableObject {
         defer { signingOut.remove(device.id) }
         await perform { token in
             _ = try await self.api.signOutDevice(sessionManagementToken: token, deviceIdentifier: device.id)
+            self.completedSignOuts += 1
             self.devices.removeAll { $0.id == device.id }
         }
     }
@@ -74,6 +85,7 @@ final class SignedInDevicesViewModel: ObservableObject {
         defer { isSigningOutOthers = false }
         await perform { token in
             _ = try await self.api.signOutOtherDevices(sessionManagementToken: token)
+            self.completedSignOuts += 1
             self.devices.removeAll { !$0.isCurrent }
         }
     }

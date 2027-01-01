@@ -181,7 +181,10 @@ def end_other_logins(user, login_identifier):
 
 
 def _end_logins(user, logins):
-    LoginCookie.objects.filter(logins, cookie_user=user).delete()
+    # A cookie with no identifier stays: it may belong to the device asking,
+    # which gets its session identified before its cookie. Another device's is no
+    # use once its sessions are gone, as a refresh needs a live one.
+    LoginCookie.objects.filter(logins, cookie_user=user, login_identifier__isnull=False).delete()
     Session.objects.filter(logins, management_user=user).delete()
     # Or the device would go on showing this account's notifications. It
     # registers again the next time someone signs in on it. A token from before

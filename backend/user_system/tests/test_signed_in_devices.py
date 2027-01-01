@@ -300,7 +300,20 @@ class SignedInDevicesTests(PositiveOnlySocialTestCase):
 
         self.assertEqual(self._sign_out(mac, devices[1][Fields.device_identifier]).status_code, 200)
         self.assertEqual(len(self._devices(mac)), 1)
-        self.assertFalse(LoginCookie.objects.filter(cookie_user=self.user).exists())
+
+    def test_signing_others_out_keeps_an_older_remembered_login_working(self):
+        # Using the session identifies it, but not yet its cookie.
+        for sign_out in (
+                lambda token: self._call('post', 'sign_out_other_devices', token),
+                lambda token: self._sign_out(token, sessions.EARLIER_LOGINS_IDENTIFIER)):
+            mac = self._login(remember_me=true)
+            phone = self._login(IOS_APP, remember_me=true)
+            self._make_legacy()
+
+            self.assertEqual(sign_out(mac[Fields.session_management_token]).status_code, 200)
+
+            self.assertEqual(self._refresh(mac).status_code, 200)
+            self.assertEqual(self._refresh(phone, IOS_APP).status_code, 400)
 
     def test_sign_out_others_includes_older_sessions(self):
         mac = self._login()[Fields.session_management_token]
