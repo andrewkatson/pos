@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router'
 import { apiClient } from '../api/client'
 import type { ApiError } from '../api/client'
@@ -53,20 +53,26 @@ function SignedInDevicesView() {
   const [isSigningOutOthers, setIsSigningOutOthers] = useState(false)
   const [confirmingOthers, setConfirmingOthers] = useState(false)
 
-  const load = useCallback(async () => {
-    try {
-      const response = await apiClient.getSignedInDevices()
-      if (isMounted.current) setDevices(response.devices)
-    } catch (err) {
-      if (isMounted.current) setErrorMessage((err as ApiError).message ?? 'Failed to load.')
-    } finally {
-      if (isMounted.current) setIsLoading(false)
+  useEffect(() => {
+    // Per effect rather than isMounted: StrictMode runs this twice, and the
+    // other run's answer could bring back a device signed out since.
+    let isCurrent = true
+    async function load() {
+      if (!isCurrent) return
+      try {
+        const response = await apiClient.getSignedInDevices()
+        if (isCurrent) setDevices(response.devices)
+      } catch (err) {
+        if (isCurrent) setErrorMessage((err as ApiError).message ?? 'Failed to load.')
+      } finally {
+        if (isCurrent) setIsLoading(false)
+      }
+    }
+    void Promise.resolve().then(load)
+    return () => {
+      isCurrent = false
     }
   }, [])
-
-  useEffect(() => {
-    void Promise.resolve().then(load)
-  }, [load])
 
   async function signOut(deviceIdentifier: string) {
     setSigningOut(current => new Set(current).add(deviceIdentifier))

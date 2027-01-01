@@ -1,4 +1,5 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { StrictMode } from 'react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router'
 import { vi, beforeEach, test, expect } from 'vitest'
@@ -96,6 +97,27 @@ test('signs one device out and removes its row', async () => {
   expect(mockSignOut).toHaveBeenCalledWith('phone')
   await waitFor(() => expect(screen.queryByText('Vibes for iOS')).not.toBeInTheDocument())
   expect(screen.getByText('Earlier sign-ins')).toBeInTheDocument()
+})
+
+test('a second load started by StrictMode does not bring a signed-out device back', async () => {
+  let finishSecondLoad = () => {}
+  mockGetDevices.mockResolvedValueOnce({ devices: devices() }).mockReturnValue(
+    new Promise(resolve => {
+      finishSecondLoad = () => resolve({ devices: devices() })
+    }),
+  )
+  render(
+    <StrictMode>
+      <MemoryRouter>
+        <SignedInDevicesPage />
+      </MemoryRouter>
+    </StrictMode>,
+  )
+  await userEvent.click(await screen.findByRole('button', { name: 'Sign out Vibes for iOS' }))
+  await waitFor(() => expect(screen.queryByText('Vibes for iOS')).not.toBeInTheDocument())
+
+  await act(async () => finishSecondLoad())
+  expect(screen.queryByText('Vibes for iOS')).not.toBeInTheDocument()
 })
 
 test('keeps the row and says so when signing out fails', async () => {

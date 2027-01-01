@@ -106,8 +106,12 @@ def record_activity(session, ip, request):
     if session.last_active_time is not None and now - session.last_active_time < SESSION_ACTIVITY_INTERVAL:
         return True
     # update(), not save(): save() would put back a session signed out meanwhile.
-    Session.objects.filter(pk=session.pk).update(
-        last_active_time=now, ip=ip, user_agent=get_user_agent(request))
+    # It checks the interval again because `session` was read earlier: of several
+    # requests at once, only one should write.
+    Session.objects.filter(
+        Q(last_active_time__isnull=True) | Q(last_active_time__lte=now - SESSION_ACTIVITY_INTERVAL),
+        pk=session.pk,
+    ).update(last_active_time=now, ip=ip, user_agent=get_user_agent(request))
     return True
 
 

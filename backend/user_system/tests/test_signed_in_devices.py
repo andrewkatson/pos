@@ -163,6 +163,18 @@ class SignedInDevicesTests(PositiveOnlySocialTestCase):
         sessions.record_activity(session, '127.0.0.1', Client().get('/').wsgi_request)
         self.assertFalse(Session.objects.filter(management_token=token).exists())
 
+    def test_only_one_of_several_requests_at_once_records_activity(self):
+        token = self._login()[Fields.session_management_token]
+        for idle_since in (timezone.now() - timedelta(days=3), None):
+            with self.subTest(idle_since=idle_since):
+                Session.objects.update(last_active_time=idle_since)
+                # Each request reads the session before either writes.
+                first, second = (Session.objects.get(management_token=token) for _ in range(2))
+                request = Client().get('/').wsgi_request
+                self.assertTrue(sessions.record_activity(first, '203.0.113.1', request))
+                self.assertTrue(sessions.record_activity(second, '203.0.113.2', request))
+                self.assertEqual(Session.objects.get(management_token=token).ip, '203.0.113.1')
+
     # --- Signing out one device ---
 
     def test_signs_out_one_device_only(self):
