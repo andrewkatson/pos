@@ -354,6 +354,27 @@ test('the period picker and ranks are only on the Top feed (#558)', async () => 
   expect(screen.queryByLabelText('Rank 1')).not.toBeInTheDocument()
 })
 
+test('each Top board says what it ranks (#696)', async () => {
+  mockGetFeed.mockResolvedValue([])
+  mockGetTop.mockResolvedValue([])
+  mockGetTopProfiles.mockResolvedValue([])
+  renderTab()
+
+  const postsNote = 'Public posts from public accounts'
+  const profilesNote = 'Public accounts only'
+  expect(screen.queryByText(postsNote)).not.toBeInTheDocument()
+  expect(screen.queryByText(profilesNote)).not.toBeInTheDocument()
+
+  // Shown on an empty board too, which is when it is needed most.
+  await userEvent.click(screen.getByRole('tab', { name: 'Top' }))
+  expect(screen.getByText(postsNote)).toBeInTheDocument()
+  expect(screen.queryByText(profilesNote)).not.toBeInTheDocument()
+
+  await userEvent.click(screen.getByRole('tab', { name: 'Profiles' }))
+  expect(screen.getByText(profilesNote)).toBeInTheDocument()
+  expect(screen.queryByText(postsNote)).not.toBeInTheDocument()
+})
+
 test('the Top segment opens on the Posts board (#588)', async () => {
   mockGetFeed.mockResolvedValue([])
   mockGetTop.mockResolvedValue([])
