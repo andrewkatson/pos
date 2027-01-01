@@ -22,10 +22,15 @@ export async function refreshRememberMeSession(): Promise<void> {
   if (!loadLegacyRememberMeTokens() && !isRemembered()) return
   // Storage is read inside the lock: another tab may rotate the session while
   // this one waits, and the old token would then be refused.
-  await withRememberMeCookieLock(refreshWhileLocked)
+  try {
+    await withRememberMeCookieLock(refreshWhileLocked, { takeOver: false })
+  } catch {
+    // Another request kept the lock too long. Nothing was sent, so carry on with
+    // the existing session and try again on the next load.
+  }
 }
 
-async function refreshWhileLocked(): Promise<void> {
+async function refreshWhileLocked(signal: AbortSignal): Promise<void> {
   // Credentials from before issue #268 are sent this once; the backend answers
   // by moving them into the cookie.
   const legacyTokens = loadLegacyRememberMeTokens()
@@ -37,10 +42,10 @@ async function refreshWhileLocked(): Promise<void> {
     return
   }
   try {
-    const result = await apiClient.loginWithRememberMe({
-      session_management_token: rememberedToken,
-      ...legacyTokens,
-    })
+    const result = await apiClient.loginWithRememberMe(
+      { session_management_token: rememberedToken, ...legacyTokens },
+      signal,
+    )
     // Another tab signed in or out meanwhile; its session stands.
     if (localStorage.getItem('session_token') !== rememberedToken) return
     localStorage.setItem('session_token', result.session_management_token)
@@ -54,6 +59,8 @@ async function refreshWhileLocked(): Promise<void> {
     // The user logged out or signed in again while this was in flight: leave
     // storage to whatever they did rather than writing over it.
     if (err instanceof SessionSupersededError) return
+    // Cancelled so that a sign-in or logout could go ahead.
+    if (signal.aborted) return
     if (localStorage.getItem('session_token') !== rememberedToken) return
     clearRemembered()
   }

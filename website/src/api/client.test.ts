@@ -656,6 +656,14 @@ describe('remember-me cookie (issue #268)', () => {
     expect((fetchFn.mock.calls[0][1] as RequestInit).credentials).toBe('include')
   })
 
+  test('passes its signal on, so a stalled refresh can be cancelled', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(jsonResponse(200, session))
+    const { signal } = new AbortController()
+    await new ApiClient({ fetchFn }).loginWithRememberMe({ session_management_token: 'old' }, signal)
+
+    expect((fetchFn.mock.calls[0][1] as RequestInit).signal).toBe(signal)
+  })
+
   test('other requests send no cookies', async () => {
     const fetchFn = vi.fn().mockResolvedValue(jsonResponse(200, {}))
     await new ApiClient({ token: 'tok', fetchFn }).getCurrentUser()
