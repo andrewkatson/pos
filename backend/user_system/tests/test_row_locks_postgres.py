@@ -9,23 +9,27 @@ for the other, that neither deadlocks, and that the one that waited re-checks
 what the first committed. They are skipped unless the database is PostgreSQL
 (the backend workflow's PostgreSQL job runs them).
 """
+from datetime import timedelta
 from itertools import chain, repeat
 from unittest import skipUnless
 from unittest.mock import patch
+import hashlib
 import os
 import threading
 import time
 
 from django.db import connection, transaction
-from django.test import Client
+from django.test import Client, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
+from .software_authenticator import RP_ID, WEBSITE_ORIGIN, SoftwareAuthenticator
 from .test_parent_case import PositiveOnlySocialTransactionTestCase
 from .. import moderation, tasks
 from ..classifiers.classifier_utils import ClassificationResult
 from ..classifiers.classifier_constants import POSITIVE_IMAGE_FILENAME, POSITIVE_TEXT
-from ..constants import Fields, HIDDEN_REASON_REPORTS, REVIEW_STATUS_HIDDEN, REVIEW_STATUS_PENDING
-from ..models import Comment, ModerationReview, Post, PostImageReplacement
+from ..constants import Fields, HIDDEN_REASON_REPORTS, INVALID_PASSKEY, REVIEW_STATUS_HIDDEN, REVIEW_STATUS_PENDING
+from ..models import Comment, LoginCookie, ModerationReview, Post, PostImageReplacement, Session
 from ..uncompressed_images import has_free_slot
 
 # Generous: a timeout here means a lock was never released, not a slow runner.
@@ -34,6 +38,8 @@ TIMEOUT = 15
 POST_ROW_LOCK = ('FROM "user_system_post"', 'FOR NO KEY UPDATE')
 COMMENT_ROW_LOCK = ('FROM "user_system_comment"', 'FOR NO KEY UPDATE')
 USER_ROW_LOCK = ('FROM "user_system_positiveonlysocialuser"', 'FOR NO KEY UPDATE')
+USER_ROW_RESET_LOCK = ('FROM "user_system_positiveonlysocialuser"', 'FOR UPDATE')
+SESSION_INSERT = ('INSERT INTO "user_system_session"',)
 POST_UPDATE = ('UPDATE "user_system_post"',)
 COMMENT_UPDATE = ('UPDATE "user_system_comment"',)
 
@@ -393,3 +399,53 @@ class RowLockOrderTests(PositiveOnlySocialTransactionTestCase):
 
     def test_account_delete_waits_for_a_save_without_deadlocking(self):
         self._delete_account_during('save_post')
+
+    # -- passkey sign-in vs password reset (issue #694) -------------------------
+
+    def _passkey_login_and_reset(self):
+        """A passkey sign-in ready to send, and a password reset for its account."""
+        author, device = self.post.author, SoftwareAuthenticator()
+
+        def post(view, data, **headers):
+            return Client().post(reverse(view), data=data, content_type='application/json', **headers)
+
+        options = post('passkey_registration_options', {Fields.password: self.local_password}, **self.author_header)
+        added = post('register_passkey', {Fields.credential: device.create(options.json()[Fields.public_key])},
+                     **self.author_header)
+        self.assertEqual(added.status_code, 201, added.content)
+        credential = device.sign_in(post('passkey_login_options', {}).json()[Fields.public_key])
+        reset_token = 'a' * 64
+        type(author).objects.filter(pk=author.pk).update(
+            reset_token=hashlib.sha256(reset_token.encode()).hexdigest(),
+            reset_token_expires=timezone.now() + timedelta(hours=1))
+        return (
+            lambda: post('login_user_passkey', {Fields.credential: credential, Fields.remember_me: 'true'}),
+            lambda: post('reset_password', {
+                Fields.username: author.username, Fields.email: author.email,
+                Fields.password: 'NewPassword1-', Fields.reset_token: reset_token}),
+        )
+
+    def _assert_nothing_outlived_the_reset(self):
+        author = self.post.author
+        self.assertFalse(author.passkeys.exists())
+        self.assertFalse(Session.objects.filter(management_user=author).exists())
+        self.assertFalse(LoginCookie.objects.filter(cookie_user=author).exists())
+
+    @override_settings(PASSKEY_RP_ID=RP_ID, PASSKEY_ORIGINS=[WEBSITE_ORIGIN], RATELIMIT_ENABLE=False)
+    def test_password_reset_waits_for_a_passkey_login_then_ends_its_session(self):
+        login, reset = self._passkey_login_and_reset()
+
+        logged_in, was_reset = self._run_second_while_first_holds_lock(login, SESSION_INSERT, reset)
+
+        self.assertEqual((logged_in.status_code, was_reset.status_code), (200, 200), logged_in.content)
+        self._assert_nothing_outlived_the_reset()
+
+    @override_settings(PASSKEY_RP_ID=RP_ID, PASSKEY_ORIGINS=[WEBSITE_ORIGIN], RATELIMIT_ENABLE=False)
+    def test_passkey_login_waiting_on_a_password_reset_is_refused(self):
+        login, reset = self._passkey_login_and_reset()
+
+        was_reset, logged_in = self._run_second_while_first_holds_lock(reset, USER_ROW_RESET_LOCK, login)
+
+        self.assertEqual(was_reset.status_code, 200, was_reset.content)
+        self.assertEqual((logged_in.status_code, logged_in.json()), (400, {'error': INVALID_PASSKEY}))
+        self._assert_nothing_outlived_the_reset()

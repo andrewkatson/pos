@@ -878,7 +878,7 @@ def _clear_remember_me_cookie(response):
 
 
 def _create_authenticated_session(view_name, request, user, ip, remember_me, extra_response_fields=None,
-                                  use_cookie=False):
+                                  use_cookie=False, notify_device=True):
     """Final step of a successful authentication: Django session login, the
     remember-me cookie (when requested), the API session token, and the
     new-device email. Shared by login_user, login_user_2fa and login_user_google
@@ -893,6 +893,9 @@ def _create_authenticated_session(view_name, request, user, ip, remember_me, ext
 
     `use_cookie` puts the remember-me credentials in the HttpOnly cookie and
     leaves them out of the body.
+
+    `notify_device=False` is for a caller holding a row lock: sending an email
+    must wait until it is released, so that caller does it afterwards.
     """
     if use_cookie:
         # The browser now keeps cookies from this response. The API never reads
@@ -918,7 +921,8 @@ def _create_authenticated_session(view_name, request, user, ip, remember_me, ext
     # Alert the user by email if this login is from a device we have not seen
     # for them before. `request` is required: device identity includes the
     # User-Agent, so omitting it would record a blank one and skew the check.
-    _record_device_and_maybe_notify(user, ip, request=request)
+    if notify_device:
+        _record_device_and_maybe_notify(user, ip, request=request)
 
     response_data = {}
     if extra_response_fields:
@@ -2235,7 +2239,9 @@ def login_user_passkey(request):
             raise passkeys.PasskeyError("Unknown passkey")
         with transaction.atomic():
             # The user row first, as everywhere else: a password reset holds it
-            # while it removes the passkeys.
+            # while it removes the passkeys. Held until the session exists, so a
+            # reset either removes the passkey before this or the session after
+            # it; in between, the session would outlive the reset.
             user = get_user_model().objects.select_for_update(no_key=True).filter(pk=found.user_id).first()
             passkey = Passkey.objects.select_for_update().filter(pk=found.pk).first()
             if user is None or passkey is None:
@@ -2243,19 +2249,22 @@ def login_user_passkey(request):
             passkey.sign_count = passkeys.verify_authentication(passkey, credential, challenge)
             passkey.last_used_time = timezone.now()
             passkey.save(update_fields=['sign_count', 'last_used_time'])
+
+            if has_active_outright_ban(user):
+                logger.warning(f"Passkey login failed: Account banned for user_id: {user.id}")
+                return log_and_return_json("login_user_passkey", {'error': ACCOUNT_BANNED}, status=403)
+            if not user.email_verified:
+                logger.warning(f"Passkey login failed: Email not verified for user_id: {user.id}")
+                return log_and_return_json("login_user_passkey", {'error': EMAIL_NOT_VERIFIED}, status=403)
+
+            response = _create_authenticated_session("login_user_passkey", request, user, ip, remember_me,
+                                                     use_cookie=_wants_remember_me_cookie(data), notify_device=False)
     except passkeys.PasskeyError as e:
         logger.warning(f"Passkey login failed: {e}")
         return log_and_return_json("login_user_passkey", {'error': INVALID_PASSKEY}, status=400)
 
-    if has_active_outright_ban(user):
-        logger.warning(f"Passkey login failed: Account banned for user_id: {user.id}")
-        return log_and_return_json("login_user_passkey", {'error': ACCOUNT_BANNED}, status=403)
-    if not user.email_verified:
-        logger.warning(f"Passkey login failed: Email not verified for user_id: {user.id}")
-        return log_and_return_json("login_user_passkey", {'error': EMAIL_NOT_VERIFIED}, status=403)
-
-    return _create_authenticated_session("login_user_passkey", request, user, ip, remember_me,
-                                         use_cookie=_wants_remember_me_cookie(data))
+    _record_device_and_maybe_notify(user, ip, request=request)
+    return response
 
 
 # =============================================================================
