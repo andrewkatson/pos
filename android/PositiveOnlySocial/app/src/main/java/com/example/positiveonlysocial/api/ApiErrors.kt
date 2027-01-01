@@ -45,7 +45,7 @@ object ApiErrors {
         INVALID_PASSKEY to "That passkey didn't work. Please try again or use another way to sign in.",
         PASSKEY_LIMIT_REACHED to "You have the most passkeys an account can have. Remove one to add another.",
         INVALID_TWO_FACTOR_CODE to "That two-factor code didn't work. Please try a new one.",
-        REAUTHENTICATION_REQUIRED to "That didn't confirm it's you. Please check your password and try again.",
+        REAUTHENTICATION_REQUIRED to "That didn't confirm it's you. Please check your password or Google account and try again.",
     )
 
     /**

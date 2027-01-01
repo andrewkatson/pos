@@ -62,7 +62,7 @@ import Foundation
         usernameTakenError: "That username is already taken.",
         usernameChangeTooSoonError: "You've changed your username recently. Please try again later.",
         emailInUseError: "Another account already uses that email address.",
-        reauthenticationRequiredError: "That didn't confirm it's you. Please check your password and try again.",
+        reauthenticationRequiredError: "That didn't confirm it's you. Please check your password or Google account and try again.",
     ]
     // Error codes from the passkey endpoints (issue #694), mapped the same way.
     static let invalidPasskeyError = "invalid_passkey"

@@ -172,7 +172,7 @@ export const PASSKEY_MESSAGES: Readonly<Record<string, string>> = {
   [INVALID_PASSKEY]: "That passkey didn't work. Please try again or use another way to sign in.",
   passkey_limit_reached: 'You have the most passkeys an account can have. Remove one to add another.',
   invalid_two_factor_code: "That two-factor code didn't work. Please try a new one.",
-  reauthentication_required: "That didn't confirm it's you. Please check your password and try again.",
+  reauthentication_required: "That didn't confirm it's you. Please check your password or Google account and try again.",
   [GOOGLE_SIGN_IN_UNAVAILABLE]: "Google sign-in isn't available right now. Please try again later.",
 }
 
@@ -187,7 +187,7 @@ export const ACCOUNT_CHANGE_MESSAGES: Readonly<Record<string, string>> = {
   [USERNAME_TAKEN]: 'That username is already taken.',
   [USERNAME_CHANGE_TOO_SOON]: "You've changed your username recently. Please try again later.",
   [EMAIL_IN_USE]: 'Another account already uses that email address.',
-  [REAUTHENTICATION_REQUIRED]: "That didn't confirm it's you. Please check your password and try again.",
+  [REAUTHENTICATION_REQUIRED]: "That didn't confirm it's you. Please check your password or Google account and try again.",
   [GOOGLE_SIGN_IN_UNAVAILABLE]: "Google sign-in isn't available right now. Please try again later.",
 }
 

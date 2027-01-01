@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { beforeEach, expect, test, vi } from 'vitest'
 import PasskeysModal from './PasskeysModal'
 
@@ -123,7 +124,7 @@ test('each Google confirmation uses a new nonce', async () => {
   start.mockRejectedValueOnce(new Error('reauthentication_required'))
   await openAdd()
   await userEvent.click(await screen.findByRole('button', { name: 'Continue with Google' }))
-  await screen.findByRole('alert')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Google account')
   await userEvent.click(await screen.findByRole('button', { name: 'Continue with Google' }))
   await screen.findByRole('status')
   expect(start.mock.calls).toEqual([[{ id_token: 'signed.n1' }], [{ id_token: 'signed.n2' }]])
@@ -184,4 +185,30 @@ test('a failed load says so', async () => {
   list.mockRejectedValue(new Error('Something broke'))
   render(<PasskeysModal onClose={vi.fn()} />)
   expect(await screen.findByRole('alert')).toHaveTextContent('Something broke')
+})
+
+test('gives the focus back to what opened it, whatever happened in between', async () => {
+  function Page() {
+    const [isOpen, setIsOpen] = useState(false)
+    return (
+      <>
+        <button onClick={() => setIsOpen(true)}>Passkeys</button>
+        {isOpen && <PasskeysModal onClose={() => setIsOpen(false)} />}
+      </>
+    )
+  }
+  list.mockResolvedValue({ passkeys: [PHONE], has_password: true, totp_enabled: false })
+  render(<Page />)
+  await userEvent.click(screen.getByRole('button', { name: 'Passkeys' }))
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Add a Passkey' }))
+  expect(screen.getByRole('dialog', { name: 'Add a Passkey' })).toHaveFocus()
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.getByRole('dialog', { name: 'Passkeys' })).toHaveFocus()
+
+  await userEvent.click(screen.getByRole('button', { name: 'Remove My phone' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Remove' }))
+  await screen.findByRole('status')
+  await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+  expect(screen.getByRole('button', { name: 'Passkeys' })).toHaveFocus()
 })

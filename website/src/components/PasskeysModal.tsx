@@ -4,6 +4,7 @@ import type { Passkey, PasskeyList } from '../api/types'
 import { isGoogleSignInConfigured } from '../auth/googleIdentity'
 import { PasskeyCancelledError, createPasskey, isPasskeySupported } from '../auth/passkeys'
 import { formatChangeDate } from '../utils/formatChangeDate'
+import { findOpener } from '../utils/focusable'
 import GoogleSignInButton from './GoogleSignInButton'
 import Modal from './Modal'
 
@@ -26,6 +27,9 @@ interface PasskeysModalProps {
 
 /** Settings → Passkeys (issue #694): see, add and remove the account's passkeys. */
 function PasskeysModal({ onClose }: PasskeysModalProps) {
+  // The dialogs here replace each other, and the buttons that lead from one to
+  // the next go with them, so all of them return the focus to the first's opener.
+  const [opener] = useState(findOpener)
   const [list, setList] = useState<PasskeyList | null>(null)
   const [isAdding, setIsAdding] = useState(false)
   const [removing, setRemoving] = useState<Passkey | null>(null)
@@ -74,6 +78,7 @@ function PasskeysModal({ onClose }: PasskeysModalProps) {
   if (isAdding && list) {
     return (
       <AddPasskeyModal
+        opener={opener}
         hasPassword={list.has_password}
         needsCode={list.totp_enabled}
         onCancel={() => setIsAdding(false)}
@@ -90,6 +95,7 @@ function PasskeysModal({ onClose }: PasskeysModalProps) {
     return (
       <Modal
         key="remove"
+        opener={opener}
         title={`Remove "${removing.name}"?`}
         body="You won't be able to sign in with this passkey any more."
       >
@@ -118,6 +124,7 @@ function PasskeysModal({ onClose }: PasskeysModalProps) {
   return (
     <Modal
       key="list"
+      opener={opener}
       title="Passkeys"
       body="Sign in with your face, fingerprint or screen lock instead of a password. No two-factor code needed."
     >
@@ -184,6 +191,7 @@ function PasskeysModal({ onClose }: PasskeysModalProps) {
 }
 
 interface AddPasskeyModalProps {
+  opener: HTMLElement | null
   /** False for a Google-only account: it confirms with Google, not a password. */
   hasPassword: boolean
   /** Whether two-factor authentication is on, and so a code is needed too. */
@@ -198,7 +206,7 @@ interface AddPasskeyModalProps {
  * browser's prompt and trying again doesn't ask for everything a second time
  * (a two-factor code can't be reused).
  */
-function AddPasskeyModal({ hasPassword, needsCode, onCancel, onAdded }: AddPasskeyModalProps) {
+function AddPasskeyModal({ opener, hasPassword, needsCode, onCancel, onAdded }: AddPasskeyModalProps) {
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
@@ -282,7 +290,7 @@ function AddPasskeyModal({ hasPassword, needsCode, onCancel, onAdded }: AddPassk
   }
 
   return (
-    <Modal key="add" title="Add a Passkey">
+    <Modal key="add" title="Add a Passkey" opener={opener}>
       <p className="modal__body">
         {approved
           ? 'Your browser will ask where to save the passkey.'
