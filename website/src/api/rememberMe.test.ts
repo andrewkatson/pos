@@ -27,7 +27,7 @@ test('rotates a remembered session without handling any credentials', async () =
   localStorage.setItem('session_token', 'old')
   localStorage.setItem('remembered', '1')
   await refreshRememberMeSession()
-  expect(refresh).toHaveBeenCalledWith({ session_management_token: 'old' })
+  expect(refresh).toHaveBeenCalledWith({ session_management_token: 'old' }, expect.any(AbortSignal))
   expect(localStorage.getItem('session_token')).toBe('new')
   expect(localStorage.getItem('remembered')).toBe('1')
 })
@@ -41,7 +41,7 @@ test('moves tokens left by an older version of the site out of localStorage', as
     session_management_token: 'old',
     series_identifier: 'series',
     login_cookie_token: 'cookie',
-  })
+  }, expect.any(AbortSignal))
   expect(localStorage.getItem('series_identifier')).toBeNull()
   expect(localStorage.getItem('login_cookie_token')).toBeNull()
   expect(localStorage.getItem('remembered')).toBe('1')
@@ -86,23 +86,43 @@ test("leaves storage alone when another tab's sign-in replaced the session meanw
 
 describe('one cookie-changing request at a time', () => {
   /** Stands in for the browser's Web Locks, which jsdom lacks: one exclusive
-   * lock, and a waiter that gives up when its signal aborts. */
+   * lock, waiters that give up when their signal aborts, and stealing. */
   function stubLocks() {
-    let tail: Promise<unknown> = Promise.resolve()
+    type Entry = { run: () => Promise<unknown>; settle: (result: unknown) => void; fail: (err: unknown) => void }
+    let held: Entry | null = null
+    const queue: Entry[] = []
+    const grant = (entry: Entry) => {
+      held = entry
+      void entry.run().then(entry.settle, entry.fail).finally(() => {
+        if (held !== entry) return
+        held = null
+        const next = queue.shift()
+        if (next) grant(next)
+      })
+    }
     const request = (
       _name: string,
-      { signal }: { signal: AbortSignal },
-      task: () => Promise<unknown>,
-    ) => {
-      const aborted = new Promise<never>((_, reject) => {
-        signal.addEventListener('abort', () => reject(new DOMException('', 'AbortError')))
+      { signal, steal }: { signal?: AbortSignal; steal?: boolean },
+      run: () => Promise<unknown>,
+    ) =>
+      new Promise((settle, fail) => {
+        const entry: Entry = { run, settle, fail }
+        const abort = () => new DOMException('', 'AbortError')
+        if (steal) {
+          held?.fail(abort())
+          grant(entry)
+        } else if (held) {
+          queue.push(entry)
+          signal?.addEventListener('abort', () => {
+            const index = queue.indexOf(entry)
+            if (index === -1) return
+            queue.splice(index, 1)
+            fail(abort())
+          })
+        } else {
+          grant(entry)
+        }
       })
-      const run = tail.then(() => {
-        if (!signal.aborted) return task()
-      })
-      tail = run.catch(() => {})
-      return Promise.race([run, aborted])
-    }
     vi.stubGlobal('navigator', { locks: { request } })
   }
 
@@ -164,7 +184,7 @@ describe('one cookie-changing request at a time', () => {
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
     finish()
     await Promise.all([first, second])
-    expect(refresh).toHaveBeenLastCalledWith({ session_management_token: 'rotated' })
+    expect(refresh).toHaveBeenLastCalledWith({ session_management_token: 'rotated' }, expect.any(AbortSignal))
   })
 
   test('a refresh waiting for a sign-in uses the session its caller stored', async () => {
@@ -173,7 +193,7 @@ describe('one cookie-changing request at a time', () => {
       .login({ username_or_email: 'ada', password: 'pw' })
       .then(() => localStorage.setItem('session_token', 'tok'))
     await Promise.all([signingIn, refreshRememberMeSession()])
-    expect(refresh).toHaveBeenCalledWith({ session_management_token: 'tok' })
+    expect(refresh).toHaveBeenCalledWith({ session_management_token: 'tok' }, expect.any(AbortSignal))
   })
 
   test('a failed sign-in is reported and lets the next request through', async () => {
@@ -185,17 +205,53 @@ describe('one cookie-changing request at a time', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
   })
 
-  test('a stalled refresh does not block signing in for good', async () => {
+  test('a sign-in that waited too long cancels the stalled refresh and goes ahead', async () => {
     vi.useFakeTimers()
-    holdRefresh()
+    let refreshSignal: AbortSignal | undefined
+    refresh.mockImplementationOnce(
+      (_body, signal) =>
+        new Promise((_, reject) => {
+          refreshSignal = signal
+          signal?.addEventListener('abort', () => reject(new ApiError(0, 'aborted')))
+        }),
+    )
     const { fetchFn, client } = signInClient()
-    void refreshRememberMeSession()
+    const refreshing = refreshRememberMeSession()
     await vi.advanceTimersByTimeAsync(0)
     const signingIn = client.login({ username_or_email: 'ada', password: 'pw' })
+
     await vi.advanceTimersByTimeAsync(9_000)
     expect(fetchFn).not.toHaveBeenCalled()
+    expect(refreshSignal?.aborted).toBe(false)
+
     await vi.advanceTimersByTimeAsync(1_000)
-    await signingIn
+    await Promise.all([signingIn, refreshing])
+    expect(refreshSignal?.aborted).toBe(true)
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    // Being cancelled is no reason to forget the remembered login.
+    expect(localStorage.getItem('remembered')).toBe('1')
+  })
+
+  test('a refresh that waited too long gives up without sending anything', async () => {
+    vi.useFakeTimers()
+    const finish = holdRefresh()
+    const first = refreshRememberMeSession()
+    const second = refreshRememberMeSession()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await second
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(localStorage.getItem('remembered')).toBe('1')
+
+    finish()
+    await vi.advanceTimersByTimeAsync(0)
+    await first
+    expect(localStorage.getItem('session_token')).toBe('rotated')
+  })
+
+  test('a browser whose locks always fail can still sign in', async () => {
+    vi.stubGlobal('navigator', { locks: { request: async () => Promise.reject(new Error('denied')) } })
+    const { fetchFn, client } = signInClient()
+    await client.login({ username_or_email: 'ada', password: 'pw' })
     expect(fetchFn).toHaveBeenCalledTimes(1)
   })
 })

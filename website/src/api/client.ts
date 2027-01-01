@@ -394,7 +394,7 @@ export class ApiClient implements PositiveOnlySocialAPI {
   private async request<T>(
     method: 'GET' | 'POST',
     path: string,
-    options: { body?: unknown; auth?: boolean; timeoutMs?: number; cookies?: boolean } = {},
+    options: { body?: unknown; auth?: boolean; timeoutMs?: number; signal?: AbortSignal; cookies?: boolean } = {},
   ): Promise<T> {
     const headers: Record<string, string> = {}
     if (options.body !== undefined) {
@@ -415,7 +415,7 @@ export class ApiClient implements PositiveOnlySocialAPI {
 
     // Covers reading the response body too.
     const signal =
-      options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs)
+      options.timeoutMs === undefined ? options.signal : AbortSignal.timeout(options.timeoutMs)
 
     let response: Response | undefined
     let text: string
@@ -476,10 +476,11 @@ export class ApiClient implements PositiveOnlySocialAPI {
    * remember-me credentials in an HttpOnly cookie that page scripts can't read,
    * rather than return them in the body (issue #268).
    */
-  private signIn<T>(path: string, body: object): Promise<T> {
+  private signIn<T>(path: string, body: object, signal?: AbortSignal): Promise<T> {
     return this.request<T>('POST', path, {
       body: { ...body, remember_me_cookie: true },
       cookies: true,
+      signal,
     })
   }
 
@@ -490,8 +491,8 @@ export class ApiClient implements PositiveOnlySocialAPI {
   }
 
   async login(body: LoginRequest): Promise<LoginResponse> {
-    const result = await withRememberMeCookieLock(() =>
-      this.signIn<LoginResponse>('/login/', body),
+    const result = await withRememberMeCookieLock(signal =>
+      this.signIn<LoginResponse>('/login/', body, signal),
     )
     if (isTwoFactorRequired(result)) {
       // A 2FA-enrolled account gets a challenge, not a session — clear any
@@ -505,8 +506,8 @@ export class ApiClient implements PositiveOnlySocialAPI {
   }
 
   async loginWithGoogle(body: GoogleLoginRequest): Promise<LoginResponse> {
-    const result = await withRememberMeCookieLock(() =>
-      this.signIn<LoginResponse>('/login/google/', body),
+    const result = await withRememberMeCookieLock(signal =>
+      this.signIn<LoginResponse>('/login/google/', body, signal),
     )
     if (isTwoFactorRequired(result)) {
       // Holding the Google account is a first factor, not a bypass of the
@@ -519,8 +520,8 @@ export class ApiClient implements PositiveOnlySocialAPI {
   }
 
   async loginWithTwoFactor(body: LoginTwoFactorRequest): Promise<AuthResponse> {
-    const result = await withRememberMeCookieLock(() =>
-      this.signIn<AuthResponse>('/login/2fa/', body),
+    const result = await withRememberMeCookieLock(signal =>
+      this.signIn<AuthResponse>('/login/2fa/', body, signal),
     )
     this.setToken(result.session_management_token)
     return result
@@ -541,6 +542,7 @@ export class ApiClient implements PositiveOnlySocialAPI {
   /** The caller must hold withRememberMeCookieLock (see rememberMe.ts). */
   async loginWithRememberMe(
     body: LoginWithRememberMeRequest,
+    signal?: AbortSignal,
   ): Promise<LoginWithRememberMeResponse> {
     // This runs on page load, so the user can log out — the privacy-policy
     // re-accept prompt (issue #620) offers it straight away — or sign in again
@@ -550,7 +552,7 @@ export class ApiClient implements PositiveOnlySocialAPI {
     const generation = this.sessionGeneration
     let result: LoginWithRememberMeResponse
     try {
-      result = await this.signIn<LoginWithRememberMeResponse>('/login/remember/', body)
+      result = await this.signIn<LoginWithRememberMeResponse>('/login/remember/', body, signal)
     } catch (err) {
       if (generation !== this.sessionGeneration) throw new SessionSupersededError()
       throw err
@@ -564,10 +566,11 @@ export class ApiClient implements PositiveOnlySocialAPI {
 
   async logout(): Promise<MessageResponse> {
     // With cookies, so the backend can revoke and clear the remember-me one.
-    const result = await withRememberMeCookieLock(() =>
+    const result = await withRememberMeCookieLock(signal =>
       this.request<MessageResponse>('POST', '/logout/', {
         auth: true,
         cookies: true,
+        signal,
       }),
     )
     this.setToken(null)
