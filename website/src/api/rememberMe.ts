@@ -2,9 +2,11 @@ import { SessionSupersededError, apiClient } from './client'
 import { withRememberMeCookieLock } from './rememberMeCookieLock'
 import {
   clearRemembered,
+  getStoredSignInId,
   isRemembered,
   loadLegacyRememberMeTokens,
   markRemembered,
+  setTabSignInId,
 } from './session'
 
 /**
@@ -41,11 +43,14 @@ async function refreshWhileLocked(signal: AbortSignal): Promise<void> {
     clearRemembered()
     return
   }
+  const signInId = getStoredSignInId()
   try {
     const result = await apiClient.loginWithRememberMe(
       { session_management_token: rememberedToken, ...legacyTokens },
       signal,
     )
+    // The client now uses that login, which another tab may have made.
+    setTabSignInId(signInId)
     // Another tab signed in or out meanwhile; its session stands.
     if (localStorage.getItem('session_token') !== rememberedToken) return
     localStorage.setItem('session_token', result.session_management_token)

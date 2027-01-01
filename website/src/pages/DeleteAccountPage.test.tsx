@@ -20,11 +20,11 @@ vi.mock('../api/client', async importOriginal => {
 vi.mock('../api/session', () => ({
   getStoredSessionToken: vi.fn(),
   clearSessionUnlessReplaced: vi.fn(),
-  getSessionInUse: vi.fn(),
+  restoreSession: vi.fn(),
 }))
 
 import { apiClient } from '../api/client'
-import { clearSessionUnlessReplaced, getSessionInUse, getStoredSessionToken } from '../api/session'
+import { clearSessionUnlessReplaced, getStoredSessionToken, restoreSession } from '../api/session'
 
 const mockLogin = vi.mocked(apiClient.login)
 const mockLoginWithTwoFactor = vi.mocked(apiClient.loginWithTwoFactor)
@@ -195,20 +195,30 @@ test('an expired session (401) sends the user back to sign in', async () => {
   ).not.toBeInTheDocument()
 })
 
-test("an expired session does not take another tab's newer one with it", async () => {
+test("deleting one account keeps another tab's newer sign-in", async () => {
   mockGetStoredSessionToken.mockReturnValue('newer-token')
-  const before = { token: 'stale-token', signInId: 'newer' }
-  vi.mocked(getSessionInUse).mockReturnValue(before)
-  // The page is reloading with the newer session.
   mockClearSession.mockReturnValue(false)
   renderPage()
   await userEvent.click(await screen.findByRole('checkbox'))
-  const error = { status: 401, message: 'Invalid session token' }
-  mockDeleteAccount.mockRejectedValueOnce(error)
   await userEvent.click(screen.getByRole('button', { name: 'Delete my account and data' }))
 
-  expect(mockClearSession).toHaveBeenCalledWith(before, error)
+  expect(await screen.findByText(/permanently deleted/i)).toBeInTheDocument()
+  expect(vi.mocked(restoreSession)).toHaveBeenCalled()
+})
+
+test("an expired session restarts with another tab's newer one", async () => {
+  const reload = vi.fn()
+  vi.stubGlobal('location', { reload })
+  mockGetStoredSessionToken.mockReturnValue('newer-token')
+  mockClearSession.mockReturnValue(false)
+  renderPage()
+  await userEvent.click(await screen.findByRole('checkbox'))
+  mockDeleteAccount.mockRejectedValueOnce({ status: 401, message: 'Invalid session token' })
+  await userEvent.click(screen.getByRole('button', { name: 'Delete my account and data' }))
+
+  expect(reload).toHaveBeenCalled()
   expect(screen.queryByLabelText('Username or Email')).not.toBeInTheDocument()
+  vi.unstubAllGlobals()
 })
 
 test('Cancel returns to the landing page', async () => {

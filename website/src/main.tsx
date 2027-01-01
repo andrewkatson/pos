@@ -6,6 +6,7 @@ import { apiClient } from './api/client'
 import {
   getCurrentUsername,
   getStoredSessionToken,
+  restoreSession,
   updateStoredUsername,
 } from './api/session'
 import { refreshRememberMeSession } from './api/rememberMe'
@@ -16,11 +17,8 @@ import './index.css'
 // Restore the session token persisted at login so a page reload keeps the user
 // authenticated (the ApiClient otherwise only holds the token in memory). The
 // token lives in localStorage for "remember me" sessions and sessionStorage
-// otherwise; getStoredSessionToken checks both.
-const storedToken = getStoredSessionToken()
-if (storedToken) {
-  apiClient.setToken(storedToken)
-}
+// otherwise; restoreSession checks both.
+restoreSession()
 
 // A banned account has its sessions revoked server-side, and an unverified
 // email blocks every authenticated endpoint, so a restored session that hits

@@ -1643,14 +1643,21 @@ def logout_user(request):
             return log_and_return_json("logout_user", {'error': 'Session not found or already logged out'}, status=400)
         # The whole login, not just this token: the sessions it was refreshed
         # from would otherwise keep the device listed as signed in (issue #699).
-        sessions.end_login(user, sessions.ensure_login_identifier(session))
+        login_identifier = sessions.ensure_login_identifier(session)
+        sessions.end_login(user, login_identifier)
 
         # Page scripts can't clear the website's HttpOnly remember-me cookie, so
         # logging out has to (issue #268). Matched on the series alone: a refresh
         # still in flight may have rotated the token.
+        # It stays if it belongs to another login: the browser has signed in again
+        # since, in another tab (issue #699).
         series_identifier, _ = _read_remember_me_cookie(request)
-        if series_identifier is not None:
-            LoginCookie.objects.filter(series_identifier=series_identifier, cookie_user=user).delete()
+        remembered = LoginCookie.objects.filter(series_identifier=series_identifier).first()
+        keep_cookie = remembered is not None and (
+            remembered.cookie_user_id != user.pk
+            or remembered.login_identifier not in (None, login_identifier))
+        if remembered is not None and not keep_cookie:
+            remembered.delete()
 
     # Also log out of the standard Django session, unless it is someone else's:
     # a browser signed in to /admin sends that session here too.
@@ -1658,7 +1665,7 @@ def logout_user(request):
         logout(request)
     logger.info(f"Logout successful for user_id: {user.id}")
     response = log_and_return_json("logout_user", {'message': 'Logout successful'})
-    if REMEMBER_ME_COOKIE_NAME in request.COOKIES:
+    if REMEMBER_ME_COOKIE_NAME in request.COOKIES and not keep_cookie:
         _clear_remember_me_cookie(response)
     return response
 

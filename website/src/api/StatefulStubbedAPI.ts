@@ -890,7 +890,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
 
   async logout(): Promise<MessageResponse> {
     const user = this.requireUser()
-    this.setRememberMeCookie(null)
+    if (this.rememberMeCookie?.loginIdentifier === this.currentLogin()) this.setRememberMeCookie(null)
     this.endLogins(user.id, (identifier) => identifier === this.currentLogin())
     this.setToken(null)
     return { message: 'Logout successful' }

@@ -47,6 +47,20 @@ test('a refresh that finishes while logging out offline is logged out too', asyn
   logout.mockRestore()
 })
 
+test("a tab whose refresh took on another tab's sign-in can log out of it", async () => {
+  persistSession({ session_management_token: 'first', user_id: 'user' }, true)
+  // Another tab signs in before this one's refresh gets its turn.
+  localStorage.setItem('session_token', 'second')
+  localStorage.setItem('sign_in_id', 'second-sign-in')
+  markRemembered()
+  await refreshRememberMeSession()
+  const logout = vi.spyOn(apiClient, 'logout').mockResolvedValue({ message: 'ok' })
+
+  expect(await logOut()).toBe(true)
+  expect(getStoredSessionToken()).toBeNull()
+  logout.mockRestore()
+})
+
 test('moves tokens left by an older version of the site out of localStorage', async () => {
   localStorage.setItem('session_token', 'old')
   localStorage.setItem('series_identifier', 'series')

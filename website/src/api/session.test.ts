@@ -1,13 +1,12 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { getStoredSessionToken, logOut, persistSession } from './session'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { getStoredSessionToken, logOut, persistSession, restoreSession } from './session'
 
 vi.mock('./client', () => ({
-  apiClient: { logout: vi.fn(), getToken: vi.fn(), setToken: vi.fn() },
+  apiClient: { logout: vi.fn(), setToken: vi.fn() },
 }))
 
 import { apiClient } from './client'
 const mockLogout = vi.mocked(apiClient.logout)
-const mockGetToken = vi.mocked(apiClient.getToken)
 const reload = vi.fn()
 
 /** This environment has no Storage of its own. */
@@ -21,8 +20,9 @@ function memoryStorage() {
 }
 
 /** As another tab does when it signs in. */
-function signIn(token: string) {
-  persistSession({ session_management_token: token, user_id: 'user' }, true)
+function signInFromAnotherTab() {
+  localStorage.setItem('session_token', 'newer')
+  localStorage.setItem('sign_in_id', 'newer-sign-in')
 }
 
 /** As another tab does when it loads: same login, new token (rememberMe.ts). */
@@ -36,8 +36,7 @@ beforeEach(() => {
   vi.stubGlobal('location', { reload })
   reload.mockReset()
   mockLogout.mockReset().mockResolvedValue({ message: 'ok' })
-  mockGetToken.mockReset().mockReturnValue('token')
-  signIn('token')
+  persistSession({ session_management_token: 'token', user_id: 'user' }, true)
 })
 
 afterEach(() => {
@@ -59,28 +58,31 @@ test.each([
   expect(reload).not.toHaveBeenCalled()
 })
 
-test('a session that had ended does not take a newer sign-in with it', async () => {
-  signIn('newer')
-  mockLogout.mockRejectedValue(ended)
+// "during" covers waiting for the cookie lock, which that sign-in holds.
+describe.each(['before', 'during'])('a sign-in in another tab %s the request', when => {
+  test.each([
+    ['succeeds', () => Promise.resolve({ message: 'ok' })],
+    ['fails', () => Promise.reject(new Error('offline'))],
+    ['finds the session ended', () => Promise.reject(ended)],
+  ])('is kept when it %s', async (_, respond) => {
+    if (when === 'before') signInFromAnotherTab()
+    mockLogout.mockImplementation(() => {
+      if (when === 'during') signInFromAnotherTab()
+      return respond()
+    })
 
-  expect(await logOut()).toBe(false)
-  expect(getStoredSessionToken()).toBe('newer')
-  expect(reload).toHaveBeenCalled()
+    expect(await logOut()).toBe(false)
+    expect(getStoredSessionToken()).toBe('newer')
+    expect(reload).toHaveBeenCalled()
+  })
 })
 
-// Also while it waits for the cookie lock, which that sign-in holds.
-test.each([
-  ['succeeds', async () => ({ message: 'ok' })],
-  ['fails', () => Promise.reject(new Error('offline'))],
-])('a sign-in in another tab during a request that %s is kept', async (_, respond) => {
-  mockLogout.mockImplementation(() => {
-    signIn('newer')
-    return respond()
-  })
+test('a tab that loaded with a stored session can log out of it', async () => {
+  signInFromAnotherTab()
+  restoreSession()
 
-  expect(await logOut()).toBe(false)
-  expect(getStoredSessionToken()).toBe('newer')
-  expect(reload).toHaveBeenCalled()
+  expect(await logOut()).toBe(true)
+  expect(getStoredSessionToken()).toBeNull()
 })
 
 // Every new tab refreshes a remembered login, replacing the stored token.

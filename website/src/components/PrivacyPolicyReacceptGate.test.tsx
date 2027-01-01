@@ -8,14 +8,13 @@ import {
   markPrivacyPolicyAccepted,
   resetPrivacyPolicyAcceptance,
 } from '../auth/privacyPolicyConsent'
-import { clearSession, persistSession } from '../api/session'
+import { clearSession, persistSession, restoreSession } from '../api/session'
 import { POLICY_VERSION } from '../privacyPolicy'
 import { readBothPolicies } from '../test/readBothPolicies'
 
 vi.mock('../api/client', () => ({
   apiClient: {
     logout: vi.fn(),
-    getToken: vi.fn(),
     setToken: vi.fn(),
     getCurrentUser: vi.fn(),
     acceptPolicies: vi.fn(),
@@ -59,6 +58,7 @@ function signIn() {
   sessionStorage.setItem('session_token', 'token-123')
   sessionStorage.setItem('user_id', 'user-1')
   sessionStorage.setItem('username', 'adalovelace')
+  restoreSession()
 }
 
 function renderAt(path: string) {

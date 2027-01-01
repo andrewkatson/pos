@@ -227,7 +227,8 @@ from the last visit.
   `CORS_ALLOWED_ORIGINS`, or it gets a 403. Without the flag the cookie is
   ignored, so a script can't have the token returned in a response body.
 - **Clearing it:** scripts can't delete the cookie, so a successful `logout/`
-  revokes the `LoginCookie` and expires it. A new website login does the same to
+  revokes the `LoginCookie` and expires it, unless it belongs to another login
+  made in that browser since. A new website login does the same to
   whatever that browser remembered before. If the logout request fails (offline,
   say) the cookie stays behind, but it is no use without a live session token for
   the same account.
@@ -255,8 +256,9 @@ headers and `Set-Cookie` responses.
 
 The session token itself is still in localStorage or sessionStorage. Next to it
 is `sign_in_id`, which marks the sign-in and stays the same when a refresh
-replaces the token. Logging out or deleting the account uses it to clear a login
-another tab has just refreshed, but not a newer sign-in made there.
+replaces the token. Each tab remembers the one it is using, so logging out or
+deleting the account clears a login another tab has refreshed, but not a newer
+sign-in made there.
 
 ## Signed-in devices (issue #699)
 

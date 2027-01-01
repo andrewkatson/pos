@@ -11,7 +11,7 @@ import {
 } from '../api/client'
 import type { ApiError } from '../api/client'
 import { isTwoFactorRequired } from '../api/types'
-import { clearSessionUnlessReplaced, getSessionInUse, getStoredSessionToken } from '../api/session'
+import { clearSessionUnlessReplaced, getStoredSessionToken, restoreSession } from '../api/session'
 import './LoginPage.css'
 import './DeleteAccountPage.css'
 
@@ -139,17 +139,21 @@ function DeleteAccountPage() {
     if (!acknowledged || isLoading) return
     setErrorMessage(null)
     setIsLoading(true)
-    const before = getSessionInUse()
     try {
       await apiClient.deleteAccount()
-      if (clearSessionUnlessReplaced(before)) setStep('done')
+      // A newer sign-in from another tab stays, and this tab goes on with it.
+      if (!clearSessionUnlessReplaced()) restoreSession()
+      setStep('done')
     } catch (err) {
       const apiErr = err as ApiError
       // A 401 means the session we started on (restored on page load) is
       // revoked or expired, so there's nothing to retry from the confirmation
       // step — drop the stale session and send the user back to sign in.
       if (apiErr.status === 401) {
-        if (!clearSessionUnlessReplaced(before, err)) return
+        if (!clearSessionUnlessReplaced()) {
+          window.location.reload()
+          return
+        }
         setAcknowledged(false)
         setStep('auth')
         setErrorMessage('Your session has expired. Please sign in again to delete your account.')

@@ -20,6 +20,10 @@ import { resetPrivacyPolicyAcceptance } from '../auth/privacyPolicyConsent'
 // but not this, so the two can be told apart.
 const SESSION_KEYS = ['session_token', 'user_id', 'username', 'former_usernames', 'sign_in_id'] as const
 
+// The sign_in_id of the session this tab's ApiClient uses. The stored one can
+// belong to a newer sign-in from another tab.
+let tabSignInId: string | null = null
+
 function readSessionValue(key: string): string | null {
   return localStorage.getItem(key) ?? sessionStorage.getItem(key)
 }
@@ -38,7 +42,8 @@ export function persistSession(
   const other = rememberMe ? sessionStorage : localStorage
   store.setItem('session_token', session.session_management_token)
   store.setItem('user_id', session.user_id)
-  store.setItem('sign_in_id', crypto.getRandomValues(new Uint32Array(4)).join('-'))
+  tabSignInId = crypto.getRandomValues(new Uint32Array(4)).join('-')
+  store.setItem('sign_in_id', tabSignInId)
   // A fresh sign-in starts with no names given up.
   store.removeItem('former_usernames')
   if (session.username) {
@@ -55,6 +60,23 @@ export function persistSession(
 
 export function getStoredSessionToken(): string | null {
   return readSessionValue('session_token')
+}
+
+export function getStoredSignInId(): string | null {
+  return readSessionValue('sign_in_id')
+}
+
+/** Call when this tab's ApiClient takes on a session read from storage. */
+export function setTabSignInId(signInId: string | null): void {
+  tabSignInId = signInId
+}
+
+/** Makes this tab use the stored session, if there is one. */
+export function restoreSession(): void {
+  const token = getStoredSessionToken()
+  if (!token) return
+  apiClient.setToken(token)
+  setTabSignInId(getStoredSignInId())
 }
 
 export function getCurrentUsername(): string | null {
@@ -121,6 +143,7 @@ export function getCurrentUserId(): string | null {
 /** Clears the persisted session and the in-memory token (used by logout/delete). */
 export function clearSession(): void {
   apiClient.setToken(null)
+  tabSignInId = null
   SESSION_KEYS.forEach(key => {
     localStorage.removeItem(key)
     sessionStorage.removeItem(key)
@@ -130,54 +153,33 @@ export function clearSession(): void {
   resetPrivacyPolicyAcceptance()
 }
 
-/** The session in use when a request that ends it starts. */
-export interface SessionInUse {
-  /** The token this tab sends. */
-  token: string | null
-  /** The stored sign-in, which another tab may have made or refreshed. */
-  signInId: string | null
-}
-
-export function getSessionInUse(): SessionInUse {
-  return { token: apiClient.getToken(), signInId: readSessionValue('sign_in_id') }
-}
-
 /**
- * Clears the session after a request that ends it, unless another tab has
- * signed in again since `before`. Then this tab restarts with that session
- * instead. Returns whether it was cleared. `error` is what the request failed
- * with, if it did.
+ * Clears the session this tab uses. If another tab has signed in again since
+ * this one took its session on, that newer one stays and this returns false;
+ * the caller should then reload, to restart with it.
+ *
+ * Compares sign-ins, not tokens: each new tab refreshes a remembered login,
+ * which replaces its token.
  */
-export function clearSessionUnlessReplaced(before: SessionInUse, error?: unknown): boolean {
-  const stored = getStoredSessionToken()
-  // Compares sign-ins, not tokens: each new tab refreshes a remembered login,
-  // which replaces its token. After a 401, though, this tab's login had ended
-  // already, and any other token may belong to a newer one (issue #699).
-  const ended = (error as { status?: number } | undefined)?.status === 401
-  const replaced = ended
-    ? stored !== before.token
-    : readSessionValue('sign_in_id') !== before.signInId
-  if (stored !== null && replaced) {
-    window.location.reload()
-    return false
-  }
+export function clearSessionUnlessReplaced(): boolean {
+  if (getStoredSessionToken() !== null && getStoredSignInId() !== tabSignInId) return false
   clearSession()
   return true
 }
 
 /**
- * Logs out, locally even if the backend call fails. Returns false if another
- * tab's newer session was left in place (see clearSessionUnlessReplaced).
+ * Logs out, locally even if the backend call fails. Returns false if the page is
+ * reloading instead, with another tab's newer session.
  */
 export async function logOut(): Promise<boolean> {
-  const before = getSessionInUse()
-  let error: unknown
   try {
     await apiClient.logout()
-  } catch (err) {
-    error = err
+  } catch {
+    // Same as the native apps: log out here regardless.
   }
-  return clearSessionUnlessReplaced(before, error)
+  if (clearSessionUnlessReplaced()) return true
+  window.location.reload()
+  return false
 }
 
 // "Remember Me" credentials live in an HttpOnly cookie the backend sets, so no
