@@ -201,6 +201,21 @@ class SignedInDevicesTests(PositiveOnlySocialTestCase):
 
         self.assertEqual(list(DeviceToken.objects.values_list('platform', flat=True)), ['web'])
 
+    def test_signing_out_removes_push_tokens_from_before_logins_were_identified(self):
+        # Nothing says which device such a token belongs to, so it may be the
+        # one being signed out. The others register again when next opened.
+        mac = self._login()[Fields.session_management_token]
+        phone = self._login(IOS_APP)[Fields.session_management_token]
+        self._call('post', 'register_device', mac, data={Fields.platform: 'web', Fields.token: 'web-token'})
+        DeviceToken.objects.create(user=self.user, platform='ios', token='old-token')
+        other = get_user_model().objects.create_user(username='someone_else', email='else@test.com')
+        DeviceToken.objects.create(user=other, platform='ios', token='other-token')
+
+        self._sign_out(mac, self._devices(mac)[1][Fields.device_identifier])
+
+        self.assertFalse(self._is_signed_in(phone))
+        self.assertEqual(set(DeviceToken.objects.values_list('token', flat=True)), {'web-token', 'other-token'})
+
     def test_refuses_to_sign_out_the_current_device(self):
         token = self._login()[Fields.session_management_token]
         self.assertEqual(self._sign_out(token, self._devices(token)[0][Fields.device_identifier]).status_code, 400)

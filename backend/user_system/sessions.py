@@ -13,6 +13,7 @@ import uuid
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
@@ -103,9 +104,8 @@ def create_session(user, ip, request, login_identifier, **fields):
 
 def ensure_login_identifier(session, login_identifier=None):
     """The session's login identifier, giving it one first if it predates them.
-
-    A conditional update, so that of two requests doing this at once one wins
-    and both return its value."""
+    None if the session has ended. Call with the user's row locked: otherwise a
+    session could leave "Earlier sign-ins" while those are being signed out."""
     if session.login_identifier is None:
         Session.objects.filter(pk=session.pk, login_identifier__isnull=True).update(
             login_identifier=login_identifier or uuid.uuid4())
@@ -115,14 +115,20 @@ def ensure_login_identifier(session, login_identifier=None):
 
 
 def record_activity(session, ip, request):
-    """Note that the session was just used, from where and by what."""
-    ensure_login_identifier(session)
+    """Note that the session was just used, from where and by what. Returns False
+    if it turned out to have ended."""
+    if session.login_identifier is None:
+        with transaction.atomic():
+            lock_user(session.management_user)
+            if ensure_login_identifier(session) is None:
+                return False
     now = timezone.now()
     if session.last_active_time is not None and now - session.last_active_time < SESSION_ACTIVITY_INTERVAL:
-        return
+        return True
     # update(), not save(): save() would put back a session signed out meanwhile.
     Session.objects.filter(pk=session.pk).update(
         last_active_time=now, ip=ip, user_agent=get_user_agent(request))
+    return True
 
 
 def list_devices(user, current_token):
@@ -178,8 +184,10 @@ def _end_logins(user, logins):
     LoginCookie.objects.filter(logins, cookie_user=user).delete()
     Session.objects.filter(logins, management_user=user).delete()
     # Or the device would go on showing this account's notifications. It
-    # registers again the next time someone signs in on it.
-    DeviceToken.objects.filter(logins, user=user).delete()
+    # registers again the next time someone signs in on it. A token from before
+    # logins were identified may be this device's, so those go too: any other
+    # device registers its own again the next time it is opened.
+    DeviceToken.objects.filter(logins | Q(login_identifier__isnull=True), user=user).delete()
 
 
 def drop_unverified_logins(user):

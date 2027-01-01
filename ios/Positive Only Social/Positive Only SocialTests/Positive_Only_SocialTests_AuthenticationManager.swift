@@ -6,6 +6,7 @@
 //
 
 import Testing
+import Combine
 import Foundation
 @testable import Positive_Only_Social
 
@@ -174,6 +175,26 @@ struct Positive_Only_SocialTests_AuthenticationManager {
         try await Task.sleep(for: .seconds(TestConstants.shortTimeout))
         #expect(sut.isLoggedIn == false)
         #expect(sut.session == nil)
+        #expect(sut.logoutCallCount == 1)
+    }
+
+    @Test mutating func testSessionEndedNotification_DoesNotClearALoginRightAfter() async throws {
+        sut = AuthenticationManager(shouldAutoLogin: false, keychainHelper: keychain, notificationCenter: notificationCenter)
+        sut.login(with: UserSession(sessionToken: "token", username: "username", userId: "user-id", isIdentityVerified: false))
+        let newSession = UserSession(sessionToken: "new-token", username: "username", userId: "user-id", isIdentityVerified: false)
+        // Subscribed after the manager, so this runs right after it handles the
+        // notification, ahead of any Task it starts.
+        let manager = sut!
+        let subscription = notificationCenter.publisher(for: .sessionEnded)
+            .receive(on: DispatchQueue.main)
+            .sink { _ in MainActor.assumeIsolated { manager.login(with: newSession) } }
+        defer { subscription.cancel() }
+
+        notificationCenter.post(name: .sessionEnded, object: "token")
+        try await Task.sleep(for: .seconds(TestConstants.shortTimeout))
+
+        #expect(sut.session == newSession)
+        #expect(sut.isLoggedIn == true)
         #expect(sut.logoutCallCount == 1)
     }
 

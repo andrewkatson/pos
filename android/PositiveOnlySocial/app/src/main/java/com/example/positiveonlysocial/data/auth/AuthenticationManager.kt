@@ -384,33 +384,39 @@ class AuthenticationManager(
      * This function is 'suspend' as it performs secure disk I/O.
      */
     suspend fun logout() {
-        AudienceSaves.dropWaiting()
-
         // Drop the prompt before waiting on the lock: logging out is also how
         // the user declines the policy, and the dialog should close at once
         // rather than linger until the session is cleared.
+        dropPendingWork()
+
+        // Use mutex.withLock to ensure atomic operation
+        mutex.withLock { clearSession() }
+    }
+
+    private fun dropPendingWork() {
+        AudienceSaves.dropWaiting()
         privacyPolicyCheckGeneration += 1
         _isCheckingPrivacyPolicyAcceptance.value = false
         _needsPrivacyPolicyAcceptance.value = false
+    }
 
-        // Use mutex.withLock to ensure atomic operation
-        mutex.withLock {
-            logoutCallCount += 1
+    /** Call while holding [mutex]. */
+    private fun clearSession() {
+        logoutCallCount += 1
 
-            try {
-                // Delete the session from secure storage
-                keychainHelper.delete(keychainService, sessionAccount)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to delete session", e)
-                // Even if delete fails, we log out from the app's state
-            }
-
-            // Clear the published properties
-            _session.value = null
-            _isLoggedIn.value = false
-            // Again, for a save that read the stored token before it was deleted.
-            AudienceSaves.dropWaiting()
+        try {
+            // Delete the session from secure storage
+            keychainHelper.delete(keychainService, sessionAccount)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to delete session", e)
+            // Even if delete fails, we log out from the app's state
         }
+
+        // Clear the published properties
+        _session.value = null
+        _isLoggedIn.value = false
+        // Again, for a save that read the stored token before it was deleted.
+        AudienceSaves.dropWaiting()
     }
 
     /**
@@ -425,10 +431,16 @@ class AuthenticationManager(
     /**
      * The backend says [sessionToken] has ended, e.g. it was signed out from
      * another device (issue #699). Ignored for a session that has since been
-     * replaced, so a late answer can't end the new one.
+     * replaced, so a late answer can't end the new one. Compared and cleared
+     * under one lock, since a login may be saving its session meanwhile.
      */
     suspend fun onSessionEnded(sessionToken: String) {
-        if (_session.value?.sessionToken == sessionToken) forceLogout()
+        mutex.withLock {
+            if (_session.value?.sessionToken != sessionToken) return
+            dropPendingWork()
+            clearSession()
+            _forcedLogout.value = true
+        }
     }
 
     /**

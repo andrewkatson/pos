@@ -56,8 +56,10 @@ class AuthenticationManagerTest {
         private val saveFailure: Exception? = null
     ) : KeychainHelperProtocol {
         val storage = mutableMapOf<String, Any?>()
+        var onSave: () -> Unit = {}
 
         override fun <T> save(value: T, service: String, account: String) {
+            onSave()
             saveFailure?.let { throw it }
             storage["$service:$account"] = value
         }
@@ -102,6 +104,26 @@ class AuthenticationManagerTest {
         manager.onSessionEnded(session.sessionToken)
         assertFalse(manager.isLoggedIn.value)
         assertTrue(manager.forcedLogout.value)
+    }
+
+    @Test
+    fun `an ended session does not take a login being saved with it (issue 699)`() = runTest {
+        val keychain = FakeKeychainHelper()
+        val manager = AuthenticationManager(keychain)
+        manager.login(session)
+        val newSession = session.copy(sessionToken = "new-token")
+        // The old session is refused while the login holds the lock. Unconfined,
+        // so it runs until it has to wait for that.
+        keychain.onSave = {
+            launch(UnconfinedTestDispatcher(testScheduler)) { manager.onSessionEnded(session.sessionToken) }
+        }
+
+        manager.login(newSession)
+        runCurrent()
+
+        assertEquals(newSession, manager.session.value)
+        assertTrue(keychain.storage.containsValue(newSession))
+        assertFalse(manager.forcedLogout.value)
     }
 
     @Test

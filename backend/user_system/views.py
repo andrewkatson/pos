@@ -452,7 +452,8 @@ def api_login_required(view_func):
         request.user = user
         request.token = token
         try:
-            sessions.record_activity(session, _get_client_ip(None, request), request)
+            if not sessions.record_activity(session, _get_client_ip(None, request), request):
+                return JsonResponse({'error': INVALID_SESSION_TOKEN}, status=401)
             return view_func(request, *args, **kwargs)
         except Ratelimited:
             raise
@@ -6906,14 +6907,17 @@ def register_device(request):
         return log_and_return_json(
             "register_device", {'error': f"Invalid fields {invalid_fields}"}, status=400)
 
-    DeviceToken.objects.update_or_create(
-        platform=platform, token=token,
-        defaults={
-            'user': request.user,
-            'login_identifier': Session.objects.filter(management_token=request.token).values_list(
-                'login_identifier', flat=True).first(),
-        },
-    )
+    with transaction.atomic():
+        # Locked, or a device being signed out (issue #699) could put its token
+        # back just after that removed it.
+        user = sessions.lock_user(request.user)
+        session = Session.objects.filter(management_user=user, management_token=request.token).first()
+        if session is None:
+            return log_and_return_json("register_device", {'error': INVALID_SESSION_TOKEN}, status=401)
+        DeviceToken.objects.update_or_create(
+            platform=platform, token=token,
+            defaults={'user': user, 'login_identifier': session.login_identifier},
+        )
     logger.info(f"Device registered ({platform}) for user_id: {request.user.id}")
     return log_and_return_json("register_device", {'message': "Device registered."})
 

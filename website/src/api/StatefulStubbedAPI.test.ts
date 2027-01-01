@@ -255,6 +255,22 @@ test('signed-in devices can be listed and signed out (issue #699)', async () => 
   await expect(api.getCurrentUser()).rejects.toThrow('Invalid session')
 })
 
+test('a remembered device that was signed out cannot refresh its way back in (issue #699)', async () => {
+  const api = new StatefulStubbedAPI()
+  const body = { username_or_email: 'viewer', password: 'password123' }
+  await register(api, 'viewer')
+  const laptop = (await api.login({ ...body, remember_me: false })) as AuthResponse
+  const phone = (await api.login({ ...body, remember_me: true })) as AuthResponse
+
+  api.setToken(laptop.session_management_token)
+  await api.signOutOtherDevices()
+
+  await expect(
+    api.loginWithRememberMe({ session_management_token: phone.session_management_token }),
+  ).rejects.toThrow('Original session token is invalid')
+  expect((await api.getSignedInDevices()).devices).toHaveLength(1)
+})
+
 test('getBlockedUsers lists blocks sorted by username and empties after unblock', async () => {
   const api = new StatefulStubbedAPI()
   await register(api, 'zed')

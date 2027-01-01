@@ -84,6 +84,27 @@ struct Positive_Only_SocialTests_SignedInDevicesViewModel {
         #expect(sut.devices.count == 1)
     }
 
+    @Test func testSignedOutDevice_CannotRefreshItsWayBackIn() async throws {
+        let (sut, _) = try await makeSUT()
+        struct Remembered: Decodable {
+            let session_management_token: String
+            let series_identifier: String
+            let login_cookie_token: String
+        }
+        let phone = try JSONDecoder().decode(Remembered.self, from: await stubAPI.loginUser(
+            usernameOrEmail: "deviceUser", password: "123", rememberMe: "true", ip: "127.0.0.1"))
+
+        await sut.signOutOthers()
+
+        await #expect(throws: APIError.self) {
+            try await stubAPI.loginUserWithRememberMe(
+                sessionManagementToken: phone.session_management_token, seriesIdentifier: phone.series_identifier,
+                loginCookieToken: phone.login_cookie_token, ip: "127.0.0.1")
+        }
+        await sut.load()
+        #expect(sut.devices.count == 1)
+    }
+
     @Test func testDetails_LeavesOutWhatIsNotKnown() throws {
         let now = try #require(RelativeTime.date(from: "2027-01-15T12:00:00+00:00"))
         var device = SignedInDevice(id: "1", deviceName: "Vibes for iOS", ip: "203.0.113.7", loginTime: nil,

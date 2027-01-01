@@ -20,7 +20,8 @@ class StatefulStubbedApiDevicesTest {
     @Test
     fun `devices can be listed and signed out`() = runTest {
         api.register(RegisterRequest("ada", "ada@test.com", "Password1", "false", "127.0.0.1", "1970-01-01"))
-        val phone = login().sessionToken!!
+        val phoneLogin = login()
+        val phone = phoneLogin.sessionToken!!
         val here = login()
         // A refresh stays the same device.
         val token = api.loginUserWithRememberMe(
@@ -33,6 +34,11 @@ class StatefulStubbedApiDevicesTest {
 
         assertTrue(api.signOutDevice(token, devices[1].deviceIdentifier).isSuccessful)
         assertFalse(api.getCurrentUser(phone).isSuccessful)
+        assertFalse(
+            api.loginUserWithRememberMe(
+                TokenRefreshRequest(phone, phoneLogin.seriesIdentifier!!, phoneLogin.loginCookieToken!!, "127.0.0.1")
+            ).isSuccessful
+        )
         assertEquals(2, api.getSignedInDevices(token).body()!!.devices.size)
 
         assertTrue(api.signOutOtherDevices(token).isSuccessful)

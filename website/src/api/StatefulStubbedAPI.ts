@@ -758,16 +758,20 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
       throw new ApiError(400, 'Login cookie token does not match')
     }
 
+    // Only a live session can be refreshed: one that was signed out can't.
+    const oldSession = this.sessions.find(
+      (s) => s.managementToken === body.session_management_token && s.userId === cookie.userId,
+    )
+    if (!oldSession) {
+      throw new ApiError(400, 'Original session token is invalid')
+    }
+
     // Rotate the cookie token.
     cookie.token = newId()
     this.rememberMeCookie = { ...cookie }
 
-    const oldSession = this.sessions.find(
-      (s) => s.managementToken === body.session_management_token,
-    )
-    const userId = oldSession ? oldSession.userId : cookie.userId
     const newSessionToken = newId()
-    this.addSession(newSessionToken, userId, oldSession)
+    this.addSession(newSessionToken, oldSession.userId, oldSession)
 
     this.setToken(newSessionToken)
     return { session_management_token: newSessionToken }

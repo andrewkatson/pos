@@ -25,7 +25,8 @@ from .. import moderation, tasks
 from ..classifiers.classifier_utils import ClassificationResult
 from ..classifiers.classifier_constants import POSITIVE_IMAGE_FILENAME, POSITIVE_TEXT
 from ..constants import Fields, HIDDEN_REASON_REPORTS, REVIEW_STATUS_HIDDEN, REVIEW_STATUS_PENDING
-from ..models import Comment, LoginCookie, ModerationReview, Post, PostImageReplacement, Session
+from ..models import Comment, DeviceToken, LoginCookie, ModerationReview, Post, PostImageReplacement, Session
+from ..sessions import EARLIER_LOGINS_IDENTIFIER
 from ..uncompressed_images import has_free_slot
 
 # Generous: a timeout here means a lock was never released, not a slow runner.
@@ -424,6 +425,36 @@ class RowLockOrderTests(PositiveOnlySocialTransactionTestCase):
 
         self.assertEqual((refreshed.status_code, signed_out.status_code), (200, 200))
         self._assert_login_ended(login, identifier)
+
+    def _request(self, method, view, login, data=None):
+        return getattr(Client(), method)(
+            reverse(view), data=data, content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {login[Fields.session_management_token]}')
+
+    def test_push_registration_waiting_on_a_sign_out_is_refused(self):
+        login = self._remembered_login()
+
+        signed_out, registered = self._run_second_while_first_holds_lock(
+            lambda: self._sign_out(login), USER_ROW_LOCK,
+            lambda: self._request('post', 'register_device', login, {
+                Fields.platform: 'ios', Fields.token: 'token'}))
+
+        self.assertEqual((signed_out.status_code, registered.status_code), (200, 401))
+        self.assertFalse(DeviceToken.objects.exists())
+
+    def test_using_an_older_session_waits_for_a_sign_out_of_those_and_is_refused(self):
+        login = self._remembered_login()
+        Session.objects.filter(management_token=login[Fields.session_management_token]).update(
+            login_identifier=None)
+
+        signed_out, used = self._run_second_while_first_holds_lock(
+            lambda: Client().post(
+                reverse('sign_out_device', args=[EARLIER_LOGINS_IDENTIFIER]), **self.author_header),
+            USER_ROW_LOCK, lambda: self._request('get', 'get_current_user', login))
+
+        self.assertEqual((signed_out.status_code, used.status_code), (200, 401))
+        self.assertFalse(Session.objects.filter(
+            management_token=login[Fields.session_management_token]).exists())
 
     def test_refresh_waiting_on_a_sign_out_is_refused(self):
         login = self._remembered_login()

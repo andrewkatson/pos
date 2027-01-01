@@ -861,6 +861,10 @@ final class StatefulStubbedAPI: Networking {
             // If tokens are invalid, throw an error
             throw APIError.badServerResponse(statusCode: 401) // Unauthorized
         }
+        // Only a live session can be refreshed: one that was signed out can't.
+        guard let refreshed = findSession(byToken: sessionManagementToken), refreshed.userId == user.id else {
+            throw APIError.serverError(statusCode: 400, serverMessage: "Original session token is invalid")
+        }
         
         // On success, issue a new cookie token AND a new session token.
         // NOTE: This assumes the backend's intent is to grant a full session.
@@ -871,10 +875,8 @@ final class StatefulStubbedAPI: Networking {
         
         // 2. Create a new session for the user
         var newSession = MockSession(managementToken: generateToken(), userId: user.id, ip: ip)
-        if let refreshed = findSession(byToken: sessionManagementToken), refreshed.userId == user.id {
-            newSession.loginIdentifier = refreshed.loginIdentifier
-            newSession.loginTime = refreshed.loginTime
-        }
+        newSession.loginIdentifier = refreshed.loginIdentifier
+        newSession.loginTime = refreshed.loginTime
         sessions.append(newSession)
 
         struct Fields: Codable {

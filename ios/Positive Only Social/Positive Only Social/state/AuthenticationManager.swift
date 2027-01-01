@@ -105,7 +105,10 @@ final class AuthenticationManager: ObservableObject {
             .sink { [weak self] notification in
                 guard let self, let token = notification.object as? String,
                       token == self.session?.sessionToken, !self.isLoggingOut else { return }
-                self.logout()
+                // At once, not in a Task like logout(): a login could get in
+                // before that ran and be cleared instead.
+                self.beginLogout()
+                self.clearSession()
             }
             .store(in: &cancellables)
     }
@@ -272,6 +275,11 @@ final class AuthenticationManager: ObservableObject {
     }
 
     func logout() {
+        beginLogout()
+        Task { clearSession() }
+    }
+
+    private func beginLogout() {
         logoutCallCount += 1
         isLoggingOut = true
         if let token = session?.sessionToken { SavedAudience.endSession(token) }
@@ -282,15 +290,15 @@ final class AuthenticationManager: ObservableObject {
         privacyPolicyCheckGeneration += 1
         isCheckingPrivacyPolicyAcceptance = false
         needsPrivacyPolicyAcceptance = false
+    }
 
-        Task {
-            // Delete the *entire* session object
-            try? keychainHelper.delete(service: keychainService, account: sessionAccount)
-            
-            // Clear the published properties
-            self.session = nil
-            self.isLoggedIn = false
-            self.isLoggingOut = false
-        }
+    private func clearSession() {
+        // Delete the *entire* session object
+        try? keychainHelper.delete(service: keychainService, account: sessionAccount)
+
+        // Clear the published properties
+        self.session = nil
+        self.isLoggedIn = false
+        self.isLoggingOut = false
     }
 }

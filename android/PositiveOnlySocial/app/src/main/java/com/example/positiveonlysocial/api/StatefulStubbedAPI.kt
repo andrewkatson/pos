@@ -618,24 +618,17 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             return errorGeneric(404, "Login cookie token does not match")
         }
 
+        // Only a live session can be refreshed: one that was signed out can't.
+        val oldSession = sessions.find {
+            it.managementToken == request.sessionToken && it.userId == cookie.userId
+        } ?: return errorGeneric(400, "Original session token is invalid")
+
         // Rotate tokens
         val newCookieToken = UUID.randomUUID().toString()
         cookie.token = newCookieToken
 
         val newSessionToken = UUID.randomUUID().toString()
-        // Look up user from the old session token provided in request
-        val oldSession = sessions.find { it.managementToken == request.sessionToken }
-
-        if (oldSession == null) {
-            // Fallback: find user by cookie (The python code actually checks the user via session first)
-            // Logic deviation handling: strict to python code, if session invalid, it errors.
-            // But strictly, if the cookie is valid, we know the user.
-            // We will stick to finding user via the cookie relation for the stub to work robustly.
-            val user = users.find { it.id == cookie.userId }!!
-            sessions.add(SessionMock(newSessionToken, user.id, request.ip))
-        } else {
-            sessions.add(oldSession.copy(managementToken = newSessionToken, ip = request.ip))
-        }
+        sessions.add(oldSession.copy(managementToken = newSessionToken, ip = request.ip))
 
         simulatedAuthToken = newSessionToken
 
