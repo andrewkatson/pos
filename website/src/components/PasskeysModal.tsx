@@ -31,6 +31,7 @@ function PasskeysModal({ onClose }: PasskeysModalProps) {
   // the next go with them, so all of them return the focus to the first's opener.
   const [opener] = useState(findOpener)
   const [list, setList] = useState<PasskeyList | null>(null)
+  const [loadRound, setLoadRound] = useState(0)
   const [isAdding, setIsAdding] = useState(false)
   const [removing, setRemoving] = useState<Passkey | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -50,7 +51,7 @@ function PasskeysModal({ onClose }: PasskeysModalProps) {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [loadRound])
 
   async function remove(passkey: Passkey) {
     setIsBusy(true)
@@ -172,17 +173,19 @@ function PasskeysModal({ onClose }: PasskeysModalProps) {
         <button type="button" className="modal__cancel" onClick={onClose}>
           Close
         </button>
-        {list && isPasskeySupported() && (
+        {/* One button, so that the focus stays on it when trying again works. */}
+        {(list ? isPasskeySupported() : errorMessage !== null || loadRound > 0) && (
           <button
             type="button"
             className="modal__confirm"
             onClick={() => {
               setErrorMessage(null)
               setStatusMessage(null)
-              setIsAdding(true)
+              if (list) setIsAdding(true)
+              else setLoadRound(round => round + 1)
             }}
           >
-            Add a Passkey
+            {list ? 'Add a Passkey' : 'Try Again'}
           </button>
         )}
       </div>

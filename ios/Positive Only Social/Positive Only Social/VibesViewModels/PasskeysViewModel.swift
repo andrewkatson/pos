@@ -27,7 +27,7 @@ final class PasskeysViewModel: ObservableObject {
     /// Nil until the list has loaded; adding needs to know both of these.
     @Published private(set) var hasPassword: Bool?
     @Published private(set) var needsCode = false
-    @Published private(set) var isLoading = false
+    @Published private(set) var loadFailed = false
     @Published private(set) var isBusy = false
     /// For the list screen.
     @Published var errorMessage: String?
@@ -69,8 +69,7 @@ final class PasskeysViewModel: ObservableObject {
     }
 
     func load() async {
-        isLoading = true
-        defer { isLoading = false }
+        loadFailed = false
         do {
             let data = try await api.getPasskeys(sessionManagementToken: sessionToken())
             let list = try JSONDecoder().decode(PasskeyListFields.self, from: data)
@@ -78,7 +77,10 @@ final class PasskeysViewModel: ObservableObject {
             hasPassword = list.hasPassword
             needsCode = list.totpEnabled
         } catch {
-            if !error.isCancellation { errorMessage = error.userFacingMessage }
+            if !error.isCancellation {
+                loadFailed = true
+                errorMessage = error.userFacingMessage
+            }
         }
     }
 

@@ -121,6 +121,21 @@ class PasskeysViewModelTest {
     }
 
     @Test
+    fun `a failed load is over and can be tried again`() = runTest {
+        // Nobody is signed in yet.
+        val viewModel = PasskeysViewModel(api, keychain)
+        viewModel.load()
+        assertTrue(viewModel.loadFailed.value)
+        assertNotNull(viewModel.errorMessage.value)
+        assertNull(viewModel.list.value)
+
+        signUp()
+        viewModel.load()
+        assertFalse(viewModel.loadFailed.value)
+        assertNotNull(viewModel.list.value)
+    }
+
+    @Test
     fun `a wrong password is explained and never reaches the device`() = runTest {
         signUp()
         val viewModel = loadedViewModel()

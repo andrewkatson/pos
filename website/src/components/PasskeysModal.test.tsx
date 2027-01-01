@@ -161,6 +161,15 @@ test('refusals are explained and a spent go-ahead is dropped', async () => {
   expect(screen.getByLabelText('Current password')).toBeInTheDocument()
 })
 
+test('a failed load can be tried again without losing the focus', async () => {
+  list.mockRejectedValueOnce(new Error('Network down'))
+  render(<PasskeysModal onClose={vi.fn()} />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('Network down')
+  await userEvent.click(screen.getByRole('button', { name: 'Try Again' }))
+  expect(await screen.findByRole('button', { name: 'Add a Passkey' })).toHaveFocus()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
 test('removes a passkey after asking', async () => {
   list.mockResolvedValue({ passkeys: [PHONE], has_password: true, totp_enabled: false })
   render(<PasskeysModal onClose={vi.fn()} />)

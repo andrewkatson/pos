@@ -22,9 +22,8 @@ struct PasskeysView: View {
     }
 
     private var emptyText: String {
-        if viewModel.isLoading { return "Loading…" }
-        // Still nil once loading is over means that it failed.
-        return viewModel.hasPassword == nil ? "Your passkeys couldn't be loaded." : "You don't have any passkeys yet."
+        if viewModel.hasPassword != nil { return "You don't have any passkeys yet." }
+        return viewModel.loadFailed ? "Your passkeys couldn't be loaded." : "Loading…"
     }
 
     var body: some View {
@@ -33,6 +32,10 @@ struct PasskeysView: View {
                 if viewModel.passkeys.isEmpty {
                     Text(emptyText)
                         .foregroundColor(.secondary)
+                }
+                if viewModel.loadFailed && viewModel.hasPassword == nil {
+                    Button("Try Again") { Task { await viewModel.load() } }
+                        .accessibilityIdentifier("ReloadPasskeysButton")
                 }
                 ForEach(viewModel.passkeys) { passkey in
                     HStack {
@@ -67,6 +70,7 @@ struct PasskeysView: View {
         .navigationTitle("Passkeys")
         .navigationBarTitleDisplayMode(.inline)
         .task { await viewModel.load() }
+        .announcing(viewModel.statusMessage)
         .sheet(isPresented: $showingAdd, onDismiss: viewModel.resetAdding) {
             AddPasskeySheet(viewModel: viewModel, googleSignIn: googleSignIn)
         }
@@ -86,6 +90,16 @@ struct PasskeysView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(viewModel.errorMessage ?? "")
+        }
+    }
+}
+
+private extension View {
+    /// Has VoiceOver read `message` out when it appears: nothing else tells its
+    /// user that text has turned up elsewhere on the screen.
+    func announcing(_ message: String?) -> some View {
+        onChange(of: message) { _, message in
+            if let message { AccessibilityNotification.Announcement(message).post() }
         }
     }
 }
@@ -148,6 +162,7 @@ private struct AddPasskeySheet: View {
             }
         }
         .interactiveDismissDisabled(viewModel.isBusy)
+        .announcing(viewModel.addErrorMessage)
     }
 
     @ViewBuilder

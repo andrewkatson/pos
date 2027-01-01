@@ -36,6 +36,9 @@ class PasskeysViewModel(
     private val _list = MutableStateFlow<PasskeysResponse?>(null)
     val list: StateFlow<PasskeysResponse?> = _list.asStateFlow()
 
+    private val _loadFailed = MutableStateFlow(false)
+    val loadFailed: StateFlow<Boolean> = _loadFailed.asStateFlow()
+
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
@@ -90,12 +93,14 @@ class PasskeysViewModel(
     }
 
     fun load() {
+        _loadFailed.value = false
         viewModelScope.launch {
             try {
                 _list.value = api.getPasskeys(token()).orThrow(LOAD_FAILED)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                _loadFailed.value = true
                 _errorMessage.value = messageFor(e, LOAD_FAILED)
             }
         }

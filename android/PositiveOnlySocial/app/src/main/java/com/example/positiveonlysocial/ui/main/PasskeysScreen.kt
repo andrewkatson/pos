@@ -14,7 +14,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -60,6 +62,7 @@ fun PasskeysScreen(
     PositiveOnlySocialTheme {
         val viewModel: PasskeysViewModel = viewModel(factory = PasskeysViewModelFactory(api, keychainHelper))
         val list by viewModel.list.collectAsState()
+        val loadFailed by viewModel.loadFailed.collectAsState()
         val isBusy by viewModel.isBusy.collectAsState()
         val isAdding by viewModel.isAdding.collectAsState()
         val errorMessage by viewModel.errorMessage.collectAsState()
@@ -127,9 +130,16 @@ fun PasskeysScreen(
                             "No two-factor code needed."
                     )
                 }
-                statusMessage?.let { item { Text(it, modifier = Modifier.testTag("PasskeyStatusText")) } }
+                statusMessage?.let { item { Text(it, modifier = Modifier.announced().testTag("PasskeyStatusText")) } }
                 val passkeys = list?.passkeys.orEmpty()
-                if (passkeys.isEmpty()) {
+                if (list == null && loadFailed) {
+                    item {
+                        Text("Your passkeys couldn't be loaded.")
+                        Button(onClick = { viewModel.load() }, modifier = Modifier.testTag("ReloadPasskeysButton")) {
+                            Text("Try Again")
+                        }
+                    }
+                } else if (passkeys.isEmpty()) {
                     item { Text(if (list == null) "Loading…" else "You don't have any passkeys yet.") }
                 }
                 items(passkeys, key = { it.passkeyId }) { passkey ->
@@ -166,6 +176,9 @@ fun PasskeysScreen(
         }
     }
 }
+
+/** Has a screen reader read the text out when it appears or changes. */
+private fun Modifier.announced() = semantics { liveRegion = LiveRegionMode.Polite }
 
 @Composable
 private fun AddPasskeyDialog(
@@ -214,7 +227,7 @@ private fun AddPasskeyDialog(
                     else "First, confirm it's you. Your device will then ask where to save the passkey."
                 )
                 errorMessage?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("AddPasskeyError"))
+                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.announced().testTag("AddPasskeyError"))
                 }
                 TextField(
                     value = name,

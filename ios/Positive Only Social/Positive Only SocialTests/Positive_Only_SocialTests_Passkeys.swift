@@ -125,6 +125,18 @@ struct Positive_Only_SocialTests_Passkeys {
         await #expect(throws: APIError.self) { try await signInWithPasskey() }
     }
 
+    @Test func testAFailedLoadIsOverAndCanBeTriedAgain() async throws {
+        // Nobody is signed in yet.
+        let sut = await makeSUT()
+        #expect(sut.errorMessage != nil)
+        #expect(sut.loadFailed)
+
+        _ = try await signUp()
+        await sut.load()
+        #expect(!sut.loadFailed)
+        #expect(sut.hasPassword == true)
+    }
+
     @Test func testWrongPasswordIsExplainedAndNeverReachesTheDevice() async throws {
         _ = try await signUp()
         let sut = await makeSUT()
