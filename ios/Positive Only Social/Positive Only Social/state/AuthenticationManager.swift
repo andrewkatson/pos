@@ -133,14 +133,9 @@ final class AuthenticationManager: ObservableObject {
         }
     }
     
-    /// Call this after your API login call succeeds.
-    ///
-    /// - Parameter keepPrivacyPolicyAcceptance: Pass true only when updating the
-    ///   session of a user who is already signed in and using the app (identity
-    ///   verification rewrites it in place), so they aren't asked to accept the
-    ///   privacy policy again mid-session (#620). Every other login — a sign-in,
-    ///   or remember-me auto-login — asks.
-    func login(with sessionData: UserSession, keepPrivacyPolicyAcceptance: Bool = false) {
+    /// Call this after your API login call succeeds. To change the details of
+    /// the session in use, call `updateSession` instead.
+    func login(with sessionData: UserSession) {
         
         // --- Acquire lock for thread-safety ---
         lock.lock()
@@ -151,12 +146,9 @@ final class AuthenticationManager: ObservableObject {
             // Save the *entire* session object to the Keychain
             try keychainHelper.save(sessionData, for: keychainService, account: sessionAccount)
 
-            // Signing in checks the privacy policy acceptance afresh (#620),
-            // unless this only updates the session of someone already using
-            // the app.
-            if !keepPrivacyPolicyAcceptance || !self.isLoggedIn {
-                startPrivacyPolicyCheck()
-            }
+            // Signing in, or remember-me auto-login, checks the privacy policy
+            // acceptance afresh (#620).
+            startPrivacyPolicyCheck()
 
             if let old = session?.sessionToken, old != sessionData.sessionToken {
                 SavedAudience.endSession(old)
@@ -172,6 +164,20 @@ final class AuthenticationManager: ObservableObject {
         }
     }
     
+    /// Replaces the details of the session in use after a request made with it
+    /// changed them (a rename, identity verification). Returns false, changing
+    /// nothing, if that session has ended or been replaced since: a late answer
+    /// must not bring it back (issue #699). Keeps the privacy policy answer, so
+    /// nobody is asked again mid-session (#620).
+    func updateSession(_ updated: UserSession) throws -> Bool {
+        guard session?.sessionToken == updated.sessionToken else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        try keychainHelper.save(updated, for: keychainService, account: sessionAccount)
+        session = updated
+        return true
+    }
+
     /// Whether a version on record covers the one this build shows. Versions
     /// are `YYYY-MM-DD` dates, so they compare as strings; someone who accepted
     /// a newer copy on a more up-to-date client isn't asked about this one.

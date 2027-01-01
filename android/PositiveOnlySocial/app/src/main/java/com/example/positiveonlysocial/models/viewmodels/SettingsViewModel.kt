@@ -422,9 +422,8 @@ class SettingsViewModel(
                 val body = response.body()
                 if (response.isSuccessful && body != null) {
                     val renamed = userSession.copy(username = body.username)
-                    keychainHelper.save(renamed, service, account)
-                    // Same session, just renamed: keep the privacy policy answer (#620).
-                    authenticationManager.login(renamed, keepPrivacyPolicyAcceptance = true)
+                    // If the session has ended meanwhile, there is nobody here to tell.
+                    if (!authenticationManager.updateSession(renamed)) return@launch
                     val heldUntil = body.formerUsernameHeldUntil?.let {
                         try { java.time.Instant.parse(it).toEpochMilli() } catch (e: Exception) { null }
                     }
@@ -743,10 +742,8 @@ class SettingsViewModel(
                     if (response.isSuccessful) {
                         // Update local session to verified
                         val newSession = userSession.copy(isIdentityVerified = true)
-                        keychainHelper.save(newSession, service, account)
-                        // Same user, same session, mid-use: keep their privacy
-                        // policy answer rather than asking again (#620).
-                        authenticationManager.login(newSession, keepPrivacyPolicyAcceptance = true)
+                        // If the session has ended meanwhile, there is nobody here to tell.
+                        if (!authenticationManager.updateSession(newSession)) return@launch
                         
                         _verificationMessage.value = "Identity verified successfully!"
                         _showingVerificationAlert.value = true

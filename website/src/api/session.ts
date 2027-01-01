@@ -127,6 +127,39 @@ export function clearSession(): void {
   resetPrivacyPolicyAcceptance()
 }
 
+/**
+ * Clears the session unless the stored one is not `expected`. Then another tab
+ * has signed in, and this one restarts with that session instead. Returns
+ * whether it was cleared.
+ */
+export function clearSessionUnlessReplaced(expected: string | null): boolean {
+  const stored = getStoredSessionToken()
+  if (stored !== null && stored !== expected) {
+    window.location.reload()
+    return false
+  }
+  clearSession()
+  return true
+}
+
+/**
+ * Logs out, locally even if the backend call fails. Returns false if another
+ * tab's newer session was left in place (see clearSessionUnlessReplaced).
+ */
+export async function logOut(): Promise<boolean> {
+  const sent = apiClient.getToken()
+  // The stored token can already differ from this tab's, because each new tab
+  // refreshes a remembered login. Logging out is still meant for that one...
+  let expected = getStoredSessionToken()
+  try {
+    await apiClient.logout()
+  } catch (err) {
+    // ...unless this tab's login turns out to have ended before (issue #699).
+    if ((err as { status?: number }).status === 401) expected = sent
+  }
+  return clearSessionUnlessReplaced(expected)
+}
+
 // "Remember Me" credentials live in an HttpOnly cookie the backend sets, so no
 // script on the page can read them (issue #268). All that is stored here is
 // that there is one, so startup knows to rotate the session (see rememberMe.ts).

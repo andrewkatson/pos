@@ -15,6 +15,7 @@ import { readBothPolicies } from '../test/readBothPolicies'
 vi.mock('../api/client', () => ({
   apiClient: {
     logout: vi.fn(),
+    getToken: vi.fn(),
     setToken: vi.fn(),
     getCurrentUser: vi.fn(),
     acceptPolicies: vi.fn(),

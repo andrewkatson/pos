@@ -377,8 +377,9 @@ struct Positive_Only_SocialTests_AuthenticationManager {
         sut.acceptPrivacyPolicy()
 
         // When: Their session is updated in place (identity verification)
-        sut.login(with: UserSession(sessionToken: "token", username: "username", userId: "1", isIdentityVerified: true),
-                  keepPrivacyPolicyAcceptance: true)
+        let verified = UserSession(sessionToken: "token", username: "username", userId: "1", isIdentityVerified: true)
+        #expect(try sut.updateSession(verified))
+        #expect(sut.session == verified)
 
         // Then: They aren't asked, or checked, again mid-session
         #expect(sut.needsPrivacyPolicyAcceptance == false)

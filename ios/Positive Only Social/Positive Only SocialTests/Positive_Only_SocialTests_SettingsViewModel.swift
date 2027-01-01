@@ -27,6 +27,15 @@ struct Positive_Only_SocialTests_SettingsViewModel {
                               keychainHelper: keychainHelper,
                               notificationCenter: notificationCenter)
     }
+
+    /// One signed in with a new account, whose session the view models find in
+    /// the keychain under the default account.
+    private func makeSignedInAuthManager(username: String) async throws -> AuthenticationManager {
+        let token = try await registerUserAndGetToken(username: username)
+        let authManager = makeAuthManager()
+        authManager.login(with: UserSession(sessionToken: token, username: username, userId: "1", isIdentityVerified: false))
+        return authManager
+    }
     
     // --- Keychain Test Fixtures ---
     
@@ -128,6 +137,40 @@ struct Positive_Only_SocialTests_SettingsViewModel {
         #expect(try keychainHelper.load(UserSession.self, from: GVOAppConstants.keychainService, account: "userSessionToken") == newSession)
     }
 
+    /// Another device ends the session while a rename or identity check is
+    /// pending; its answer must not bring that session back, or replace the one
+    /// the user has signed in with since (issue #699).
+    @Test(arguments: [false, true], [false, true])
+    func testSlowRenameOrVerification_LeavesTheSessionAlone(verifying: Bool, signedInAgain: Bool) async throws {
+        let authManager = try await makeSignedInAuthManager(username: "slowUpdate")
+        let token = try #require(authManager.session?.sessionToken)
+        let sut = SettingsViewModel(api: stubAPI, keychainHelper: keychainHelper)
+        let newSession = UserSession(sessionToken: "new-token", username: "slowUpdate", userId: "1", isIdentityVerified: false)
+        stubAPI.simulatedLatency = 1
+
+        if verifying {
+            sut.verifyIdentity(authManager: authManager, dateOfBirth: Date.now)
+        } else {
+            sut.changeUsername("slow_update_two", authManager: authManager)
+        }
+        await yield(for: .seconds(0.3))
+        notificationCenter.post(name: .sessionEnded, object: token)
+        await yield(for: .seconds(0.3))
+        #expect(authManager.isLoggedIn == false)
+        if signedInAgain { authManager.login(with: newSession) }
+        await yield()
+
+        if verifying {
+            #expect(stubAPI.findUser(byUsername: "slowUpdate")?.identityIsVerified == true, "The request should have finished")
+        } else {
+            #expect(stubAPI.findUser(byUsername: "slow_update_two") != nil, "The request should have finished")
+        }
+        let expected = signedInAgain ? newSession : nil
+        #expect(authManager.session == expected)
+        #expect(authManager.isLoggedIn == signedInAgain)
+        #expect(try keychainHelper.load(UserSession.self, from: GVOAppConstants.keychainService, account: "userSessionToken") == expected)
+    }
+
     // --- Delete Account Tests ---
     
     @Test func testDeleteAccount_Success_CallsAPIAndAuthManager() async throws {
@@ -172,21 +215,16 @@ struct Positive_Only_SocialTests_SettingsViewModel {
     
     @Test func testVerifyIdentity_Success_CallsAPIAndAuthManager() async throws {
         // Given: A logged-in user
-        let token = try await setupLoggedInUser(username: "verifyUser")
-        let sut = SettingsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: "verifyUser_account")
-        let authenticationManager = makeAuthManager()
+        let authenticationManager = try await makeSignedInAuthManager(username: "verifyUser")
+        let sut = SettingsViewModel(api: stubAPI, keychainHelper: keychainHelper)
         let dateOfBirth = Date.now
         
         // When: Verify Identity is called
         sut.verifyIdentity(authManager: authenticationManager, dateOfBirth: dateOfBirth)
         await yield()
         
-        // Then: The auth manager is updated (indicating local session update)
-        // Since stubAPI.verifyIdentity updates the user in the stub, we mainly check if the view model state updated
-        // and if the auth manager got a new session with isIdentityVerified = true.
-        // However, AuthenticationManager is a class we can't easily peek into unless we mock it or check its published property.
-        // But we can check the View Model's state.
-        
+        // Then: The session is updated
+        #expect(authenticationManager.session?.isIdentityVerified == true)
         #expect(sut.showingVerificationAlert == true)
         #expect(sut.verificationMessage == "Identity verified successfully!")
 
@@ -304,11 +342,8 @@ struct Positive_Only_SocialTests_SettingsViewModel {
     }
 
     @Test func testChangeUsername_Success_UpdatesSessionAndStartsCooldown() async throws {
-        _ = try await setupLoggedInUser(username: "renameUser")
-        let sut = SettingsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: "renameUser_account")
-        let authManager = makeAuthManager()
-        let signedIn = try keychainHelper.load(UserSession.self, from: GVOAppConstants.keychainService, account: "renameUser_account")
-        authManager.login(with: try #require(signedIn))
+        let authManager = try await makeSignedInAuthManager(username: "renameUser")
+        let sut = SettingsViewModel(api: stubAPI, keychainHelper: keychainHelper)
         authManager.acceptPrivacyPolicy()
 
         sut.changeUsername("renamed_user_one", authManager: authManager)
@@ -322,7 +357,8 @@ struct Positive_Only_SocialTests_SettingsViewModel {
         #expect(sut.currentUsername == "renamed_user_one")
         #expect(sut.canRenameNow == false)
         // The stored session follows the rename, since "is this me?" checks use it.
-        let stored = try keychainHelper.load(UserSession.self, from: GVOAppConstants.keychainService, account: "renameUser_account")
+        let stored = try keychainHelper.load(UserSession.self, from: GVOAppConstants.keychainService, account: "userSessionToken")
+        #expect(authManager.session == stored)
         #expect(stored?.username == "renamed_user_one")
         #expect(stubAPI.findUser(byUsername: "renamed_user_one") != nil)
 
@@ -334,17 +370,17 @@ struct Positive_Only_SocialTests_SettingsViewModel {
     @Test func testChangeUsername_TellsRetainedViewModels() async throws {
         // View models kept alive across tabs cache the username for ownership
         // checks; a rename must reach them (review of issue #594).
-        _ = try await setupLoggedInUser(username: "renameNotifyUser")
+        let authManager = try await makeSignedInAuthManager(username: "renameNotifyUser")
         let sut = SettingsViewModel(api: stubAPI, keychainHelper: keychainHelper,
-                                    account: "renameNotifyUser_account", notificationCenter: notificationCenter)
+                                    account: "userSessionToken", notificationCenter: notificationCenter)
         let postActions = PostActionsViewModel(api: stubAPI, keychainHelper: keychainHelper,
-                                               account: "renameNotifyUser_account",
+                                               account: "userSessionToken",
                                                notificationCenter: notificationCenter)
         let home = HomeViewModel(api: stubAPI, keychainHelper: keychainHelper,
-                                 account: "renameNotifyUser_account", notificationCenter: notificationCenter)
+                                 account: "userSessionToken", notificationCenter: notificationCenter)
         #expect(postActions.currentUsername == "renameNotifyUser")
 
-        sut.changeUsername("renamed_notify_one", authManager: makeAuthManager())
+        sut.changeUsername("renamed_notify_one", authManager: authManager)
         await yield()
 
         #expect(postActions.currentUsername == "renamed_notify_one")
@@ -361,9 +397,8 @@ struct Positive_Only_SocialTests_SettingsViewModel {
     }
 
     @Test func testChangeUsername_SecondRenameTooSoon_ShowsCopy() async throws {
-        _ = try await setupLoggedInUser(username: "renameTwiceUser")
-        let sut = SettingsViewModel(api: stubAPI, keychainHelper: keychainHelper, account: "renameTwiceUser_account")
-        let authManager = makeAuthManager()
+        let authManager = try await makeSignedInAuthManager(username: "renameTwiceUser")
+        let sut = SettingsViewModel(api: stubAPI, keychainHelper: keychainHelper)
 
         sut.changeUsername("renamed_twice_one", authManager: authManager)
         await yield()

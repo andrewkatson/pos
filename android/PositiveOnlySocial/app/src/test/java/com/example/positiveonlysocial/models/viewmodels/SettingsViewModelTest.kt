@@ -30,6 +30,7 @@ import com.example.positiveonlysocial.data.model.DisableTotpRequest
 import com.example.positiveonlysocial.data.model.DisableTotpResponse
 import com.example.positiveonlysocial.data.model.TotpSetupResponse
 import com.example.positiveonlysocial.data.model.ChangePasswordRequest
+import com.example.positiveonlysocial.data.model.ChangeUsernameResponse
 import com.example.positiveonlysocial.data.model.CurrentUserResponse
 import org.mockito.kotlin.eq
 import org.junit.Assert.assertNotNull
@@ -107,6 +108,39 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `a slow rename or verification does not bring an ended session back (issue 699)`() = runTest {
+        val newSession = mockUserSession.copy(sessionToken = "new-token")
+        val updates = listOf<SettingsViewModel.() -> Unit>({ changeUsername("renamed_user") }, { verifyIdentity("1990-01-01") })
+        for (update in updates) for (signedInAgain in listOf(false, true)) {
+            val keychain: KeychainHelperProtocol = mock()
+            whenever(keychain.load(any<Class<UserSession>>(), any(), any())).thenReturn(mockUserSession)
+            val manager = AuthenticationManager(keychain)
+            manager.login(mockUserSession)
+            val respond = CompletableDeferred<Unit>()
+            api.stub {
+                onBlocking { changeUsername(any(), any()) } doSuspendableAnswer {
+                    respond.await(); Response.success(ChangeUsernameResponse("renamed_user", null))
+                }
+                onBlocking { verifyIdentity(any(), any()) } doSuspendableAnswer {
+                    respond.await(); Response.success(GenericResponse("Success", "None"))
+                }
+            }
+            val settings = SettingsViewModel(api, manager, keychain)
+
+            settings.update()
+            manager.onSessionEnded("token123")
+            if (signedInAgain) manager.login(newSession)
+            respond.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(if (signedInAgain) newSession else null, manager.session.value)
+            // Only the sign-ins were stored.
+            verify(keychain, times(if (signedInAgain) 2 else 1)).save(any<UserSession>(), any(), any())
+            assertEquals(!signedInAgain, manager.forcedLogout.value)
+        }
+    }
+
+    @Test
     fun `deleteAccount success calls api and logs out`() = runTest {
         whenever(api.deleteUser("token123")).thenReturn(Response.success(GenericResponse("Success", "None")))
 
@@ -132,13 +166,12 @@ class SettingsViewModelTest {
             "token123",
             IdentityVerificationRequest("1990-01-01")
         )).thenReturn(Response.success(GenericResponse("Success", "None")))
+        whenever(authManager.updateSession(any())).thenReturn(true)
 
         viewModel.verifyIdentity("1990-01-01")
 
         verify(api).verifyIdentity("token123", IdentityVerificationRequest("1990-01-01"))
-        // authManager.login IS called in the implementation, keeping the
-        // privacy-policy answer since this only updates a live session (#620)
-        verify(authManager).login(any(), eq(true))
+        verify(authManager).updateSession(mockUserSession.copy(isIdentityVerified = true))
         assertEquals("Identity verified successfully!", viewModel.verificationMessage.value)
     }
 

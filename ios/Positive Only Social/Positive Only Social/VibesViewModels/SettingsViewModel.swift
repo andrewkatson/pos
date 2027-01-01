@@ -239,9 +239,8 @@ final class SettingsViewModel: ObservableObject {
                                           username: fields.username,
                                           userId: userSession.userId,
                                           isIdentityVerified: userSession.isIdentityVerified)
-                try keychainHelper.save(renamed, for: keychainService, account: account)
-                // Same session, just renamed: keep the privacy policy answer (#620).
-                authManager.login(with: renamed, keepPrivacyPolicyAcceptance: true)
+                // If the session has ended meanwhile, there is nobody here to tell.
+                guard try authManager.updateSession(renamed) else { return }
                 var userInfo: [String: Any] = [:]
                 if let formerUsername = fields.formerUsername,
                    let heldUntil = Self.parseChangeTime(fields.formerUsernameHeldUntil) {
@@ -653,11 +652,8 @@ final class SettingsViewModel: ObservableObject {
                     isIdentityVerified: true
                 )
                 
-                // Save updated session to keychain and auth manager
-                try keychainHelper.save(newSession, for: keychainService, account: account)
-                // Same user, same session, mid-use: keep their privacy policy
-                // answer rather than asking again (#620).
-                authManager.login(with: newSession, keepPrivacyPolicyAcceptance: true)
+                // If the session has ended meanwhile, there is nobody here to tell.
+                guard try authManager.updateSession(newSession) else { return }
                 
                 verificationMessage = "Identity verified successfully!"
                 showingVerificationAlert = true

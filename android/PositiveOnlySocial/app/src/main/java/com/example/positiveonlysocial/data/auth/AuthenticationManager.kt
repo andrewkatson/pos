@@ -179,11 +179,10 @@ class AuthenticationManager(
      * keychain before is not a fallback — when the store is unopenable it can't
      * be read either, and no screen consults this object's copy.
      *
-     * @param keepPrivacyPolicyAcceptance Pass true only when updating the session
-     * of a user who is already signed in and using the app (identity
-     * verification rewrites it in place), so they aren't asked to accept the
-     * privacy policy again mid-session (#620), or when rotating the session of
-     * one the app opening already asked ([onAppOpened]). Every other login asks.
+     * @param keepPrivacyPolicyAcceptance Pass true only when rotating the session
+     * of a user the app opening already asked to accept the privacy policy
+     * ([onAppOpened], #620). Every other login asks. To change the details of the
+     * session in use, call [updateSession] instead.
      */
     suspend fun login(sessionData: UserSession, keepPrivacyPolicyAcceptance: Boolean = false) {
         // Use mutex.withLock to ensure atomic operation
@@ -229,6 +228,20 @@ class AuthenticationManager(
             // One the UI hasn't reacted to yet was about the session before.
             _forcedLogout.value = false
         }
+    }
+
+    /**
+     * Replaces the details of the session in use after a request made with it
+     * changed them (a rename, identity verification). Returns false, changing
+     * nothing, if that session has ended or been replaced since: a late answer
+     * must not bring it back (issue #699). Keeps the privacy policy answer, so
+     * nobody is asked again mid-session (#620).
+     */
+    suspend fun updateSession(updated: UserSession): Boolean = mutex.withLock {
+        if (_session.value?.sessionToken != updated.sessionToken) return@withLock false
+        keychainHelper.save(updated, service = keychainService, account = sessionAccount)
+        _session.value = updated
+        true
     }
 
     // Whether an Activity has been created in this process yet.

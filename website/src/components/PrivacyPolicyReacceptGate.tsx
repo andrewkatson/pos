@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { apiClient } from '../api/client'
-import { clearSession, getStoredSessionToken } from '../api/session'
+import { getStoredSessionToken, logOut } from '../api/session'
 import {
   beginPrivacyPolicyCheck,
   finishPrivacyPolicyCheck,
@@ -82,14 +82,9 @@ function PrivacyPolicyReacceptGate({ children }: { children: ReactNode }) {
 
   async function handleLogOut() {
     setIsLoggingOut(true)
-    try {
-      await apiClient.logout()
-    } catch {
-      // Log out locally even if the backend call fails (same as Settings).
-    }
-    clearSession()
+    const loggedOut = await logOut()
     setIsLoggingOut(false)
-    navigate('/')
+    if (loggedOut) navigate('/')
   }
 
   return (
