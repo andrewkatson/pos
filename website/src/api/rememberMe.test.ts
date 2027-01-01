@@ -167,6 +167,24 @@ describe('one cookie-changing request at a time', () => {
     expect(refresh).toHaveBeenLastCalledWith({ session_management_token: 'rotated' })
   })
 
+  test('a refresh waiting for a sign-in uses the session its caller stored', async () => {
+    const { client } = signInClient()
+    const signingIn = client
+      .login({ username_or_email: 'ada', password: 'pw' })
+      .then(() => localStorage.setItem('session_token', 'tok'))
+    await Promise.all([signingIn, refreshRememberMeSession()])
+    expect(refresh).toHaveBeenCalledWith({ session_management_token: 'tok' })
+  })
+
+  test('a failed sign-in is reported and lets the next request through', async () => {
+    const fetchFn = vi.fn(async () => new Response('{"error":"nope"}', { status: 400 }))
+    const signingIn = new ApiClient({ fetchFn }).login({ username_or_email: 'ada', password: 'pw' })
+    const refreshing = refreshRememberMeSession()
+    await expect(signingIn).rejects.toThrow('nope')
+    await refreshing
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
   test('a stalled refresh does not block signing in for good', async () => {
     vi.useFakeTimers()
     holdRefresh()

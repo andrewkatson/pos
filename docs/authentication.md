@@ -232,7 +232,8 @@ from the last visit.
   was checked, so a refresh can't bring back a login that was revoked meanwhile.
   The website also runs its refresh, sign-in and logout requests one at a time
   across tabs (`rememberMeCookieLock.ts`), because the browser stores a late
-  response's cookie before the page can reject it. A request waits at most 10
+  response's cookie before the page can reject it. Each keeps its turn until the
+  session in storage has been saved or cleared to match. A request waits at most 10
   seconds for its turn, then goes ahead.
 - **Admin sessions:** the browser sends its API cookies on these requests, which
   includes a Django session from `/admin`. Website logins don't open or replace
