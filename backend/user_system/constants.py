@@ -332,7 +332,7 @@ INVALID_TWO_FACTOR_CODE = "invalid_two_factor_code"
 # and the matching constant on each client (website/src/privacyPolicy.ts,
 # GVOAppConstants.policyVersion, Constants.POLICY_VERSION), with every material
 # change, so accounts that agreed to an older version can be told apart.
-POLICY_VERSION = "2026-12-31"
+POLICY_VERSION = "2027-01-01"
 
 # A Google account carries no username, so the first sign-in generates one from
 # the email local part. Generated names must still satisfy Patterns.username
