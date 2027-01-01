@@ -8,6 +8,8 @@ import com.example.positiveonlysocial.data.auth.AuthenticationManager
 import com.example.positiveonlysocial.data.security.InstallId
 import com.example.positiveonlysocial.data.security.KeychainHelper
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 object DependencyProvider {
 
@@ -37,6 +39,12 @@ object DependencyProvider {
         AuthenticationManager(keychainHelper)
     }
 
-    /** Sent with every sign-in; see [InstallId]. Null in previews, which have no context. */
-    val installId: String? by lazy { appContext?.let { InstallId(it.noBackupFilesDir).value } }
+    private val storedInstallId: String? by lazy { appContext?.let { InstallId(it.noBackupFilesDir).value } }
+
+    /**
+     * Sent with every sign-in; see [InstallId]. Null in previews, which have no
+     * context. Suspends because the first call reads or creates a file, and the
+     * auth screens build their requests on the main thread.
+     */
+    suspend fun installId(): String? = withContext(Dispatchers.IO) { storedInstallId }
 }

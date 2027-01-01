@@ -83,7 +83,7 @@ fun WelcomeScreen(
                         seriesIdentifier = tokens.seriesId,
                         loginCookieToken = tokens.cookieToken,
                         ip = "127.0.0.1",
-                        deviceId = DependencyProvider.installId,
+                        deviceId = DependencyProvider.installId(),
                     )
                 )
 

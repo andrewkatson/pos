@@ -182,7 +182,7 @@ fun LoginScreen(
                     ip = "127.0.0.1",
                     acceptedPolicies = if (acceptedPolicies) true else null,
                     policyVersion = if (acceptedPolicies) Constants.POLICY_VERSION else null,
-                    deviceId = DependencyProvider.installId,
+                    deviceId = DependencyProvider.installId(),
                 )
             )
             if (response.isSuccessful) {
@@ -316,7 +316,7 @@ fun LoginScreen(
                                             // Recovery codes are sent lowercased to
                                             // match the backend pattern.
                                             recoveryCode = if (useRecoveryCode) code.lowercase() else null,
-                                            deviceId = DependencyProvider.installId
+                                            deviceId = DependencyProvider.installId()
                                         )
                                     )
                                     if (response.isSuccessful) {
@@ -433,7 +433,7 @@ fun LoginScreen(
                                         password = password,
                                         rememberMe = rememberMe.toString(),
                                         ip = "127.0.0.1",
-                                        deviceId = DependencyProvider.installId
+                                        deviceId = DependencyProvider.installId()
                                     )
 
                                     val response = api.loginUser(

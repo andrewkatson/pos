@@ -114,7 +114,7 @@ fun RegisterScreen(
                                 // Only reachable through this dialog's Agree.
                                 acceptedPolicies = true,
                                 policyVersion = Constants.POLICY_VERSION,
-                                deviceId = DependencyProvider.installId
+                                deviceId = DependencyProvider.installId()
                             )
 
                             val response = api.register(

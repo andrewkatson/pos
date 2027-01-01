@@ -9,8 +9,7 @@ def drop_duplicates_without_device_id(apps, schema_editor):
     KnownDevice = apps.get_model('user_system', 'KnownDevice')
     earlier = KnownDevice.objects.filter(
         user=OuterRef('user'), ip=OuterRef('ip'), user_agent=OuterRef('user_agent'), pk__lt=OuterRef('pk'))
-    duplicates = list(KnownDevice.objects.filter(Exists(earlier)).values_list('pk', flat=True))
-    KnownDevice.objects.filter(pk__in=duplicates).delete()
+    KnownDevice.objects.filter(Exists(earlier)).delete()
 
 
 class Migration(migrations.Migration):

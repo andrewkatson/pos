@@ -28,9 +28,11 @@ def parse_device_id(value):
     if not isinstance(value, str):
         return ''
     try:
-        return str(uuid.UUID(value))
+        device_id = str(uuid.UUID(value))
     except ValueError:
         return ''
+    # UUID() also takes braces, missing hyphens and hyphens in the wrong place.
+    return device_id if device_id == value.lower() else ''
 
 
 def get_device_type(user_agent):

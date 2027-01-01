@@ -429,5 +429,7 @@ class NewDeviceEmailTests(PositiveOnlySocialTestCase):
             for ip, device_id in [(NEW_IP, PHONE_ID), (NEW_IP, OTHER_PHONE_ID), (ANOTHER_NEW_IP, PHONE_ID)]
         ]
         migration = import_module('user_system.migrations.0047_known_device_install_id')
-        migration.drop_duplicates_without_device_id(apps, None)
+        # One query: a long history must not be loaded into memory.
+        with self.assertNumQueries(1):
+            migration.drop_duplicates_without_device_id(apps, None)
         self.assertCountEqual(user.known_devices.values_list('pk', flat=True), [first.pk, other_ip.pk])

@@ -1,6 +1,6 @@
 from django.test import SimpleTestCase
 
-from ..device_identity import get_device_key, get_device_type
+from ..device_identity import get_device_key, get_device_type, parse_device_id
 
 WEBKIT = 'AppleWebKit/537.36 (KHTML, like Gecko)'
 
@@ -59,3 +59,23 @@ class DeviceKeyTests(SimpleTestCase):
             '',
         ]]
         self.assertEqual(len(set(keys)), len(keys))
+
+
+class ParseDeviceIdTests(SimpleTestCase):
+    DEVICE_ID = '3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b'
+
+    def test_accepts_the_form_the_apps_send_in_either_case(self):
+        self.assertEqual(parse_device_id(self.DEVICE_ID), self.DEVICE_ID)
+        self.assertEqual(parse_device_id(self.DEVICE_ID.upper()), self.DEVICE_ID)
+
+    def test_anything_else_is_treated_as_no_id(self):
+        for value in [
+            '3f2b8c1e5-d4a-4e6f-9a7b-1c2d3e4f5a6b',  # right length, hyphen misplaced
+            self.DEVICE_ID.replace('-', ''),
+            f'{{{self.DEVICE_ID}}}',
+            f'urn:uuid:{self.DEVICE_ID}',
+            f' {self.DEVICE_ID}',
+            'not-a-uuid', '', None, 12, [self.DEVICE_ID],
+        ]:
+            with self.subTest(value=value):
+                self.assertEqual(parse_device_id(value), '')
