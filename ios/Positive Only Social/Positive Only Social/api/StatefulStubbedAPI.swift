@@ -145,7 +145,7 @@ fileprivate struct MockPost {
     var replacementImageURL: String?
     /// Hashtags parsed from the caption (issue #379), normalized and sorted.
     var tags: [String] = []
-    let createdDate = Date()
+    var createdDate = Date()
     /// When the author last edited the caption (issue #462); nil if never.
     var editedDate: Date? = nil
 }
@@ -216,7 +216,7 @@ fileprivate struct MockComment {
     var reports: [(username: String, reason: String)] = []
     var isHidden: Bool = false
     var hiddenReason: String = GVOAppConstants.emptyString
-    let createdDate = Date()
+    var createdDate = Date()
     var updatedDate = Date()
     /// When the author last edited the comment (issue #462); nil if never.
     var editedDate: Date? = nil
@@ -233,6 +233,54 @@ fileprivate struct MockAppeal {
     let createdDate = Date()
 }
 
+
+// MARK: - Seeding
+
+/// What a UI test wants in the stub before the app opens (issue #687), so it
+/// only has to drive the one account whose behaviour it is checking instead of
+/// signing in as everyone else to create their posts and comments.
+///
+/// The Android instrumented tests do the same by calling the stub directly
+/// (`makePostViaApi`). An iOS UI test runs in another process, so it describes
+/// the content here and passes it as JSON in the `seed-content` launch
+/// environment variable. This file is compiled into the UI test target too, so
+/// both sides share this type.
+///
+/// The accounts themselves come from `seed-usernames`, and every name used here
+/// has to be one of them.
+struct StubSeed: Codable {
+    static let environmentKey = "seed-content"
+
+    struct Comment: Codable {
+        var author: String
+        var text: String
+    }
+
+    /// A text-only post, so that showing it never waits on an image download.
+    struct Post: Codable {
+        var author: String
+        var caption: String
+        /// Each thread is its root comment followed by the replies to it.
+        var threads: [[Comment]] = []
+    }
+
+    struct Follow: Codable {
+        var follower: String
+        var followed: String
+    }
+
+    /// Whether the seeded accounts already accepted the current policies. When
+    /// false, each one's first sign-in brings up the re-accept alert (#620).
+    var policiesAccepted = true
+    /// Oldest first.
+    var posts: [Post] = []
+    var follows: [Follow] = []
+}
+
+struct UnknownSeedUserError: Error, LocalizedError {
+    let username: String
+    var errorDescription: String? { "The seed names '\(username)', which is not a seeded account." }
+}
 
 // MARK: - Stateful API Implementation
 final class StatefulStubbedAPI: Networking {
@@ -271,6 +319,7 @@ final class StatefulStubbedAPI: Networking {
 
     init() {
         seedUsersFromEnvironment()
+        seedContentFromEnvironment()
     }
 
     /// Seeds verified accounts listed in the `seed-usernames` launch
@@ -310,6 +359,69 @@ final class StatefulStubbedAPI: Networking {
             user.emailVerified = true
             users.append(user)
             seededUsernames.insert(username)
+        }
+    }
+
+    /// Applies the `StubSeed` in the launch environment, if there is one.
+    private func seedContentFromEnvironment() {
+        guard isUITesting(),
+              let json = ProcessInfo.processInfo.environment[StubSeed.environmentKey] else { return }
+        do {
+            try seed(JSONDecoder().decode(StubSeed.self, from: Data(json.utf8)))
+        } catch {
+            NSLog("%@", "[seed] '\(StubSeed.environmentKey)' could not be applied: \(error.localizedDescription)")
+        }
+    }
+
+    /// Adds `seed` to the in-memory database. Its accounts must already exist.
+    func seed(_ seed: StubSeed) throws {
+        func account(_ username: String) throws -> MockUser {
+            guard let user = findUser(byUsername: username) else { throw UnknownSeedUserError(username: username) }
+            return user
+        }
+
+        if seed.policiesAccepted {
+            for index in users.indices {
+                users[index].policiesAcceptedVersion = GVOAppConstants.policyVersion
+            }
+        }
+
+        for follow in seed.follows {
+            userFollows.append(MockUserFollow(
+                userFromId: try account(follow.follower).id, userToId: try account(follow.followed).id))
+        }
+
+        // A second apart and all in the past: clients order posts and comments
+        // by a creation time that only has whole seconds, so rows made in the
+        // same instant would have no defined order.
+        let rowCount = seed.posts.reduce(0) { $0 + 1 + $1.threads.joined().count }
+        var created = Date().addingTimeInterval(-Double(rowCount + 1))
+        func nextDate() -> Date {
+            created.addTimeInterval(1)
+            return created
+        }
+
+        for seededPost in seed.posts {
+            var post = MockPost(authorId: try account(seededPost.author).id, imageURL: nil, caption: seededPost.caption)
+            post.tags = Self.extractTags(from: seededPost.caption)
+            post.createdDate = nextDate()
+            classify(&post)
+            posts.append(post)
+
+            for seededThread in seededPost.threads {
+                var thread = MockCommentThread(postId: post.postIdentifier)
+                for seededComment in seededThread {
+                    var comment = MockComment(
+                        threadId: thread.commentThreadIdentifier,
+                        authorUsername: try account(seededComment.author).username,
+                        body: seededComment.text)
+                    comment.createdDate = nextDate()
+                    comment.updatedDate = comment.createdDate
+                    thread.comments.append(comment)
+                    comments.append(comment)
+                }
+                commentThreads.append(thread)
+            }
         }
     }
 

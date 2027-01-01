@@ -417,7 +417,9 @@ after verifying their email isn't asked. The test stubs (each client's
 `StatefulStubbedAPI`) record `POST /policies/accept/` and report it from
 `GET /me/`; the iOS and Android stubs' register does not record a version, so a
 UI test's first sign-in of an account is asked and later ones in the same run
-aren't.
+aren't. Most iOS UI tests seed their accounts with the current version already
+accepted (`StubSeed.policiesAccepted`), so those are never asked; only the tests
+about the prompt leave it out.
 
 ## Support page
 
