@@ -29,9 +29,9 @@ struct RegisterView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var showingErrorAlert = false
-    @State private var showingPrivacyPolicy = false
-    // The terms are accepted by registering; this sheet is how they can be read
-    // first, since a signed-out user cannot reach Settings (issue #493).
+    @State private var showingPolicies = false
+    // The terms can be read before filling in the form, since a signed-out user
+    // cannot reach Settings (issue #493).
     @State private var showingTermsOfService = false
 
     // Optional positive interests collected during sign-up (issues #446/#35),
@@ -174,9 +174,9 @@ struct RegisterView: View {
             if isLoading {
                 ProgressView()
             } else {
-                // Registering is the acceptance; the button opens the text so
-                // it can be read beforehand (issue #493). The privacy policy is
-                // the confirmation alert Register already puts up. Kept above
+                // The button opens the text so it can be read beforehand (issue
+                // #493). The agreement itself, to the terms and the privacy
+                // policy, is the alert Register puts up (issue #632). Kept above
                 // the Register button so that button stays the last thing in
                 // the scroll view, where the UI tests reach for it.
                 VStack(spacing: 2) {
@@ -191,7 +191,7 @@ struct RegisterView: View {
                 }
                 .padding(.bottom, 4)
 
-                Button(action: { showingPrivacyPolicy = true }) {
+                Button(action: { showingPolicies = true }) {
                     Text("Register")
                         .font(.headline)
                         .fontWeight(.semibold)
@@ -222,14 +222,18 @@ struct RegisterView: View {
             } message: {
                 Text(errorMessage ?? "An unknown error occurred.")
             }
-            .alert("Privacy Policy", isPresented: $showingPrivacyPolicy) {
-                Button("Ok") {
+            .modifier(PolicyAgreementPrompt(
+                title: GVOAppConstants.registerPoliciesTitle,
+                message: GVOAppConstants.registerPoliciesIntro,
+                agreeLabel: "Agree",
+                declineLabel: "Cancel",
+                isPresented: showingPolicies,
+                onAgree: {
+                    showingPolicies = false
                     register()
-                }
-                Button("Cancel", role: .cancel) { }
-            } message: {
-                Text(GVOAppConstants.privacyPolicyText)
-            }
+                },
+                onDecline: { showingPolicies = false }
+            ))
             .sheet(isPresented: $showingTermsOfService) {
                 TermsOfServiceView()
             }

@@ -41,7 +41,7 @@ changes.
 
 - [Accounts](accounts.md) — account settings, the opening tutorial, usernames, changing the username
   or email, membership numbers, account deletion, the terms of service, the
-  privacy-policy re-accept prompt, and the public support page.
+  terms and privacy-policy re-accept prompt, and the public support page.
 - [Authentication](authentication.md) — Google sign-in, email verification,
   two-factor authentication, and new-device login emails.
 - [Google sign-in setup](google-sign-in-setup.md) — wiring the OAuth client

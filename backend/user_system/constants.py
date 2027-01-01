@@ -309,7 +309,7 @@ POLICY_ACCEPTANCE_REQUIRED = "policy_acceptance_required"
 # and the matching constant on each client (website/src/privacyPolicy.ts,
 # GVOAppConstants.policyVersion, Constants.POLICY_VERSION), with every material
 # change, so accounts that agreed to an older version can be told apart.
-POLICY_VERSION = "2026-12-08"
+POLICY_VERSION = "2026-12-31"
 
 # A Google account carries no username, so the first sign-in generates one from
 # the email local part. Generated names must still satisfy Patterns.username
@@ -429,6 +429,9 @@ class Fields:
     user_id = "user_id"
     series_identifier = "series_identifier"
     login_cookie_token = "login_cookie_token"
+    # Set by the website to keep the remember-me credentials in an HttpOnly
+    # cookie instead of the JSON body (issue #268).
+    remember_me_cookie = "remember_me_cookie"
     session_management_token = "session_management_token"
     post_identifier = "post_identifier"
     image_url = "image_url"
@@ -570,7 +573,8 @@ class Fields:
     # The version the signed-in user last agreed to, as recorded in
     # PositiveOnlySocialUser.policies_accepted_version; null when nothing is on
     # record. Returned by me/ and policies/accept/ so clients can skip the
-    # privacy-policy re-accept prompt (issue #620) when it is current.
+    # terms and privacy-policy re-accept prompt (issues #620/#632) when it is
+    # current.
     policies_accepted_version = "policies_accepted_version"
     totp_code = "totp_code"
     recovery_code = "recovery_code"
@@ -605,6 +609,13 @@ class Fields:
 # Lengths of things
 LEN_LOGIN_COOKIE_TOKEN = 32
 LEN_SESSION_MANAGEMENT_TOKEN = 32
+
+# The website's remember-me cookie (issue #268), holding
+# "<series identifier>.<login cookie token>". Browsers only accept a __Host-
+# name from the API host itself, over HTTPS, so no sibling subdomain can plant
+# one. Every remember-me login renews the year.
+REMEMBER_ME_COOKIE_NAME = "__Host-remember_me"
+REMEMBER_ME_COOKIE_MAX_AGE_SECONDS = 365 * 24 * 60 * 60
 
 # Size of post batches
 POST_BATCH_SIZE = 10

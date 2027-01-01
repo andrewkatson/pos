@@ -494,7 +494,7 @@ final class RealAPI: Networking {
         )
     }
 
-    /// Records that the signed-in user accepted the privacy policy (#620).
+    /// Records that the signed-in user accepted the terms and privacy policy (#620).
     func acceptPolicies(sessionManagementToken: String, policyVersion: String) async throws -> Data {
         let requestBody = try encode(AcceptPoliciesBody(policy_version: policyVersion))
         return try await performRequest(

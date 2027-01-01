@@ -26,7 +26,7 @@ import PrivacyPolicyReacceptGate from './components/PrivacyPolicyReacceptGate'
 
 function App() {
   return (
-    // Asks a signed-in user to re-accept the privacy policy (issue #620), and
+    // Asks a signed-in user to re-accept the terms and privacy policy (#620), and
     // keeps the page behind it inert until they answer.
     <PrivacyPolicyReacceptGate>
       <Routes>

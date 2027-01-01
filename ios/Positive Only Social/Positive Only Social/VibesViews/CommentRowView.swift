@@ -197,7 +197,7 @@ struct CommentRowView: View {
                         // plain Text, so announce this as a button that
                         // opens the author's profile.
                         .accessibilityAddTraits(.isButton)
-                        .accessibilityHint("Opens \(comment.authorUsername)'s profile")
+                        .accessibilityHint(isOwn ? "Opens your profile" : "Opens \(comment.authorUsername)'s profile")
                         .accessibilityIdentifier("CommentAuthor")
                     AuthorMoodPill(mood: comment.authorMood)
                     // Marks a comment changed after it was posted (issue #462).
@@ -223,7 +223,7 @@ struct CommentRowView: View {
                             .padding(.vertical, 4)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("Options for comment by \(comment.authorUsername)")
+                    .accessibilityLabel(isOwn ? "Options for your comment" : "Options for comment by \(comment.authorUsername)")
                     .accessibilityIdentifier("CommentOptionsButton")
                     // Anchored to this row's ⋯ button rather than presented from
                     // the bottom of the screen, so the options appear where they

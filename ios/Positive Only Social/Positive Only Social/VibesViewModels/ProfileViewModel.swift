@@ -223,6 +223,13 @@ class ProfileViewModel: ObservableObject {
         return heldUntil > Date()
     }
 
+    /// Stands in for the grid when there are no posts. Your own profile speaks
+    /// to you, like its empty bio does, rather than naming you (issue #682);
+    /// the same wording as the website and Android.
+    var emptyPostsMessage: String {
+        isOwnProfile ? "You haven't posted anything yet." : "\(user.username) hasn't posted anything yet."
+    }
+
     /// Follows a rename of the signed-in account (issue #594): a profile
     /// already loaded as yours is renamed in place, so it stays yours.
     func applyRename(to username: String, formerUsername: String?, formerUsernameHeldUntil: Date?) {

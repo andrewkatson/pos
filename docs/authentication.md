@@ -65,12 +65,12 @@ unparseable flag is an ordinary `Invalid fields [ACCEPTED_POLICIES]` error.
 
 Clients handle the code the same way everywhere: the first attempt never sends
 the flag; on `policy_acceptance_required` the login screen holds the ID token,
-shows a "Create your account" confirmation with the privacy policy text and the
-terms one tap away (the website links both in a new tab; iOS and Android open
-their in-app terms sheet/dialog over it), and on "Agree" retries with the same
+shows a "Create your account" confirmation, whose Agree button unlocks once the
+terms and the privacy policy have each been opened and
+[scrolled to the end](accounts.md#terms-of-service-issue-493), and on "Agree" retries with the same
 token plus the flag and `policy_version`. Google's ID tokens are valid for an hour, so the retry
 needs no second trip through Google. Cancelling discards the token and creates
-nothing. The website's register page already shows the privacy policy before
+nothing. The website's register page already asks for agreement to both texts before
 its Google button does anything, so it sends the flag on its first and only
 attempt.
 
@@ -85,9 +85,9 @@ would claim agreement to text the user never saw. A consenting request with no
 version records the time and a null version. `register/` accepts the same
 fields and records them the same way, but does not require them, so an app build
 from before the flag still registers; every client sends them from behind its
-register-screen privacy-policy confirmation. Accounts created before this, or by a client too
+register-screen terms and privacy-policy confirmation. Accounts created before this, or by a client too
 old to send the flag, have both fields null until the member accepts the
-[privacy policy re-accept prompt](accounts.md#privacy-policy-re-accept-issue-620).
+[re-accept prompt](accounts.md#terms-and-privacy-policy-re-accept-issues-620-and-632).
 
 Signed-in members' acceptance goes through two authenticated endpoints. `GET /me/`
 returns `policies_accepted_version` (null when nothing is on record), and each
@@ -203,6 +203,45 @@ command sweeps expired rows and is safe to run on a schedule.
 TOTP or unused recovery code, so a stolen logged-in session alone cannot
 strip the protection. Losing the authenticator is what recovery codes are
 for; a user who loses both is locked out and must contact support.
+
+## Remember me
+
+A login with `remember_me: true` issues a `LoginCookie`: a series identifier plus
+a token. `login/remember/` exchanges the pair, together with a live session token
+for the same account, for a new session, and replaces the token every time.
+
+**The native apps** get the pair in the JSON body and send it back the same way.
+They keep it in the iOS keychain or Android's encrypted preferences.
+
+**The website** never sees it (issue #268). It adds `remember_me_cookie: true` to
+`login/`, `login/google/`, `login/2fa/` and `login/remember/`, and the backend
+then uses the `__Host-remember_me` cookie and leaves the pair out of the body.
+The cookie is `HttpOnly`, so a script injected into the page cannot read it, and
+also `Secure`, `SameSite=Strict` and sent to the API host only. It lasts a year
+from the last visit.
+
+- **CSRF:** any request with `remember_me_cookie` must come from an `Origin` in
+  `CORS_ALLOWED_ORIGINS`, or it gets a 403. Without the flag the cookie is
+  ignored, so a script can't have the token returned in a response body.
+- **Clearing it:** scripts can't delete the cookie, so a successful `logout/`
+  revokes the `LoginCookie` and expires it. A new website login does the same to
+  whatever that browser remembered before. If the logout request fails (offline,
+  say) the cookie stays behind, but it is no use without a live session token for
+  the same account.
+- **Overlapping requests:** the token is only replaced if it is still the one that
+  was checked, so a refresh can't bring back a login that was revoked meanwhile.
+- **Admin sessions:** the browser sends its API cookies on these requests, which
+  includes a Django session from `/admin`. Website logins don't open or replace
+  that session, and logging out only ends one that belongs to the same account.
+- **On the client:** localStorage holds a `remembered` marker, not a credential,
+  that tells startup to call `login/remember/`. Pairs that older versions of the
+  site left in localStorage are sent once in the body and moved into the cookie.
+
+This needs `CORS_ALLOW_CREDENTIALS` on (the default), and the CloudFront
+distribution in front of the API must forward the `Cookie` and `Origin` request
+headers and `Set-Cookie` responses.
+
+The session token itself is still in localStorage or sessionStorage.
 
 ## New-device login emails
 

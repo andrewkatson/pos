@@ -33,7 +33,6 @@ struct LoginView: View {
     // ID tokens stay valid for an hour, which is plenty.
     @State private var pendingGoogleIdToken: String?
     @State private var showingGoogleConsent = false
-    @State private var showingTermsOfService = false
 
     // Which field currently owns the keyboard. Cleared (set to nil) to dismiss
     // the keyboard through SwiftUI's focus system — the only dismissal that
@@ -77,23 +76,23 @@ struct LoginView: View {
         .navigationTitle(twoFactorChallengeToken != nil ? "Two-Factor Login" : "Login")
         .navigationDestination(for: String.self) { routeName in if routeName == "RequestResetView" { RequestResetView(api: api, keychainHelper: keychainHelper) } }
         .alert("Login Failed", isPresented: $showingErrorAlert) { Button("OK") {}.accessibilityIdentifier("LoginFailedOkButton") } message: { Text(errorMessage ?? "An unknown error occurred.") }
-        .alert(GVOAppConstants.googleSignUpConsentTitle, isPresented: $showingGoogleConsent) {
-            Button("Agree and Create Account") { acceptPoliciesAndSignUp() }
-                .accessibilityIdentifier("GoogleConsentAgreeButton")
-            // Opens the terms over the login screen; the alert comes back when
-            // the sheet closes (see its onDismiss) so the token isn't lost.
-            Button("Read Terms of Service") { showingTermsOfService = true }
-                .accessibilityIdentifier("GoogleConsentTermsButton")
-            Button("Cancel", role: .cancel) { pendingGoogleIdToken = nil }
-                .accessibilityIdentifier("GoogleConsentCancelButton")
-        } message: {
-            Text(GVOAppConstants.googleSignUpConsentIntro + "\n\n" + GVOAppConstants.privacyPolicyText)
-        }
-        .sheet(isPresented: $showingTermsOfService, onDismiss: {
-            if pendingGoogleIdToken != nil { showingGoogleConsent = true }
-        }) {
-            TermsOfServiceView()
-        }
+        // Reading the terms or the policy comes back to the alert, so the token
+        // isn't lost.
+        .modifier(PolicyAgreementPrompt(
+            title: GVOAppConstants.googleSignUpConsentTitle,
+            message: GVOAppConstants.googleSignUpConsentIntro,
+            agreeLabel: "Agree and Create Account",
+            declineLabel: "Cancel",
+            isPresented: showingGoogleConsent,
+            onAgree: {
+                showingGoogleConsent = false
+                acceptPoliciesAndSignUp()
+            },
+            onDecline: {
+                showingGoogleConsent = false
+                pendingGoogleIdToken = nil
+            }
+        ))
     }
 
     @ViewBuilder

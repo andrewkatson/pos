@@ -29,6 +29,7 @@ import com.example.positiveonlysocial.data.model.RegisterRequest
 import com.example.positiveonlysocial.data.model.InterestOption
 import com.example.positiveonlysocial.data.model.InterestVocabulary
 import com.example.positiveonlysocial.ui.components.InterestPicker
+import com.example.positiveonlysocial.ui.components.PolicyAgreementDialog
 import com.example.positiveonlysocial.ui.components.TermsOfServiceDialog
 import com.example.positiveonlysocial.ui.dismissKeyboardOnTap
 import com.example.positiveonlysocial.ui.main.TutorialStore
@@ -50,9 +51,9 @@ fun RegisterScreen(
         var isLoading by remember { mutableStateOf(false) }
         var errorMessage by remember { mutableStateOf<String?>(null) }
         var showingErrorAlert by remember { mutableStateOf(false) }
-        var showingPrivacyPolicy by remember { mutableStateOf(false) }
-        // The terms are accepted by registering; this dialog is how they can be
-        // read first, since a signed-out user cannot reach Settings (#493).
+        var showingPolicies by remember { mutableStateOf(false) }
+        // The terms can be read before filling in the form, since a signed-out
+        // user cannot reach Settings (#493).
         var showingTermsOfService by remember { mutableStateOf(false) }
 
         // Optional positive interests collected during sign-up (issues #446/#35),
@@ -87,76 +88,62 @@ fun RegisterScreen(
             password == confirmPassword &&
             dateOfBirth.isNotEmpty()
 
-        if (showingPrivacyPolicy) {
-            AlertDialog(
-                onDismissRequest = { showingPrivacyPolicy = false },
-                title = { Text("Privacy Policy") },
-                text = {
-                    // Scrolls inside the dialog so the end of the policy stays
-                    // reachable on short screens or with large fonts.
-                    Text(
-                        Constants.PRIVACY_POLICY_TEXT,
-                        modifier = Modifier.verticalScroll(rememberScrollState())
-                    )
-                },
-                confirmButton = {
-                    Button(onClick = { 
-                        showingPrivacyPolicy = false
-                        // Start registration
-                        isLoading = true
-                        scope.launch {
-                            try {
-                                val registerRequest = RegisterRequest(
-                                    username = username,
-                                    email = email,
-                                    password = password,
-                                    rememberMe = "false",
-                                    ip = "127.0.0.1",
-                                    dateOfBirth = dateOfBirth,
-                                    interestCategories = selectedInterestSlugs.ifEmpty { null },
-                                    interestFreeform = freeformInterests.ifEmpty { null },
-                                    // Only reachable through this dialog's Ok.
-                                    acceptedPolicies = true,
-                                    policyVersion = Constants.POLICY_VERSION
-                                )
+        if (showingPolicies) {
+            PolicyAgreementDialog(
+                title = Constants.REGISTER_POLICIES_TITLE,
+                message = Constants.REGISTER_POLICIES_INTRO,
+                agreeLabel = "Agree",
+                declineLabel = "Cancel",
+                onDecline = { showingPolicies = false },
+                onAgree = {
+                    showingPolicies = false
+                    // Start registration
+                    isLoading = true
+                    scope.launch {
+                        try {
+                            val registerRequest = RegisterRequest(
+                                username = username,
+                                email = email,
+                                password = password,
+                                rememberMe = "false",
+                                ip = "127.0.0.1",
+                                dateOfBirth = dateOfBirth,
+                                interestCategories = selectedInterestSlugs.ifEmpty { null },
+                                interestFreeform = freeformInterests.ifEmpty { null },
+                                // Only reachable through this dialog's Agree.
+                                acceptedPolicies = true,
+                                policyVersion = Constants.POLICY_VERSION
+                            )
 
-                                val response = api.register(
-                                    request = registerRequest
-                                )
+                            val response = api.register(
+                                request = registerRequest
+                            )
 
-                                if (response.isSuccessful) {
-                                    // The account can't do anything until the emailed
-                                    // verification link is used (issue #237), so don't
-                                    // keep the registration session — park the user on
-                                    // the "check your email" screen (which welcomes the
-                                    // new member with their join number, issue #198) and
-                                    // have them log in after verifying.
-                                    val membershipNumber = response.body()?.membershipNumber
-                                    // Offer the opening tutorial once they first
-                                    // reach Home (issue #589).
-                                    response.body()?.userId?.let { TutorialStore(context).markPending(it) }
-                                    navController.navigate(Screen.CheckEmail.createRoute(email, membershipNumber)) {
-                                        popUpTo(Screen.Welcome.route)
-                                    }
-                                } else {
-                                    val errorMsg = ApiErrors.messageFor(response, fallback = "Registration failed. Username or email may be taken.")
-                                    errorMessage = errorMsg
-                                    showingErrorAlert = true
+                            if (response.isSuccessful) {
+                                // The account can't do anything until the emailed
+                                // verification link is used (issue #237), so don't
+                                // keep the registration session — park the user on
+                                // the "check your email" screen (which welcomes the
+                                // new member with their join number, issue #198) and
+                                // have them log in after verifying.
+                                val membershipNumber = response.body()?.membershipNumber
+                                // Offer the opening tutorial once they first
+                                // reach Home (issue #589).
+                                response.body()?.userId?.let { TutorialStore(context).markPending(it) }
+                                navController.navigate(Screen.CheckEmail.createRoute(email, membershipNumber)) {
+                                    popUpTo(Screen.Welcome.route)
                                 }
-                            } catch (e: Exception) {
-                                errorMessage = "Registration failed. Please check your network connection."
+                            } else {
+                                val errorMsg = ApiErrors.messageFor(response, fallback = "Registration failed. Username or email may be taken.")
+                                errorMessage = errorMsg
                                 showingErrorAlert = true
-                            } finally {
-                                isLoading = false
                             }
+                        } catch (e: Exception) {
+                            errorMessage = "Registration failed. Please check your network connection."
+                            showingErrorAlert = true
+                        } finally {
+                            isLoading = false
                         }
-                    }) {
-                        Text("Ok")
-                    }
-                },
-                dismissButton = {
-                    Button(onClick = { showingPrivacyPolicy = false }) {
-                        Text("Cancel")
                     }
                 }
             )
@@ -327,7 +314,7 @@ fun RegisterScreen(
 
                 Button(
                     onClick = {
-                        showingPrivacyPolicy = true
+                        showingPolicies = true
                     },
                     modifier = Modifier.fillMaxWidth(),
                     enabled = isFormValid

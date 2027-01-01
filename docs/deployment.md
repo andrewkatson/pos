@@ -98,6 +98,23 @@ given in `~/.status_check_paths`, which the health check reads on every run and
 `~/update-app.sh` leaves alone, so a host with custom paths stays correct across
 deploys. Set `VENV_DIR` and `ENV_FILE` in the environment to override either.
 
+**`robots.txt` on a host set up before Django served it.** The API's
+`/robots.txt` is a Django view (see [Link previews](sharing.md#link-previews)), and
+`setup-django.sh` writes no nginx rule for it. The live host answered it before
+that view existed, from outside this repo and apparently from nginx, so that rule
+hides the view until it is removed. Find it, delete it, then test and reload:
+
+```bash
+sudo grep -rn "robots" /etc/nginx/
+```
+
+```bash
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+`curl https://api.smiling.social/robots.txt` should then list
+`facebookexternalhit` first.
+
 ## gunicorn tuning, and the keepalive that must beat the load balancer
 
 `backend/gunicorn.conf.py` holds the gunicorn settings that are the same on every

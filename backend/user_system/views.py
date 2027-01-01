@@ -9,12 +9,13 @@ import unicodedata
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, date, timedelta
+from urllib.parse import quote
 
 from functools import wraps
 
 import pyotp
 from django.conf import settings
-from django.contrib.auth import login, logout, get_user_model
+from django.contrib.auth import SESSION_KEY, login, logout, get_user_model, user_logged_in
 from django.contrib.auth.hashers import check_password, make_password
 from django.core.mail import send_mail
 from django.db import connection, transaction, IntegrityError
@@ -62,7 +63,8 @@ from .constants import Patterns, Params, POST_BATCH_SIZE, \
     GENERATED_USERNAME_FALLBACK_PREFIX, MIN_GENERATED_USERNAME_LENGTH, \
     MAX_GENERATED_USERNAME_ATTEMPTS, \
     USERNAME_CHANGE_COOLDOWN_DAYS, USERNAME_HOLD_DAYS, USERNAME_TAKEN, USERNAME_CHANGE_TOO_SOON, \
-    EMAIL_IN_USE, EMAIL_CHANGE_TOKEN_HOURS, REAUTHENTICATION_REQUIRED
+    EMAIL_IN_USE, EMAIL_CHANGE_TOKEN_HOURS, REAUTHENTICATION_REQUIRED, \
+    REMEMBER_ME_COOKIE_NAME, REMEMBER_ME_COOKIE_MAX_AGE_SECONDS
 from .feed_algorithm import feed_algorithm
 from .google_auth import GoogleTokenError, is_google_sign_in_configured, verify_google_id_token
 from .input_validator import is_valid_pattern
@@ -821,7 +823,60 @@ def _record_policy_acceptance(user, policy_version):
     user.policies_accepted_version = policy_version
 
 
-def _create_authenticated_session(view_name, request, user, ip, remember_me, extra_response_fields=None):
+# The website keeps its remember-me credentials in an HttpOnly cookie, so no
+# script on the page can read them (issue #268). It asks for that per request
+# with `remember_me_cookie: true`; the native apps don't, and keep getting the
+# credentials in the JSON body to store in the keychain / encrypted preferences.
+
+def _wants_remember_me_cookie(data):
+    return isinstance(data, dict) and data.get(Fields.remember_me_cookie) is True
+
+
+def _reject_untrusted_cookie_origin(view_name, request, data):
+    """CSRF protection for requests that read or set the remember-me cookie:
+    a 403 response unless they come from the website, else None.
+
+    Browsers attach `Origin` to every cross-origin POST and page scripts cannot
+    forge it. Django's own token check doesn't fit here: the website is on a
+    different host from the API, so it cannot read the API's CSRF cookie. The
+    cookie's SameSite=Strict is the second layer.
+    """
+    if not _wants_remember_me_cookie(data):
+        return None
+    if request.headers.get('Origin') in settings.CORS_ALLOWED_ORIGINS:
+        return None
+    logger.warning(f"{view_name} rejected: remember-me cookie requested from an untrusted origin")
+    return log_and_return_json(view_name, {'error': "Origin not allowed"}, status=403)
+
+
+def _read_remember_me_cookie(request):
+    """The (series identifier, login cookie token) in the request's remember-me
+    cookie, or (None, None) if it is missing or malformed."""
+    series_identifier, _, token = request.COOKIES.get(REMEMBER_ME_COOKIE_NAME, '').partition('.')
+    if not is_valid_pattern(series_identifier, Patterns.uuid4) or not is_valid_pattern(token, Patterns.alphanumeric):
+        return None, None
+    return series_identifier, token
+
+
+def _set_remember_me_cookie(response, series_identifier, token):
+    response.set_cookie(
+        REMEMBER_ME_COOKIE_NAME, f"{series_identifier}.{token}",
+        max_age=REMEMBER_ME_COOKIE_MAX_AGE_SECONDS,
+        path='/', secure=True, httponly=True, samesite='Strict',
+    )
+
+
+def _clear_remember_me_cookie(response):
+    # Not delete_cookie(): that leaves out HttpOnly, and browsers ignore a
+    # __Host- cookie that isn't Secure with Path=/.
+    response.set_cookie(
+        REMEMBER_ME_COOKIE_NAME, '', max_age=0,
+        path='/', secure=True, httponly=True, samesite='Strict',
+    )
+
+
+def _create_authenticated_session(view_name, request, user, ip, remember_me, extra_response_fields=None,
+                                  use_cookie=False):
     """Final step of a successful authentication: Django session login, the
     remember-me cookie (when requested), the API session token, and the
     new-device email. Shared by login_user, login_user_2fa and login_user_google
@@ -833,8 +888,23 @@ def _create_authenticated_session(view_name, request, user, ip, remember_me, ext
     whether it just created the account). It goes in first, so the session
     fields every client depends on are written over it and can never be
     displaced by a caller's key.
+
+    `use_cookie` puts the remember-me credentials in the HttpOnly cookie and
+    leaves them out of the body.
     """
-    login(request, user)  # Logs into Django's session auth
+    if use_cookie:
+        # The browser now keeps cookies from this response. The API never reads
+        # Django's session, but /admin does, and it is on the same host: signing
+        # in to the website must not replace (or open) an admin session.
+        user_logged_in.send(sender=user.__class__, request=request, user=user)
+        # This sign-in supersedes whatever this browser remembered before.
+        # Matched on the series alone: a refresh still in flight may have
+        # rotated the token.
+        old_series_identifier, _ = _read_remember_me_cookie(request)
+        if old_series_identifier is not None:
+            LoginCookie.objects.filter(series_identifier=old_series_identifier).delete()
+    else:
+        login(request, user)  # Logs into Django's session auth
 
     new_login_cookie = None
     if remember_me:
@@ -856,7 +926,7 @@ def _create_authenticated_session(view_name, request, user, ip, remember_me, ext
         Fields.username: user.username,
         Fields.user_id: user.id,
     })
-    if remember_me and new_login_cookie:
+    if new_login_cookie and not use_cookie:
         response_data[Fields.series_identifier] = new_login_cookie.series_identifier
         response_data[Fields.login_cookie_token] = new_login_cookie.token
 
@@ -864,6 +934,11 @@ def _create_authenticated_session(view_name, request, user, ip, remember_me, ext
     # The body carries the session token (and remember-me credentials), so keep
     # it out of any intermediary/proxy cache.
     response = log_and_return_json(view_name, response_data)
+    if use_cookie:
+        if new_login_cookie:
+            _set_remember_me_cookie(response, new_login_cookie.series_identifier, new_login_cookie.token)
+        elif REMEMBER_ME_COOKIE_NAME in request.COOKIES:
+            _clear_remember_me_cookie(response)
     response['Cache-Control'] = 'no-store'
     return response
 
@@ -1105,6 +1180,9 @@ def login_user(request):
     if data is None:
         logger.warning("Login failed: Invalid JSON data")
         return log_and_return_json("login_user", {'error': "Invalid JSON data"}, status=400)
+    origin_error = _reject_untrusted_cookie_origin("login_user", request, data)
+    if origin_error is not None:
+        return origin_error
 
     username_or_email = data.get(Fields.username_or_email)
     password = data.get(Fields.password)
@@ -1149,7 +1227,8 @@ def login_user(request):
         # worth that cost — enabling two-factor authentication does not revoke
         # existing sessions, so a password holder who logged in a moment earlier
         # keeps their session either way.
-        return _create_authenticated_session("login_user", request, existing, ip, remember_me)
+        return _create_authenticated_session("login_user", request, existing, ip, remember_me,
+                                             use_cookie=_wants_remember_me_cookie(data))
     else:
         logger.warning("Login failed: No user exists with that information")
         return log_and_return_json("login_user", {'error': "Invalid username or password"}, status=400)
@@ -1355,6 +1434,9 @@ def login_user_google(request):
     if data is None:
         logger.warning("Google sign-in failed: Invalid JSON data")
         return log_and_return_json("login_user_google", {'error': "Invalid JSON data"}, status=400)
+    origin_error = _reject_untrusted_cookie_origin("login_user_google", request, data)
+    if origin_error is not None:
+        return origin_error
 
     raw_token = data.get(Fields.id_token)
     ip = _get_client_ip(None, request)
@@ -1442,7 +1524,8 @@ def login_user_google(request):
     if created_account:
         extra_fields[Fields.membership_number] = existing.membership_number
     return _create_authenticated_session(
-        "login_user_google", request, existing, ip, remember_me, extra_response_fields=extra_fields
+        "login_user_google", request, existing, ip, remember_me, extra_response_fields=extra_fields,
+        use_cookie=_wants_remember_me_cookie(data),
     )
 
 
@@ -1455,10 +1538,18 @@ def login_user_with_remember_me(request):
     if data is None:
         logger.warning("Login with remember me failed: Invalid JSON data")
         return log_and_return_json("login_user_with_remember_me", {'error': "Invalid JSON data"}, status=400)
+    origin_error = _reject_untrusted_cookie_origin("login_user_with_remember_me", request, data)
+    if origin_error is not None:
+        return origin_error
 
     session_management_token = data.get(Fields.session_management_token)
     series_identifier = data.get(Fields.series_identifier)
     login_cookie_token = data.get(Fields.login_cookie_token)
+    use_cookie = _wants_remember_me_cookie(data)
+    if use_cookie and not series_identifier and not login_cookie_token:
+        # The website still sends them in the body once, to move credentials an
+        # older version of the site left in localStorage into the cookie.
+        series_identifier, login_cookie_token = _read_remember_me_cookie(request)
     ip = _get_client_ip(None, request)
 
     invalid_fields = []
@@ -1506,10 +1597,16 @@ def login_user_with_remember_me(request):
         logger.warning(f"Login with remember me failed: Email not verified for user_id: {existing.id}")
         return log_and_return_json("login_user_with_remember_me", {'error': EMAIL_NOT_VERIFIED}, status=403)
 
-    # Issue a new login cookie token (token rotation)
+    # Issue a new login cookie token (token rotation), but only if the one just
+    # checked is still there. A logout or another refresh may have got in since,
+    # and save() would put back a row that logout deleted.
     new_login_cookie_token = generate_login_cookie_token()
-    matching_login_cookie.token = new_login_cookie_token
-    matching_login_cookie.save()
+    rotated = LoginCookie.objects.filter(
+        series_identifier=series_identifier, token=login_cookie_token
+    ).update(token=new_login_cookie_token)
+    if not rotated:
+        logger.warning(f"Login with remember me failed: Login cookie changed during the request for series: {series_identifier}")
+        return log_and_return_json("login_user_with_remember_me", {'error': "Login cookie token does not match"}, status=400)
 
     # Issue a new session management token
     new_session_management_token = generate_management_token()
@@ -1519,14 +1616,15 @@ def login_user_with_remember_me(request):
     # we have not seen for them before.
     _record_device_and_maybe_notify(existing, ip, request=request)
 
-    response_data = {
-        Fields.login_cookie_token: new_login_cookie_token,
-        Fields.session_management_token: new_session_management_token
-    }
+    response_data = {Fields.session_management_token: new_session_management_token}
+    if not use_cookie:
+        response_data[Fields.login_cookie_token] = new_login_cookie_token
     logger.info(f"Login with remember me successful for user_id: {existing.id}")
     # The body carries the session token and the rotated remember-me cookie, so
     # keep it out of any intermediary/proxy cache.
     response = log_and_return_json("login_user_with_remember_me", response_data)
+    if use_cookie:
+        _set_remember_me_cookie(response, series_identifier, new_login_cookie_token)
     response['Cache-Control'] = 'no-store'
     return response
 
@@ -1547,9 +1645,23 @@ def logout_user(request):
         logger.warning(f"Logout failed: Session not found or already logged out for user_id: {request.user.id}")
         return log_and_return_json("logout_user", {'error': 'Session not found or already logged out'}, status=400)
 
-    logout(request)  # Also log out of the standard Django session
-    logger.info(f"Logout successful for user_id: {request.user.id}")
-    return log_and_return_json("logout_user", {'message': 'Logout successful'})
+    # Page scripts can't clear the website's HttpOnly remember-me cookie, so
+    # logging out has to (issue #268). Matched on the series alone: a refresh
+    # still in flight may have rotated the token.
+    user = request.user
+    series_identifier, _ = _read_remember_me_cookie(request)
+    if series_identifier is not None:
+        LoginCookie.objects.filter(series_identifier=series_identifier, cookie_user=user).delete()
+
+    # Also log out of the standard Django session, unless it is someone else's:
+    # a browser signed in to /admin sends that session here too.
+    if request.session.get(SESSION_KEY) == str(user.pk):
+        logout(request)
+    logger.info(f"Logout successful for user_id: {user.id}")
+    response = log_and_return_json("logout_user", {'message': 'Logout successful'})
+    if REMEMBER_ME_COOKIE_NAME in request.COOKIES:
+        _clear_remember_me_cookie(response)
+    return response
 
 
 @csrf_exempt
@@ -1557,8 +1669,9 @@ def logout_user(request):
 @ratelimit(key='user', rate='30/h', block=True)
 @require_POST
 def accept_policies(request):
-    """Record that the signed-in member accepted the privacy policy re-accept
-    prompt (issue #620): when, and which version.
+    """Record that the signed-in member accepted the re-accept prompt for the
+    privacy policy and terms of service (issues #620/#632): when, and which
+    version.
 
     `policy_version` is required and is the version the client bundles and just
     showed — validated exactly as register/ and login/google/ validate it — not
@@ -1627,6 +1740,9 @@ def login_user_2fa(request):
     data = _get_json_body(request)
     if data is None:
         return log_and_return_json("login_user_2fa", {'error': "Invalid JSON data"}, status=400)
+    origin_error = _reject_untrusted_cookie_origin("login_user_2fa", request, data)
+    if origin_error is not None:
+        return origin_error
 
     challenge_token = data.get(Fields.challenge_token)
     totp_code = data.get(Fields.totp_code)
@@ -1713,7 +1829,8 @@ def login_user_2fa(request):
         remember_me = challenge.remember_me
         challenge.delete()
 
-    return _create_authenticated_session("login_user_2fa", request, user, ip, remember_me)
+    return _create_authenticated_session("login_user_2fa", request, user, ip, remember_me,
+                                         use_cookie=_wants_remember_me_cookie(data))
 
 
 @csrf_exempt
@@ -5134,7 +5251,8 @@ def get_comments_for_thread(request, comment_thread_identifier, batch):
 # browser, a signed-out one, and Slack's crawler all get identical bytes. That
 # makes the public surface exactly: not hidden, not pending, not a
 # final-rejection tombstone, author not shadow banned, `audience` public, and
-# author not a verified minor. Anything else is reported as 404, the same as a
+# author not a verified minor. Anything else is reported as 404 (or, from the
+# preview endpoints, the generic site card), the same as a
 # post that never existed, so the endpoints cannot be used to probe moderation
 # state or enumerate restricted-audience posts.
 #
@@ -5186,7 +5304,7 @@ def _get_public_post(post_identifier):
     """The post behind a shared link, or None when it is missing or not public.
 
     Collapsing "no such post" and "not publicly visible" into one None is the
-    point: callers turn both into the same 404."""
+    point: callers turn both into the same 404 (or generic preview card)."""
     if not is_valid_pattern(post_identifier, Patterns.uuid4):
         return None
     post = get_post_with_identifier(post_identifier)
@@ -5318,9 +5436,10 @@ def get_post_link_preview(request, post_identifier):
     crawler user-agents here instead (see `website/cloudfront/link-preview.js`),
     and this returns a tiny meta-only document describing the post.
 
-    A post that is missing or not publicly visible gets the generic site card
-    with a 404 status rather than an error page, so a crawler unfurls something
-    sane and cannot tell the two cases apart.
+    A post that is missing or not publicly visible gets the generic site card,
+    so a crawler cannot tell the two cases apart. The status is 200 rather than
+    404 because Messages shows no card at all for an error (issue #590). A post
+    with no photo gets the site's branded image.
 
     The response is cached only briefly: `og:image` is a CloudFront-signed URL
     that expires, so a long-lived cached document would eventually hand crawlers
@@ -5335,9 +5454,10 @@ def get_post_link_preview(request, post_identifier):
         # problem worth paging anyone about.
         logger.info(f"Post link preview: Post {post_identifier} not publicly visible")
         response = HttpResponse(
-            link_preview.render_missing_preview(site_url=settings.FRONTEND_BASE_URL),
+            link_preview.render_missing_preview(
+                site_url=settings.FRONTEND_BASE_URL,
+                shared_url=_post_canonical_url(post_identifier)),
             content_type='text/html; charset=utf-8',
-            status=404,
         )
     else:
         response = HttpResponse(
@@ -5345,7 +5465,8 @@ def get_post_link_preview(request, post_identifier):
                 title=f"{post.author.username} on {link_preview.SITE_NAME}",
                 description=link_preview.truncate_description(post.caption),
                 canonical_url=_post_canonical_url(post.post_identifier),
-                image_url=sign_compressed_url(post.image_url),
+                image_url=(sign_compressed_url(post.image_url)
+                           or link_preview.site_image_url(settings.FRONTEND_BASE_URL)),
             ),
             content_type='text/html; charset=utf-8',
         )
@@ -5365,8 +5486,8 @@ def get_post_link_preview(request, post_identifier):
 # not a verified minor. Its grid is `visible_posts` for the same viewer, so it
 # holds exactly the posts the public post endpoint would serve individually —
 # a shared profile can never show a post its own link would 404. A profile that
-# is not public 404s exactly like a username that was never registered, so
-# these cannot be used to confirm a shadow ban or find a minor's account.
+# is not public answers exactly like a username that was never registered (a 404,
+# or the generic card from the preview endpoint), so these cannot be used to confirm a shadow ban or find a minor's account.
 #
 # Nothing per-viewer is serialized: no is_following / follow_category /
 # is_blocked (nobody to have them) and none of the owner-only photo-review
@@ -5374,7 +5495,8 @@ def get_post_link_preview(request, post_identifier):
 
 def _get_public_profile_user(username):
     """The account behind a shared profile link, or None when it is missing or
-    not public. Both collapse into one None so callers return the same 404."""
+    not public. Both collapse into one None so callers return the same 404 (or
+    generic preview card)."""
     if not is_valid_pattern(username, Patterns.username):
         return None
     profile_user = get_user_by_handle(username)
@@ -5491,27 +5613,30 @@ def get_profile_link_preview(request, username):
 
     The profile counterpart of get_post_link_preview: CloudFront routes
     link-preview crawlers fetching `https://smiling.social/profile/<username>`
-    here. The card is the username, the bio (or the generic site line when there
-    is none) and the profile photo. A profile that is missing or not public gets
-    the generic site card with a 404, indistinguishable from an unregistered
-    name.
+    here. The card is the username, the bio (or a generic profile line when there
+    is none) and the profile photo (or the site's branded image). A profile that
+    is missing or not public gets the generic site card, indistinguishable from
+    an unregistered name.
     """
     logger.info("Endpoint get_profile_link_preview invoked by IP")
     profile_user = _get_public_profile_user(username)
     if profile_user is None:
         logger.info(f"Profile link preview: profile {username} not publicly visible")
         response = HttpResponse(
-            link_preview.render_missing_preview(site_url=settings.FRONTEND_BASE_URL),
+            link_preview.render_missing_preview(
+                site_url=settings.FRONTEND_BASE_URL,
+                shared_url=_profile_canonical_url(quote(username, safe=''))),
             content_type='text/html; charset=utf-8',
-            status=404,
         )
     else:
         response = HttpResponse(
             link_preview.render_post_preview(
                 title=f"{profile_user.username} on {link_preview.SITE_NAME}",
-                description=link_preview.truncate_description(profile_user.bio),
+                description=link_preview.truncate_description(
+                    profile_user.bio, default=link_preview.DEFAULT_PROFILE_DESCRIPTION),
                 canonical_url=_profile_canonical_url(profile_user.username),
-                image_url=sign_compressed_url(profile_user.profile_image_url),
+                image_url=(sign_compressed_url(profile_user.profile_image_url)
+                           or link_preview.site_image_url(settings.FRONTEND_BASE_URL)),
                 og_type='profile',
             ),
             content_type='text/html; charset=utf-8',

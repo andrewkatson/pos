@@ -425,6 +425,7 @@ struct Positive_Only_SocialTests_ProfileViewModel {
         try await setupLoggedInUser(user: viewer, token: token, account: account)
         let sut = ProfileViewModel(user: other, api: stubAPI, keychainHelper: keychainHelper, account: account)
         #expect(sut.isOwnProfile == false)
+        #expect(sut.emptyPostsMessage == "shareSubject hasn't posted anything yet.")
 
         sut.shareProfile()
 
@@ -532,6 +533,7 @@ struct Positive_Only_SocialTests_ProfileViewModel {
 
         #expect(sut.user.username == "ownProfileUser")
         #expect(sut.isOwnProfile == true, "Follow/Block stay hidden on your own profile")
+        #expect(sut.emptyPostsMessage == "You haven't posted anything yet.")
     }
 
     @Test func testPostCreatedNotification_RefreshesOwnProfileGrid() async throws {

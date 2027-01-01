@@ -393,7 +393,7 @@ export class ApiClient implements PositiveOnlySocialAPI {
   private async request<T>(
     method: 'GET' | 'POST',
     path: string,
-    options: { body?: unknown; auth?: boolean; timeoutMs?: number } = {},
+    options: { body?: unknown; auth?: boolean; timeoutMs?: number; cookies?: boolean } = {},
   ): Promise<T> {
     const headers: Record<string, string> = {}
     if (options.body !== undefined) {
@@ -423,6 +423,9 @@ export class ApiClient implements PositiveOnlySocialAPI {
         method,
         headers,
         body: serializedBody,
+        // The API is on another origin, so the browser only sends and stores
+        // its cookies when asked to.
+        ...(options.cookies && { credentials: 'include' as const }),
         ...(signal && { signal }),
       })
       text = await response.text()
@@ -467,6 +470,18 @@ export class ApiClient implements PositiveOnlySocialAPI {
   // AUTHENTICATION
   // ===========================================================================
 
+  /**
+   * A sign-in request. `remember_me_cookie` has the backend keep the
+   * remember-me credentials in an HttpOnly cookie that page scripts can't read,
+   * rather than return them in the body (issue #268).
+   */
+  private signIn<T>(path: string, body: object): Promise<T> {
+    return this.request<T>('POST', path, {
+      body: { ...body, remember_me_cookie: true },
+      cookies: true,
+    })
+  }
+
   async register(body: RegisterRequest): Promise<AuthResponse> {
     const result = await this.request<AuthResponse>('POST', '/register/', { body })
     this.setToken(result.session_management_token)
@@ -474,7 +489,7 @@ export class ApiClient implements PositiveOnlySocialAPI {
   }
 
   async login(body: LoginRequest): Promise<LoginResponse> {
-    const result = await this.request<LoginResponse>('POST', '/login/', { body })
+    const result = await this.signIn<LoginResponse>('/login/', body)
     if (isTwoFactorRequired(result)) {
       // A 2FA-enrolled account gets a challenge, not a session — clear any
       // prior token so isAuthenticated() doesn't report true before the
@@ -487,7 +502,7 @@ export class ApiClient implements PositiveOnlySocialAPI {
   }
 
   async loginWithGoogle(body: GoogleLoginRequest): Promise<LoginResponse> {
-    const result = await this.request<LoginResponse>('POST', '/login/google/', { body })
+    const result = await this.signIn<LoginResponse>('/login/google/', body)
     if (isTwoFactorRequired(result)) {
       // Holding the Google account is a first factor, not a bypass of the
       // second — no session until loginWithTwoFactor completes.
@@ -499,7 +514,7 @@ export class ApiClient implements PositiveOnlySocialAPI {
   }
 
   async loginWithTwoFactor(body: LoginTwoFactorRequest): Promise<AuthResponse> {
-    const result = await this.request<AuthResponse>('POST', '/login/2fa/', { body })
+    const result = await this.signIn<AuthResponse>('/login/2fa/', body)
     this.setToken(result.session_management_token)
     return result
   }
@@ -522,14 +537,12 @@ export class ApiClient implements PositiveOnlySocialAPI {
     // This runs on page load, so the user can log out — the privacy-policy
     // re-accept prompt (issue #620) offers it straight away — or sign in again
     // before the response lands. Applying it then would undo that.
-    // A failure is checked too: the caller clears remember-me tokens on error,
-    // which would wipe the ones a newer remembered sign-in just wrote.
+    // A failure is checked too: the caller forgets the remembered login on
+    // error, which would drop the one a newer sign-in just made.
     const generation = this.sessionGeneration
     let result: LoginWithRememberMeResponse
     try {
-      result = await this.request<LoginWithRememberMeResponse>('POST', '/login/remember/', {
-        body,
-      })
+      result = await this.signIn<LoginWithRememberMeResponse>('/login/remember/', body)
     } catch (err) {
       if (generation !== this.sessionGeneration) throw new SessionSupersededError()
       throw err
@@ -542,7 +555,11 @@ export class ApiClient implements PositiveOnlySocialAPI {
   }
 
   async logout(): Promise<MessageResponse> {
-    const result = await this.request<MessageResponse>('POST', '/logout/', { auth: true })
+    // With cookies, so the backend can revoke and clear the remember-me one.
+    const result = await this.request<MessageResponse>('POST', '/logout/', {
+      auth: true,
+      cookies: true,
+    })
     this.setToken(null)
     return result
   }
@@ -618,7 +635,7 @@ export class ApiClient implements PositiveOnlySocialAPI {
     return this.request<MessageResponse>('POST', '/verify-email-change/', { body })
   }
 
-  /** Records that the signed-in user accepted the privacy policy (issue #620). */
+  /** Records that the signed-in user accepted the terms and privacy policy (issue #620). */
   acceptPolicies(body: AcceptPoliciesRequest): Promise<AcceptPoliciesResponse> {
     return this.request<AcceptPoliciesResponse>('POST', '/policies/accept/', { body, auth: true })
   }

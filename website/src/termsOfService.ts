@@ -14,7 +14,7 @@ export interface TermsSection {
 }
 
 /** Shown on the page so a reader can tell which version they agreed to. */
-export const TERMS_OF_SERVICE_LAST_UPDATED = 'August 13, 2026'
+export const TERMS_OF_SERVICE_LAST_UPDATED = 'December 31, 2026'
 
 export const TERMS_OF_SERVICE_SECTIONS: TermsSection[] = [
   {
@@ -60,7 +60,7 @@ export const TERMS_OF_SERVICE_SECTIONS: TermsSection[] = [
   {
     heading: 'Changes to these terms',
     body:
-      'These terms will change as the service does. The date above marks the current version, and continuing to use Vibes after an update means you accept the updated terms.',
+      'These terms will change as the service does. The date above marks the current version. When we make a material change, we will ask you to accept the updated terms before you carry on using Vibes.',
   },
   {
     heading: 'Contact',

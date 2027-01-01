@@ -122,12 +122,28 @@ redirects known link-preview crawlers — and only those — to a backend endpoi
 that returns a meta-only HTML document with the post's Open Graph and Twitter
 Card tags. Real browsers are untouched and get the SPA. The preview endpoint
 applies exactly the public-visibility rule above, so a post it may not show
-unfurls as the generic site card rather than leaking anything.
+unfurls as the generic site card rather than leaking anything. A comment link
+unfurls as its post, because the `#comment-<id>` fragment never reaches a server.
+
+**Every card has a picture** (issue #590); without one, Messages shows a bare box
+with only the site's name. A post uses its photo and a profile its profile photo.
+Everything else uses the branded logo image, `website/public/og-image.png`
+(generated from `website/og-image.svg`): the home page and every other website
+page, text-only posts, profiles with no photo, and the generic site card. The
+backend links to the image at `FRONTEND_BASE_URL`, so deploy the website before
+the backend when adding or renaming it.
+
+The generic site card is served with a **200**, the one exception to the 404 rule
+above. Messages shows no card at all for an error status. Its `og:url` is the link
+that was shared, not the home page, so tapping the card still opens the item for
+someone allowed to see it. That URL comes from the request alone, so hidden and
+nonexistent items still get otherwise identical responses. The card is also marked
+`noindex`, as a backstop.
 
 A shared profile link, `https://smiling.social/profile/<username>`, unfurls the
-same way (issue #510): the card is the username, the bio (or the generic site
+same way (issue #510): the card is the username, the bio (or a generic
 line when there is none) and the profile photo, with `og:type` `profile`. A
-profile that is not public gets the generic site card with a 404, so a crawler
+profile that is not public gets the generic site card, so a crawler
 cannot tell it from an unregistered name. The function forwards only a
 well-formed username — word characters or percent-encoded bytes, since the URI
 it sees is still encoded and usernames may contain Unicode letters, that decode
@@ -136,6 +152,15 @@ dedicated combining-mark blocks (such as U+0301) or non-underscore connector
 punctuation (the backend applies the precise `\w` rule to anything else, such
 as marks interleaved with a script's letters) — because the match goes
 straight into the redirect URL.
+
+Some preview crawlers obey `robots.txt`, so the API's own
+(`https://api.smiling.social/robots.txt`, served by Django from
+`pos_backend/views.py`) lets the preview crawlers read the two `/preview/` pages
+and nothing else. Every other crawler stays blocked from the whole API. That
+includes search engines, which the function also redirects here: a public post
+being readable by anyone with the link does not mean it should turn up in search
+results. A crawler added to the function's `CRAWLERS` must be added to
+`PREVIEW_CRAWLERS` too, unless it is a search engine; a test checks this.
 
 Two pieces of CloudFront configuration make this work and are not managed by
 `website/deploy-web.sh` (which warns about the first): custom error responses

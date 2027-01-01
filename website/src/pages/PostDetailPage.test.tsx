@@ -634,6 +634,20 @@ test('already-reported post: the menu offers Retract Report with the reason pre-
   await waitFor(() => expect(screen.queryByLabelText('Reported')).not.toBeInTheDocument())
 })
 
+test.each([
+  ['bob', 'Replying to your comment'],
+  ['ada', 'Replying to bob'],
+])('replying to a thread bob started, as %s, is titled "%s" (#682)', async (viewer, title) => {
+  localStorage.setItem('username', viewer)
+  mockGetThreadRefs.mockResolvedValue([{ comment_thread_identifier: 't1' }])
+  mockGetThreadComments.mockResolvedValue([comment])
+  renderDetail()
+  await screen.findByText('love this')
+
+  await userEvent.click(screen.getByRole('button', { name: 'Reply' }))
+  expect(screen.getByText(title)).toBeInTheDocument()
+})
+
 test('own comment: the options menu offers Delete, and deleting reloads', async () => {
   // The signed-in user authored the comment (bob), so they can't report it.
   localStorage.setItem('username', 'bob')
@@ -642,7 +656,7 @@ test('own comment: the options menu offers Delete, and deleting reloads', async 
   renderDetail()
   await screen.findByText('love this')
 
-  await userEvent.click(screen.getByRole('button', { name: 'Options for comment by bob' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Options for your comment' }))
   const menu = screen.getByRole('menu', { name: 'Comment options' })
   expect(within(menu).queryByRole('menuitem', { name: 'Report' })).not.toBeInTheDocument()
 
@@ -1086,7 +1100,7 @@ test('own comment: Edit opens the composer prefilled with its text and formattin
   renderDetail()
   await screen.findByText('love')
 
-  await userEvent.click(screen.getByRole('button', { name: 'Options for comment by bob' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Options for your comment' }))
   await userEvent.click(
     within(screen.getByRole('menu', { name: 'Comment options' })).getByRole('menuitem', { name: 'Edit' }),
   )
@@ -1181,7 +1195,7 @@ test('a comment buffered by a refresh cannot undo an audience saved meanwhile (#
   await userEvent.click(screen.getByRole('button', { name: 'Refresh comments' }))
   await waitFor(() => expect(mockGetThreadComments).toHaveBeenCalledTimes(4))
 
-  await userEvent.click(screen.getByRole('button', { name: 'Options for comment by bob' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Options for your comment' }))
   await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
   await userEvent.selectOptions(screen.getByLabelText('Who can see this?'), 'friends')
   await userEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -1201,7 +1215,7 @@ test('your own comment: audience can change even with comments turned off (#650)
   renderDetail()
   await screen.findByText('love this')
 
-  await userEvent.click(screen.getByRole('button', { name: 'Options for comment by bob' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Options for your comment' }))
   await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
   await userEvent.selectOptions(screen.getByLabelText('Who can see this?'), 'friends')
   await userEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -1259,7 +1273,7 @@ test('audiences saved after their screen closed reach the reopened one (#650)', 
   await screen.findByText('love this')
   for (const [menu, audience] of [
     ['Post options', 'public'],
-    ['Options for comment by bob', 'friends'],
+    ['Options for your comment', 'friends'],
   ]) {
     await userEvent.click(screen.getByRole('button', { name: menu }))
     await userEvent.click(screen.getByRole('menuitem', { name: 'Change audience' }))
@@ -1296,7 +1310,7 @@ test('your own comment on a post with comments turned off offers no Edit (#462)'
   mockGetThreadComments.mockResolvedValue([comment])
   renderDetail()
   await screen.findByText('love this')
-  await userEvent.click(screen.getByRole('button', { name: 'Options for comment by bob' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Options for your comment' }))
   expect(
     within(screen.getByRole('menu', { name: 'Comment options' })).queryByRole('menuitem', { name: 'Edit' }),
   ).not.toBeInTheDocument()
@@ -1318,7 +1332,7 @@ test("an edit keeps a comment's surrounding whitespace, so restyling stays forma
   renderDetail()
   await screen.findByText(/love this/)
 
-  await userEvent.click(screen.getByRole('button', { name: 'Options for comment by bob' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Options for your comment' }))
   await userEvent.click(
     within(screen.getByRole('menu', { name: 'Comment options' })).getByRole('menuitem', { name: 'Edit' }),
   )
@@ -1359,7 +1373,7 @@ test('a refresh that returns the pre-edit comment keeps the saved edit (#462)', 
   renderDetail()
   await screen.findByText('love this')
 
-  await userEvent.click(screen.getByRole('button', { name: 'Options for comment by bob' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Options for your comment' }))
   await userEvent.click(
     within(screen.getByRole('menu', { name: 'Comment options' })).getByRole('menuitem', { name: 'Edit' }),
   )
@@ -1422,7 +1436,7 @@ test('an edit saved while a refresh is still loading other threads survives it (
   await waitFor(() => expect(mockGetThreadComments).toHaveBeenCalledWith('t2', 0, undefined))
 
   // While t2 is pending, edit the t1 comment (still on screen from before).
-  await userEvent.click(screen.getByRole('button', { name: 'Options for comment by bob' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Options for your comment' }))
   await userEvent.click(
     within(screen.getByRole('menu', { name: 'Comment options' })).getByRole('menuitem', { name: 'Edit' }),
   )
@@ -1490,7 +1504,7 @@ test('a slow comment save landing after a refresh showed a later edit changes no
   renderDetail()
   await screen.findByText('love this')
 
-  await userEvent.click(screen.getByRole('button', { name: 'Options for comment by bob' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Options for your comment' }))
   await userEvent.click(
     within(screen.getByRole('menu', { name: 'Comment options' })).getByRole('menuitem', { name: 'Edit' }),
   )
