@@ -14,7 +14,8 @@ from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import F, Q, Window
+from django.db.models.functions import RowNumber
 from django.utils import timezone
 
 from .constants import Fields
@@ -135,17 +136,14 @@ def record_activity(session, ip, request):
 
 def list_devices(user, current_token):
     """The user's logins: the current one first, then the most recently used."""
-    latest = {}
-    current = None
-    # Least recently used first. Re-inserting moves a login to the end, so the
-    # dict finishes in order of each login's most recently used session.
-    sessions = Session.objects.filter(management_user=user).order_by(
-        F('last_active_time').asc(nulls_first=True), 'pk')
-    for session in sessions:
-        latest.pop(session.login_identifier, None)
-        latest[session.login_identifier] = session
-        if session.management_token == current_token:
-            current = session.login_identifier
+    sessions = Session.objects.filter(management_user=user)
+    current = sessions.filter(management_token=current_token).values_list('login_identifier', flat=True).first()
+    # Only each login's most recently used session: every refresh adds one, so a
+    # login can have hundreds. Those with no login identifier count as one.
+    most_recent_first = (F('last_active_time').desc(nulls_last=True), F('pk').desc())
+    latest = {session.login_identifier: session for session in sessions.annotate(
+        recency=Window(RowNumber(), partition_by=F('login_identifier'), order_by=most_recent_first),
+    ).filter(recency=1).order_by(*most_recent_first)}
     earlier = latest.pop(None, None)
 
     devices = [{
@@ -155,7 +153,7 @@ def list_devices(user, current_token):
         Fields.login_time: session.login_time,
         Fields.last_active_time: session.last_active_time,
         Fields.is_current: identifier == current,
-    } for identifier, session in reversed(latest.items())]
+    } for identifier, session in latest.items()]
     devices.sort(key=lambda device: not device[Fields.is_current])
     if earlier is not None:
         devices.append({

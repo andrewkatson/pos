@@ -3,6 +3,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.db.models.signals import post_init
 from django.test import Client, SimpleTestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -139,6 +140,26 @@ class SignedInDevicesTests(PositiveOnlySocialTestCase):
         self.assertEqual(Client().post(reverse('sign_out_other_devices')).status_code, 401)
         self.assertEqual(Client().post(reverse(
             'sign_out_device', kwargs={'device_identifier': uuid.uuid4()})).status_code, 401)
+
+    def test_loads_one_session_per_device_however_often_it_was_refreshed(self):
+        token = self._login()[Fields.session_management_token]
+        phone = self._login(IOS_APP, remember_me=true)
+        for _ in range(5):
+            phone.update(self._refresh(phone, IOS_APP).json())
+        Session.objects.filter(management_token=phone[Fields.session_management_token]).update(ip='203.0.113.9')
+
+        loaded = []
+
+        def record(instance, **kwargs):
+            loaded.append(instance)
+
+        post_init.connect(record, sender=Session)
+        self.addCleanup(post_init.disconnect, record, sender=Session)
+        devices = sessions.list_devices(self.user, token)
+
+        self.assertEqual(len(loaded), len(devices))
+        self.assertEqual([(d[Fields.is_current], d[Fields.ip]) for d in devices][:2],
+                         [(True, '203.0.113.7'), (False, '203.0.113.9')])
 
     # --- Activity ---
 
@@ -386,6 +407,20 @@ class SignedInDevicesTests(PositiveOnlySocialTestCase):
                                  content_type='application/json')
 
         self.assertEqual(response.status_code, 200)
+        self.assertFalse(self._registration_session_exists(username))
+
+    def test_verifying_the_email_before_registration_finishes_leaves_no_session(self):
+        def verify(*args, **kwargs):
+            self.assertEqual(Client().post(
+                reverse('verify_email'), data={Fields.verification_token: 'v' * 43},
+                content_type='application/json').status_code, 200)
+
+        username = self._get_unique_username('fresh')
+        with patch('user_system.views.secrets.token_urlsafe', return_value='v' * 43), \
+                patch('user_system.views.send_mail', side_effect=verify) as send_mail:
+            self._register_user(username, 'fresh@email.com', 'Fresh_Password123-', verify_email=False)
+
+        send_mail.assert_called_once()
         self.assertFalse(self._registration_session_exists(username))
 
     def test_linking_google_drops_only_an_unverified_accounts_sessions(self):

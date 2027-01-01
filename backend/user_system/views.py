@@ -1036,6 +1036,9 @@ def register(request):
             new_user.save()
             if _taken_name_is_held(username, new_user):
                 raise _AccountClaimConflict()
+            # Before anyone can verify the address, which discards this session.
+            # Made any later, it could outlive that as a device nobody is using.
+            new_session, new_login_cookie = sessions.start_login(new_user, ip, request, remember_me)
     except (_AccountClaimConflict, IntegrityError):
         # The username's unique index, a hold created by a concurrent rename, or
         # an address taken meanwhile: the same answer as the check above.
@@ -1076,7 +1079,6 @@ def register(request):
         )
     except Exception:
         logger.exception("Failed to send welcome email for user: %s",new_user.id)
-    new_session, new_login_cookie = sessions.start_login(new_user, ip, request, remember_me)
 
     # Record the registering device as known so the user's first real login
     # from it is not flagged as new, but don't email them about it.
