@@ -255,6 +255,20 @@ test('signed-in devices can be listed and signed out (issue #699)', async () => 
   await expect(api.getCurrentUser()).rejects.toThrow('Invalid session')
 })
 
+test("one login's remember-me cookie cannot be refreshed with another login's session (issue #699)", async () => {
+  const api = new StatefulStubbedAPI()
+  const body = { username_or_email: 'viewer', password: 'password123' }
+  await register(api, 'viewer')
+  const laptop = (await api.login({ ...body, remember_me: false })) as AuthResponse
+  const phone = (await api.login({ ...body, remember_me: true })) as AuthResponse
+
+  await expect(
+    api.loginWithRememberMe({ session_management_token: laptop.session_management_token }),
+  ).rejects.toThrow('Original session token is invalid')
+  // The cookie still works with its own login's session.
+  await api.loginWithRememberMe({ session_management_token: phone.session_management_token })
+})
+
 test('a remembered device that was signed out cannot refresh its way back in (issue #699)', async () => {
   const api = new StatefulStubbedAPI()
   const body = { username_or_email: 'viewer', password: 'password123' }

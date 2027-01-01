@@ -44,4 +44,18 @@ class StatefulStubbedApiDevicesTest {
         assertTrue(api.signOutOtherDevices(token).isSuccessful)
         assertEquals(listOf(devices[0]), api.getSignedInDevices(token).body()!!.devices)
     }
+
+    @Test
+    fun `one login's remember-me cookie cannot be refreshed with another login's session`() = runTest {
+        api.register(RegisterRequest("ada", "ada@test.com", "Password1", "false", "127.0.0.1", "1970-01-01"))
+        val phone = login()
+        val tablet = login()
+        suspend fun refreshPhoneWith(sessionToken: String) = api.loginUserWithRememberMe(
+            TokenRefreshRequest(sessionToken, phone.seriesIdentifier!!, phone.loginCookieToken!!, "127.0.0.1")
+        )
+
+        assertEquals(400, refreshPhoneWith(tablet.sessionToken!!).code())
+        // The cookie still works with its own login's session.
+        assertTrue(refreshPhoneWith(phone.sessionToken!!).isSuccessful)
+    }
 }

@@ -176,7 +176,9 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
     private data class LoginCookieMock(
         val seriesIdentifier: String,
         var token: String,
-        val userId: String
+        val userId: String,
+        // The same as on the login's sessions.
+        val loginIdentifier: String
     )
 
     private data class PostMock(
@@ -309,7 +311,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         if (request.rememberMe.toBoolean()) {
             seriesId = UUID.randomUUID().toString()
             cookieToken = UUID.randomUUID().toString()
-            loginCookies.add(LoginCookieMock(seriesId, cookieToken, newUser.id))
+            loginCookies.add(LoginCookieMock(seriesId, cookieToken, newUser.id, loginOf(sessionToken)!!))
         }
 
         return Response.success(AuthResponse(sessionToken, newUser.username, newUser.id, seriesId, cookieToken, newUser.membershipNumber))
@@ -352,7 +354,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         if (request.rememberMe.toBoolean()) {
             seriesId = UUID.randomUUID().toString()
             cookieToken = UUID.randomUUID().toString()
-            loginCookies.add(LoginCookieMock(seriesId, cookieToken, user.id))
+            loginCookies.add(LoginCookieMock(seriesId, cookieToken, user.id, loginOf(sessionToken)!!))
         }
 
         // Auto-set the token for convenience in this stateful stub
@@ -457,7 +459,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         if (request.rememberMe.toBoolean()) {
             seriesId = UUID.randomUUID().toString()
             cookieToken = UUID.randomUUID().toString()
-            loginCookies.add(LoginCookieMock(seriesId, cookieToken, user.id))
+            loginCookies.add(LoginCookieMock(seriesId, cookieToken, user.id, loginOf(sessionToken)!!))
         }
 
         return Response.success(
@@ -535,7 +537,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         if (challenge.rememberMe) {
             seriesId = UUID.randomUUID().toString()
             cookieToken = UUID.randomUUID().toString()
-            loginCookies.add(LoginCookieMock(seriesId, cookieToken, user.id))
+            loginCookies.add(LoginCookieMock(seriesId, cookieToken, user.id, loginOf(sessionToken)!!))
         }
 
         return Response.success(AuthResponse(sessionToken, user.username, user.id, seriesId, cookieToken))
@@ -618,9 +620,10 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             return errorGeneric(404, "Login cookie token does not match")
         }
 
-        // Only a live session can be refreshed: one that was signed out can't.
+        // Only a live session of the cookie's own login can be refreshed: not
+        // one that was signed out, or another login's.
         val oldSession = sessions.find {
-            it.managementToken == request.sessionToken && it.userId == cookie.userId
+            it.managementToken == request.sessionToken && it.loginIdentifier == cookie.loginIdentifier
         } ?: return errorGeneric(400, "Original session token is invalid")
 
         // Rotate tokens

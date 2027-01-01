@@ -116,6 +116,8 @@ fileprivate struct MockLoginCookie {
     let seriesIdentifier: String
     var token: String
     let userId: UUID
+    /// The same as on the login's sessions.
+    let loginIdentifier: String
 }
 
 fileprivate struct MockPost {
@@ -620,7 +622,7 @@ final class StatefulStubbedAPI: Networking {
             let seededSession = MockSession(managementToken: generateToken(), userId: userId, ip: ip)
             sessions.append(seededSession)
             if Bool(rememberMe.lowercased()) ?? false {
-                let cookie = MockLoginCookie(seriesIdentifier: UUID().uuidString, token: generateToken(), userId: userId)
+                let cookie = MockLoginCookie(seriesIdentifier: UUID().uuidString, token: generateToken(), userId: userId, loginIdentifier: seededSession.loginIdentifier)
                 loginCookies.append(cookie)
                 struct Fields: Codable { let series_identifier, login_cookie_token, session_management_token, user_id: String; let membership_number: Int? }
                 return try createSerializedResponse(fields: Fields(
@@ -661,7 +663,7 @@ final class StatefulStubbedAPI: Networking {
 
         let wantsRememberMe = Bool(rememberMe.lowercased()) ?? false
         if wantsRememberMe {
-            let cookie = MockLoginCookie(seriesIdentifier: UUID().uuidString, token: generateToken(), userId: newUser.id)
+            let cookie = MockLoginCookie(seriesIdentifier: UUID().uuidString, token: generateToken(), userId: newUser.id, loginIdentifier: newSession.loginIdentifier)
             loginCookies.append(cookie)
             struct Fields: Codable { let series_identifier, login_cookie_token, session_management_token, user_id: String; let membership_number: Int? }
             return try createSerializedResponse(fields: Fields(
@@ -705,7 +707,7 @@ final class StatefulStubbedAPI: Networking {
 
         let wantsRememberMe = Bool(rememberMe.lowercased()) ?? false
         if wantsRememberMe {
-            let cookie = MockLoginCookie(seriesIdentifier: UUID().uuidString, token: generateToken(), userId: user.id)
+            let cookie = MockLoginCookie(seriesIdentifier: UUID().uuidString, token: generateToken(), userId: user.id, loginIdentifier: newSession.loginIdentifier)
             loginCookies.append(cookie)
             struct Fields: Codable { let series_identifier, login_cookie_token, session_management_token, username, user_id: String }
             return try createSerializedResponse(fields: Fields(
@@ -819,7 +821,7 @@ final class StatefulStubbedAPI: Networking {
         var seriesIdentifier: String? = nil
         var loginCookieToken: String? = nil
         if Bool(rememberMe.lowercased()) ?? false {
-            let cookie = MockLoginCookie(seriesIdentifier: UUID().uuidString, token: generateToken(), userId: user.id)
+            let cookie = MockLoginCookie(seriesIdentifier: UUID().uuidString, token: generateToken(), userId: user.id, loginIdentifier: newSession.loginIdentifier)
             loginCookies.append(cookie)
             seriesIdentifier = cookie.seriesIdentifier
             loginCookieToken = cookie.token
@@ -864,8 +866,10 @@ final class StatefulStubbedAPI: Networking {
             // If tokens are invalid, throw an error
             throw APIError.badServerResponse(statusCode: 401) // Unauthorized
         }
-        // Only a live session can be refreshed: one that was signed out can't.
-        guard let refreshed = findSession(byToken: sessionManagementToken), refreshed.userId == user.id else {
+        // Only a live session of the cookie's own login can be refreshed: not
+        // one that was signed out, or another login's.
+        guard let refreshed = findSession(byToken: sessionManagementToken),
+              refreshed.loginIdentifier == loginCookies[cookieIndex].loginIdentifier else {
             throw APIError.serverError(statusCode: 400, serverMessage: "Original session token is invalid")
         }
         
@@ -930,7 +934,7 @@ final class StatefulStubbedAPI: Networking {
         sessions.append(newSession)
 
         if challenge.rememberMe {
-            let cookie = MockLoginCookie(seriesIdentifier: UUID().uuidString, token: generateToken(), userId: user.id)
+            let cookie = MockLoginCookie(seriesIdentifier: UUID().uuidString, token: generateToken(), userId: user.id, loginIdentifier: newSession.loginIdentifier)
             loginCookies.append(cookie)
             struct Fields: Codable { let series_identifier, login_cookie_token, session_management_token, username, user_id: String }
             return try createSerializedResponse(fields: Fields(

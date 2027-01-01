@@ -100,15 +100,36 @@ struct Positive_Only_SocialTests_SignedInDevicesViewModel {
         #expect(!sut.isLoading)
     }
 
+    private struct Remembered: Decodable {
+        let session_management_token: String
+        let series_identifier: String
+        let login_cookie_token: String
+    }
+
+    private func rememberedLogin() async throws -> Remembered {
+        try JSONDecoder().decode(Remembered.self, from: await stubAPI.loginUser(
+            usernameOrEmail: "deviceUser", password: "123", rememberMe: "true", ip: "127.0.0.1"))
+    }
+
+    @Test func testRefresh_WithAnotherLoginsSession_IsRefused() async throws {
+        _ = try await makeSUT()
+        let phone = try await rememberedLogin()
+        let tablet = try await rememberedLogin()
+
+        await #expect(throws: APIError.self) {
+            try await stubAPI.loginUserWithRememberMe(
+                sessionManagementToken: tablet.session_management_token, seriesIdentifier: phone.series_identifier,
+                loginCookieToken: phone.login_cookie_token, ip: "127.0.0.1")
+        }
+        // The cookie still works with its own login's session.
+        _ = try await stubAPI.loginUserWithRememberMe(
+            sessionManagementToken: phone.session_management_token, seriesIdentifier: phone.series_identifier,
+            loginCookieToken: phone.login_cookie_token, ip: "127.0.0.1")
+    }
+
     @Test func testSignedOutDevice_CannotRefreshItsWayBackIn() async throws {
         let (sut, _) = try await makeSUT()
-        struct Remembered: Decodable {
-            let session_management_token: String
-            let series_identifier: String
-            let login_cookie_token: String
-        }
-        let phone = try JSONDecoder().decode(Remembered.self, from: await stubAPI.loginUser(
-            usernameOrEmail: "deviceUser", password: "123", rememberMe: "true", ip: "127.0.0.1"))
+        let phone = try await rememberedLogin()
 
         await sut.signOutOthers()
 
