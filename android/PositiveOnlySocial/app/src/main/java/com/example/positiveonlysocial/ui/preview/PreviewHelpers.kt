@@ -1,6 +1,7 @@
 package com.example.positiveonlysocial.ui.preview
 
 import com.example.positiveonlysocial.api.PositiveOnlySocialAPI
+import com.google.gson.JsonObject
 import com.example.positiveonlysocial.data.auth.AuthenticationManager
 import com.example.positiveonlysocial.data.constants.Constants
 import com.example.positiveonlysocial.data.model.*
@@ -63,6 +64,26 @@ class MockPositiveOnlySocialAPI : PositiveOnlySocialAPI {
             )
         )
     }
+
+    override suspend fun getPasskeyLoginOptions(): Response<PasskeyOptionsResponse> =
+        Response.success(PasskeyOptionsResponse(JsonObject()))
+
+    override suspend fun loginWithPasskey(request: PasskeyLoginRequest): Response<AuthResponse> =
+        Response.success(AuthResponse("mock_session_token", "preview_user", "1", null, null))
+
+    override suspend fun getPasskeys(token: String): Response<PasskeysResponse> =
+        Response.success(PasskeysResponse(listOf(previewPasskey), hasPassword = true, totpEnabled = false))
+
+    override suspend fun startAddingPasskey(token: String, request: StartAddingPasskeyRequest): Response<PasskeyOptionsResponse> =
+        Response.success(PasskeyOptionsResponse(JsonObject()))
+
+    override suspend fun finishAddingPasskey(token: String, request: FinishAddingPasskeyRequest): Response<AddPasskeyResponse> =
+        Response.success(AddPasskeyResponse(previewPasskey))
+
+    override suspend fun deletePasskey(token: String, passkeyId: String): Response<GenericResponse> =
+        Response.success(GenericResponse("ok", null))
+
+    private val previewPasskey = Passkey("1", "My phone", "2027-01-02T12:00:00+00:00")
 
     override suspend fun setupTotp(token: String): Response<TotpSetupResponse> {
         return Response.success(

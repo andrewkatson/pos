@@ -56,6 +56,11 @@ import type {
   FeedPost,
   FollowCategory,
   FollowRequestRow,
+  FinishAddingPasskeyRequest,
+  Passkey,
+  PasskeyList,
+  PasskeyLoginRequest,
+  StartAddingPasskeyRequest,
   GoogleLoginRequest,
   HiddenComment,
   HiddenPost,
@@ -225,6 +230,8 @@ interface UserMock {
   pendingEmailToken?: string | null
   /** The name given up at the last rename, held for as long as the cooldown. */
   formerUsername?: string
+  /** Passkeys (issue #694), by the browser's credential id. */
+  passkeys?: Map<string, Passkey>
 }
 
 /** Mirrors USERNAME_CHANGE_COOLDOWN_DAYS in backend/user_system/constants.py. */
@@ -794,6 +801,112 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     }
   }
 
+  // Passkeys (issue #694). The stub can't check signatures; it only tracks which
+  // credential ids belong to whom and that each challenge is used once.
+  private passkeyChallenges = new Map<string, string | null>()
+
+  private issuePasskeyChallenge(userId: string | null): string {
+    const challenge = newId().replace(/-/g, '')
+    this.passkeyChallenges.set(challenge, userId)
+    return challenge
+  }
+
+  private spendPasskeyChallenge(clientDataJSON: string, userId: string | null): void {
+    let challenge = ''
+    try {
+      challenge = JSON.parse(atob(clientDataJSON.replace(/-/g, '+').replace(/_/g, '/'))).challenge
+    } catch {
+      // Falls through to the refusal below.
+    }
+    if (this.passkeyChallenges.get(challenge) !== userId) {
+      throw new ApiError(400, 'invalid_passkey')
+    }
+    this.passkeyChallenges.delete(challenge)
+  }
+
+  async getPasskeyLoginOptions(): Promise<PublicKeyCredentialRequestOptionsJSON> {
+    return {
+      challenge: this.issuePasskeyChallenge(null),
+      rpId: 'localhost',
+      userVerification: 'required',
+    }
+  }
+
+  async loginWithPasskey(body: PasskeyLoginRequest): Promise<AuthResponse> {
+    this.spendPasskeyChallenge(body.credential.response.clientDataJSON, null)
+    const user = this.users.find((u) => u.passkeys?.has(body.credential.id))
+    const passkey = user?.passkeys?.get(body.credential.id)
+    if (!user || !passkey) throw new ApiError(400, 'invalid_passkey')
+    if (!user.emailVerified) throw new ApiError(403, 'email_not_verified')
+    passkey.last_used_time = new Date().toISOString()
+
+    const sessionToken = newId()
+    this.sessions.push({ managementToken: sessionToken, userId: user.id })
+    this.setRememberMeCookie(user.id, Boolean(body.remember_me))
+    this.setToken(sessionToken)
+    return { session_management_token: sessionToken, user_id: user.id, username: user.username }
+  }
+
+  async getPasskeys(): Promise<PasskeyList> {
+    const user = this.requireUser()
+    return {
+      passkeys: [...(user.passkeys?.values() ?? [])].map((p) => ({ ...p })),
+      has_password: !user.passwordHash.startsWith('no-password-'),
+      totp_enabled: user.totpEnabled,
+    }
+  }
+
+  async startAddingPasskey(
+    body: StartAddingPasskeyRequest,
+  ): Promise<PublicKeyCredentialCreationOptionsJSON> {
+    const user = this.requireUser()
+    const isOwner = user.passwordHash.startsWith('no-password-')
+      ? body.id_token !== undefined && decodeIdTokenClaims(body.id_token)?.sub === user.googleSub
+      : body.password === user.passwordHash
+    if (!isOwner) throw new ApiError(400, 'reauthentication_required')
+    if (
+      user.totpEnabled &&
+      body.totp_code !== STUB_TOTP_CODE &&
+      !user.recoveryCodes.delete(body.recovery_code ?? '')
+    ) {
+      throw new ApiError(400, 'invalid_two_factor_code')
+    }
+    return {
+      challenge: this.issuePasskeyChallenge(user.id),
+      rp: { id: 'localhost', name: 'Vibes' },
+      user: { id: btoa(user.id), name: user.username, displayName: user.username },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+    }
+  }
+
+  async finishAddingPasskey(body: FinishAddingPasskeyRequest): Promise<Passkey> {
+    const user = this.requireUser()
+    this.spendPasskeyChallenge(body.credential.response.clientDataJSON, user.id)
+    if (this.users.some((u) => u.passkeys?.has(body.credential.id))) {
+      throw new ApiError(400, 'invalid_passkey')
+    }
+    const passkey: Passkey = {
+      passkey_id: newId(),
+      name: body.name?.trim() || 'Passkey',
+      creation_time: new Date().toISOString(),
+      last_used_time: null,
+    }
+    user.passkeys ??= new Map()
+    user.passkeys.set(body.credential.id, passkey)
+    return { ...passkey }
+  }
+
+  async deletePasskey(passkeyId: string): Promise<MessageResponse> {
+    const user = this.requireUser()
+    for (const [credentialId, passkey] of user.passkeys ?? []) {
+      if (passkey.passkey_id === passkeyId) {
+        user.passkeys?.delete(credentialId)
+        return { message: 'Passkey removed' }
+      }
+    }
+    throw new ApiError(404, 'No passkey with that identifier')
+  }
+
   async setupTotp(): Promise<TwoFactorSetupResponse> {
     const user = this.requireUser()
     if (user.totpEnabled) {
@@ -1057,6 +1170,7 @@ export class StatefulStubbedAPI implements PositiveOnlySocialAPI {
     if (user && user.resetToken && user.resetToken === body.reset_token) {
       user.passwordHash = body.password
       user.resetToken = null
+      user.passkeys = undefined
       this.sessions = this.sessions.filter((s) => s.userId !== user.id)
       this.loginCookies = this.loginCookies.filter((c) => c.userId !== user.id)
       return { message: 'Password reset successfully' }

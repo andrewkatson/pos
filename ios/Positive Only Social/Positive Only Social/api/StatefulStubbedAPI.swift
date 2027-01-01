@@ -59,6 +59,8 @@ struct MockUser {
     // mapped freeform) and the freeform terms the user typed.
     var interestCategories: [String] = []
     var freeformInterests: [String] = []
+    // Passkeys (issue #694), by the device's credential id.
+    var passkeys: [(credentialId: String, passkey: Passkey)] = []
     // Google's `sub` claim once this account is linked to a Google identity
     // (issue #10); nil for password-only accounts.
     var googleSub: String? = nil
@@ -941,6 +943,129 @@ final class StatefulStubbedAPI: Networking {
         }
     }
 
+    // MARK: - Passkeys (issue #694)
+
+    // The stub can't check signatures; it only tracks which credential ids
+    // belong to whom and that each challenge is used once. The value is who a
+    // challenge was issued to, nil for a sign-in.
+    private var passkeyChallenges: [String: UUID?] = [:]
+
+    private func issuePasskeyChallenge(for userId: UUID?) -> String {
+        let challenge = generateToken()
+        passkeyChallenges.updateValue(userId, forKey: challenge)
+        return challenge
+    }
+
+    private func spendPasskeyChallenge(in credential: PasskeyCredential, for userId: UUID?) throws {
+        struct ClientData: Decodable { let challenge: String }
+        guard let data = credential.response["clientDataJSON"].flatMap(Base64URL.decode),
+              let challenge = try? JSONDecoder().decode(ClientData.self, from: data).challenge,
+              let issuedTo = passkeyChallenges[challenge], issuedTo == userId else {
+            throw APIError.serverError(statusCode: 400, serverMessage: GVOAppConstants.invalidPasskeyError)
+        }
+        passkeyChallenges.removeValue(forKey: challenge)
+    }
+
+    func getPasskeyLoginOptions() async throws -> Data {
+        await simulateNetwork()
+        return try createSerializedResponse(fields: PasskeyOptionsFields(
+            publicKey: PasskeyRequestOptions(challenge: issuePasskeyChallenge(for: nil), rpId: "smiling.social")))
+    }
+
+    func loginWithPasskey(credential: PasskeyCredential, rememberMe: String) async throws -> Data {
+        await simulateNetwork()
+        try spendPasskeyChallenge(in: credential, for: nil)
+        guard let userIndex = users.firstIndex(where: { $0.passkeys.contains { $0.credentialId == credential.id } }),
+              let passkeyIndex = users[userIndex].passkeys.firstIndex(where: { $0.credentialId == credential.id }) else {
+            throw APIError.serverError(statusCode: 400, serverMessage: GVOAppConstants.invalidPasskeyError)
+        }
+        let used = users[userIndex].passkeys[passkeyIndex].passkey
+        users[userIndex].passkeys[passkeyIndex].passkey = Passkey(
+            passkeyId: used.passkeyId, name: used.name, creationTime: used.creationTime,
+            lastUsedTime: ISO8601DateFormatter().string(from: Date()))
+        let user = users[userIndex]
+
+        sessions.removeAll { $0.userId == user.id }
+        let newSession = MockSession(managementToken: generateToken(), userId: user.id, ip: "127.0.0.1")
+        sessions.append(newSession)
+        var cookie: MockLoginCookie?
+        if Bool(rememberMe.lowercased()) ?? false {
+            let newCookie = MockLoginCookie(seriesIdentifier: UUID().uuidString, token: generateToken(), userId: user.id)
+            loginCookies.append(newCookie)
+            cookie = newCookie
+        }
+
+        struct Fields: Codable {
+            let session_management_token, username, user_id: String
+            let series_identifier, login_cookie_token: String?
+        }
+        return try createSerializedResponse(fields: Fields(
+            session_management_token: newSession.managementToken,
+            username: user.username,
+            user_id: user.id.uuidString,
+            series_identifier: cookie?.seriesIdentifier,
+            login_cookie_token: cookie?.token
+        ))
+    }
+
+    func getPasskeys(sessionManagementToken: String) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken) else { throw APIError.badServerResponse(statusCode: 401) }
+        return try createSerializedResponse(fields: PasskeyListFields(
+            passkeys: user.passkeys.map(\.passkey),
+            hasPassword: !user.passwordHash.hasPrefix("no-password-"),
+            totpEnabled: user.totpEnabled))
+    }
+
+    func startAddingPasskey(sessionManagementToken: String, password: String?, idToken: String?, totpCode: String?, recoveryCode: String?) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken),
+              let userIndex = users.firstIndex(where: { $0.id == user.id })
+        else { throw APIError.badServerResponse(statusCode: 401) }
+        let isOwner = user.passwordHash.hasPrefix("no-password-")
+            ? idToken.flatMap(Self.decodeIdTokenClaims)?.sub == user.googleSub
+            : password == user.passwordHash
+        guard isOwner else {
+            throw APIError.serverError(statusCode: 400, serverMessage: GVOAppConstants.reauthenticationRequiredError)
+        }
+        if user.totpEnabled && totpCode != Self.stubTotpCode {
+            // Recovery codes are single-use: consume on success.
+            guard let recoveryCode, let codeIndex = user.recoveryCodes.firstIndex(of: recoveryCode) else {
+                throw APIError.serverError(statusCode: 400, serverMessage: "invalid_two_factor_code")
+            }
+            users[userIndex].recoveryCodes.remove(at: codeIndex)
+        }
+        return try createSerializedResponse(fields: PasskeyOptionsFields(publicKey: PasskeyCreationOptions(
+            challenge: issuePasskeyChallenge(for: user.id),
+            rp: .init(id: "smiling.social"),
+            user: .init(id: GoogleOAuth.base64URLEncode(Data(user.id.uuidString.utf8)), name: user.username))))
+    }
+
+    func finishAddingPasskey(sessionManagementToken: String, credential: PasskeyCredential, name: String) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken),
+              let userIndex = users.firstIndex(where: { $0.id == user.id })
+        else { throw APIError.badServerResponse(statusCode: 401) }
+        try spendPasskeyChallenge(in: credential, for: user.id)
+        let passkey = Passkey(
+            passkeyId: UUID().uuidString, name: name.isEmpty ? "Passkey" : name,
+            creationTime: ISO8601DateFormatter().string(from: Date()), lastUsedTime: nil)
+        users[userIndex].passkeys.append((credential.id, passkey))
+        return try createSerializedResponse(fields: AddPasskeyFields(passkey: passkey))
+    }
+
+    func deletePasskey(sessionManagementToken: String, passkeyId: String) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken),
+              let userIndex = users.firstIndex(where: { $0.id == user.id })
+        else { throw APIError.badServerResponse(statusCode: 401) }
+        guard let index = user.passkeys.firstIndex(where: { $0.passkey.passkeyId == passkeyId }) else {
+            throw APIError.serverError(statusCode: 404, serverMessage: "No passkey with that identifier")
+        }
+        users[userIndex].passkeys.remove(at: index)
+        return try createEmptySuccessResponse()
+    }
+
     func setupTotp(sessionManagementToken: String) async throws -> Data {
         await simulateNetwork()
         guard let user = findUser(bySessionToken: sessionManagementToken),
@@ -1082,6 +1207,7 @@ final class StatefulStubbedAPI: Networking {
         }
         users[userIndex].passwordHash = newPassword
         users[userIndex].resetToken = nil
+        users[userIndex].passkeys = []
         return try createEmptySuccessResponse()
     }
 

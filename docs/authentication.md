@@ -204,6 +204,75 @@ TOTP or unused recovery code, so a stolen logged-in session alone cannot
 strip the protection. Losing the authenticator is what recovery codes are
 for; a user who loses both is locked out and must contact support.
 
+## Passkeys
+
+Members can add passkeys and sign in with them on every surface (issue #694). A
+passkey is a key pair made by the phone, computer or password manager; the
+backend only ever holds the public half, and the private one signs a one-time
+challenge after the owner unlocks it with a face, fingerprint or PIN. It only
+works on `smiling.social`, so there is nothing to phish and nothing worth
+stealing from the database. An account is still created with a password or with
+Google; passkeys are added to it afterwards.
+
+**Signing in.** `login/passkey/options/` issues a challenge and says nothing about
+any account, since the device finds its own passkeys: no username is typed.
+`login/passkey/` checks the signed answer and ends in exactly the same session as
+any other login, including `remember_me`, `remember_me_cookie` and the new-device
+email. Bans and unverified addresses are refused as everywhere else. Every other
+refusal is one opaque `invalid_passkey`. The website also offers passkeys in the
+username field's autofill, where the browser can.
+
+**No two-factor code.** A passkey is already two factors: the device that holds it,
+and the face, fingerprint or PIN that unlocked it. The backend insists on the
+second (WebAuthn user verification), so an account with 2FA on is not asked for a
+code.
+
+**Adding one** (Settings → Passkeys) takes more than a session, because a passkey is
+a permanent way in that skips the code. `passkeys/register/options/` wants the
+password, or a fresh Google ID token from an account that has none, *plus* a TOTP
+or recovery code if 2FA is on. Its challenge then stands as proof of that, so
+clients can retry for a few minutes without asking again. `passkeys/register/`
+stores the passkey under a name the member picks, and emails them about it. An
+account can have up to `MAX_PASSKEYS_PER_USER` (20). The error codes are
+`reauthentication_required`, `invalid_two_factor_code`, `passkey_limit_reached`,
+`google_sign_in_unavailable` and `invalid_passkey`.
+
+**Removing one** needs only the session (`passkeys/<id>/delete/`), as the password
+or Google remains. `GET passkeys/` lists them.
+
+**Changing and resetting the password.** A password *reset* removes every passkey:
+it is how someone takes an account back, and a passkey the intruder added must not
+survive it. A normal password *change* keeps them.
+
+**Challenges** are single-use, last `PASSKEY_CHALLENGE_MINUTES` (5), and are stored
+hashed. One issued for signing in is never accepted for adding a passkey, or the
+other way round. Expired rows are swept whenever a new one is issued.
+
+**Configuration.**
+
+| Setting (backend) | Default | What it is |
+| --- | --- | --- |
+| `PASSKEY_RP_ID` | host of `FRONTEND_BASE_URL`, without `www.` | The domain passkeys belong to. **Changing it invalidates every existing passkey.** |
+| `ANDROID_SHA256_CERT_FINGERPRINTS` | empty | Signing certificates of the Android app, comma separated. Android reports these instead of a web address, so until it is set the Android app's passkeys are refused and everything else works. |
+
+Each app may only use the site's passkeys because the site names it in a
+[published association file](sharing.md#opening-the-app-instead-of-the-browser-issue-382):
+iOS through `webcredentials` in `apple-app-site-association` (plus
+`webcredentials:smiling.social` in the app's entitlements), Android through
+`delegate_permission/common.get_login_creds` in `assetlinks.json`. To roll out:
+
+1. Set `ANDROID_SHA256_CERT_FINGERPRINTS` in the backend's `.env`, with the value
+   from Play Console → Setup → App integrity (on a new server, `setup-django.sh
+   --android-cert-fingerprints`). Deploy the backend (it has a migration).
+2. Deploy the website with the same variable exported, which publishes both files.
+   Apple's CDN can take a while to notice.
+3. Release the apps. The association is checked on install or update, so it must be
+   live first.
+
+iOS and Android builds made without the real signing (CI, most local builds)
+cannot create a passkey for `smiling.social`. Android below version 9 has none, so
+the app hides the button there.
+
 ## Remember me
 
 A login with `remember_me: true` issues a `LoginCookie`: a series identifier plus
@@ -214,8 +283,9 @@ for the same account, for a new session, and replaces the token every time.
 They keep it in the iOS keychain or Android's encrypted preferences.
 
 **The website** never sees it (issue #268). It adds `remember_me_cookie: true` to
-`login/`, `login/google/`, `login/2fa/` and `login/remember/`, and the backend
-then uses the `__Host-remember_me` cookie and leaves the pair out of the body.
+`login/`, `login/google/`, `login/passkey/`, `login/2fa/` and `login/remember/`,
+and the backend then uses the `__Host-remember_me` cookie and leaves the pair out
+of the body.
 The cookie is `HttpOnly`, so a script injected into the page cannot read it, and
 also `Secure`, `SameSite=Strict` and sent to the API host only. It lasts a year
 from the last visit.

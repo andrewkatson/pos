@@ -1,5 +1,6 @@
 package com.example.positiveonlysocial.data.model
 
+import com.google.gson.JsonObject
 import com.google.gson.annotations.SerializedName
 import java.util.Date
 
@@ -69,6 +70,53 @@ data class LoginResponse(
     @SerializedName("created_account") val createdAccount: Boolean? = null,
     @SerializedName("membership_number") val membershipNumber: Int? = null
 )
+
+/**
+ * A passkey as Settings lists it (issue #694). Passkey options and credentials
+ * are the WebAuthn spec's own JSON and pass between the backend and Credential
+ * Manager untouched, hence the [JsonObject]s below.
+ */
+data class Passkey(
+    @SerializedName("passkey_id") val passkeyId: String,
+    val name: String,
+    @SerializedName("creation_time") val creationTime: String? = null,
+    @SerializedName("last_used_time") val lastUsedTime: String? = null
+)
+
+/** `GET passkeys/`: the list, and what adding one will ask for. */
+data class PasskeysResponse(
+    val passkeys: List<Passkey>,
+    @SerializedName("has_password") val hasPassword: Boolean,
+    @SerializedName("totp_enabled") val totpEnabled: Boolean
+)
+
+data class PasskeyOptionsResponse(
+    @SerializedName("public_key") val publicKey: JsonObject
+)
+
+data class PasskeyLoginRequest(
+    val credential: JsonObject,
+    @SerializedName("remember_me") val rememberMe: String
+)
+
+/**
+ * Proof that the owner is asking: the password, or a fresh Google ID token for
+ * an account without one, plus exactly one of the codes when two-factor is on.
+ * Gson omits a null field, so only what applies is sent.
+ */
+data class StartAddingPasskeyRequest(
+    val password: String? = null,
+    @SerializedName("id_token") val idToken: String? = null,
+    @SerializedName("totp_code") val totpCode: String? = null,
+    @SerializedName("recovery_code") val recoveryCode: String? = null
+)
+
+data class FinishAddingPasskeyRequest(
+    val credential: JsonObject,
+    val name: String
+)
+
+data class AddPasskeyResponse(val passkey: Passkey)
 
 /**
  * Google sign-in (issue #10). `idToken` is what Credential Manager hands back;

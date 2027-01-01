@@ -37,6 +37,25 @@ urlpatterns = [
     # POST /login/2fa/
     path('login/2fa/', views.login_user_2fa, name='login_user_2fa'),
 
+    # Passkeys (issue #694)
+    # POST /login/passkey/options/ — start signing in with a passkey
+    path('login/passkey/options/', views.passkey_login_options, name='passkey_login_options'),
+
+    # POST /login/passkey/
+    path('login/passkey/', views.login_user_passkey, name='login_user_passkey'),
+
+    # GET /passkeys/ (Token in header)
+    path('passkeys/', views.get_passkeys, name='get_passkeys'),
+
+    # POST /passkeys/register/options/ (Token in header) — start adding a passkey; re-authenticates
+    path('passkeys/register/options/', views.passkey_registration_options, name='passkey_registration_options'),
+
+    # POST /passkeys/register/ (Token in header)
+    path('passkeys/register/', views.register_passkey, name='register_passkey'),
+
+    # POST /passkeys/<uuid:passkey_id>/delete/ (Token in header)
+    path('passkeys/<uuid:passkey_id>/delete/', views.delete_passkey, name='delete_passkey'),
+
     # POST /2fa/totp/setup/ (Token in header)
     path('2fa/totp/setup/', views.setup_totp, name='setup_totp'),
 

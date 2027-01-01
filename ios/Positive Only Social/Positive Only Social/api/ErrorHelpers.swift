@@ -114,7 +114,9 @@ extension APIError {
         case .serverError(_, let message):
             // A few endpoints answer with stable codes rather than prose; the
             // copy for those lives on the client.
-            return GVOAppConstants.accountChangeMessages[message] ?? message
+            return GVOAppConstants.accountChangeMessages[message]
+                ?? GVOAppConstants.passkeyMessages[message]
+                ?? message
         case .badServerResponse(let statusCode):
             return APIError.userFacingMessage(forStatusCode: statusCode)
         case .requestFailed(let underlying):

@@ -28,6 +28,11 @@ import type {
   FeedPost,
   FollowCategory,
   FollowRequestRow,
+  FinishAddingPasskeyRequest,
+  Passkey,
+  PasskeyList,
+  PasskeyLoginRequest,
+  StartAddingPasskeyRequest,
   GoogleLoginRequest,
   HiddenComment,
   HiddenPost,
@@ -113,6 +118,15 @@ export interface PositiveOnlySocialAPI {
   setupTotp(): Promise<TwoFactorSetupResponse>
   confirmTotp(body: ConfirmTotpRequest): Promise<ConfirmTotpResponse>
   disableTotp(body: DisableTotpRequest): Promise<DisableTotpResponse>
+
+  // Passkeys (issue #694)
+  getPasskeyLoginOptions(): Promise<PublicKeyCredentialRequestOptionsJSON>
+  loginWithPasskey(body: PasskeyLoginRequest): Promise<AuthResponse>
+  getPasskeys(): Promise<PasskeyList>
+  /** Proves it's the owner and returns what the browser makes the passkey from. */
+  startAddingPasskey(body: StartAddingPasskeyRequest): Promise<PublicKeyCredentialCreationOptionsJSON>
+  finishAddingPasskey(body: FinishAddingPasskeyRequest): Promise<Passkey>
+  deletePasskey(passkeyId: string): Promise<MessageResponse>
 
   // Email verification
   verifyEmail(body: VerifyEmailRequest): Promise<MessageResponse>

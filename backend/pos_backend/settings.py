@@ -12,6 +12,9 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
+
+from .passkey_origins import android_passkey_origins
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -252,6 +255,26 @@ GOOGLE_OAUTH_CLIENT_IDS = [
     for client_id in os.environ.get("GOOGLE_OAUTH_CLIENT_IDS", "").split(",")
     if client_id.strip()
 ]
+
+# Passkeys (issue #694). The relying party ID is the domain every passkey is bound
+# to: the website's, which both apps also claim through its /.well-known files.
+# CHANGING IT INVALIDATES EVERY EXISTING PASSKEY. It follows FRONTEND_BASE_URL
+# (so local development gets "localhost"), without a leading "www.", since a
+# passkey for the bare domain works on both.
+_frontend = urlsplit(FRONTEND_BASE_URL)
+PASSKEY_RP_ID = os.environ.get("PASSKEY_RP_ID", "").strip() or (_frontend.hostname or "").removeprefix("www.")
+
+# Where a passkey response may come from. Browsers and iOS report the site's
+# https origin. Android reports the signing certificate of the app instead, so
+# its SHA-256 fingerprints go in ANDROID_SHA256_CERT_FINGERPRINTS: the same
+# variable, in the same format, that website/deploy-web.sh publishes in
+# assetlinks.json. Left unset, passkeys work everywhere but the Android app.
+PASSKEY_ORIGINS = list(dict.fromkeys([
+    f"{_frontend.scheme}://{_frontend.netloc}",
+    f"https://{PASSKEY_RP_ID}",
+    f"https://www.{PASSKEY_RP_ID}",
+    *android_passkey_origins(os.environ.get("ANDROID_SHA256_CERT_FINGERPRINTS", "")),
+]))
 
 
 DATETIME_FORMAT = f"iso-8601"

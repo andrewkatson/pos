@@ -27,6 +27,9 @@ struct Config {
             return _googleSignIn
         }
     }
+
+    // Passkeys (issue #694), swapped for a stub for the same reason.
+    static let passkeys: PasskeyProviding = isUITesting() ? StubbedPasskeyProvider() : PasskeyProvider()
 }
 
 func isUnitTesting() -> Bool {

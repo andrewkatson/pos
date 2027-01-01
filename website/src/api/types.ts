@@ -124,6 +124,51 @@ export interface DisableTotpResponse {
   totp_enabled: boolean
 }
 
+/** What the browser answers a passkey request with, in the WebAuthn spec's JSON
+ * form. Passed to the backend as it is; TypeScript's DOM types don't cover it. */
+export interface PasskeyCredentialJSON {
+  id: string
+  rawId: string
+  type: string
+  response: { clientDataJSON: string; [field: string]: unknown }
+  [field: string]: unknown
+}
+
+/** A passkey as Settings lists it (issue #694). */
+export interface Passkey {
+  passkey_id: string
+  name: string
+  creation_time: string
+  /** When it last signed in, or null if it never has. */
+  last_used_time: string | null
+}
+
+export interface PasskeyList {
+  passkeys: Passkey[]
+  /** What adding another will ask for: a password (or Google, without one), and
+   * a two-factor code if that is on. */
+  has_password: boolean
+  totp_enabled: boolean
+}
+
+/** Proof that it's the owner adding a passkey, not just someone with their session. */
+export interface StartAddingPasskeyRequest {
+  password?: string
+  id_token?: string
+  totp_code?: string
+  recovery_code?: string
+}
+
+export interface FinishAddingPasskeyRequest {
+  credential: PasskeyCredentialJSON
+  name?: string
+}
+
+export interface PasskeyLoginRequest {
+  credential: PasskeyCredentialJSON
+  remember_me?: boolean
+}
+
 /** The remember-me credentials travel in an HttpOnly cookie (issue #268). */
 export interface LoginWithRememberMeRequest {
   session_management_token: string

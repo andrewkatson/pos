@@ -321,6 +321,20 @@
   cursor: not-allowed;
 }
 
+/* An alternative to the main button above it, such as signing in with a passkey. */
+.auth-button--secondary {
+  margin-top: 1rem;
+  background: transparent;
+  color: var(--auth-accent);
+  border: 1px solid var(--auth-accent);
+}
+
+.auth-button--secondary:not(:disabled):hover {
+  background: transparent;
+  color: var(--auth-accent-hover);
+  border-color: var(--auth-accent-hover);
+}
+
 /* ---- Spinner ---- */
 
 .auth-spinner {

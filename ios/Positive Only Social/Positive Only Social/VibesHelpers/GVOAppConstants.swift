@@ -64,6 +64,14 @@ import Foundation
         emailInUseError: "Another account already uses that email address.",
         reauthenticationRequiredError: "That didn't confirm it's you. Please check your password and try again.",
     ]
+    // Error codes from the passkey endpoints (issue #694), mapped the same way.
+    static let invalidPasskeyError = "invalid_passkey"
+    static let passkeyMessages: [String: String] = [
+        invalidPasskeyError: "That passkey didn't work. Please try again or use another way to sign in.",
+        "passkey_limit_reached": "You have the most passkeys an account can have. Remove one to add another.",
+        "invalid_two_factor_code": "That two-factor code didn't work. Please try a new one.",
+        googleSignInUnavailableError: "Google sign-in isn't available right now. Please try again later.",
+    ]
     // Returned by login/2fa/ when the challenge is expired, used, or invalid.
     // A stable code (like the two above) rather than prose, so the login screen
     // can branch on it without depending on backend wording.
@@ -155,6 +163,8 @@ import Foundation
     static let queryKeyAfter = "after"
     // POST login/google/ — exchange a Google ID token for a session (issue #10).
     static let pathSegmentGoogle = "google"
+    static let pathSegmentPasskey = "passkey"
+    static let pathSegmentPasskeys = "passkeys"
     static let pathSegmentFollowers = "followers"
     static let pathSegmentFollowing = "following"
     static let pathSegmentLike = "like"

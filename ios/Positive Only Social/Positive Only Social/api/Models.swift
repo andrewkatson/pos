@@ -104,6 +104,51 @@ struct DisableTotpFields: Codable {
     }
 }
 
+/// A passkey as Settings lists it (issue #694).
+struct Passkey: Codable, Identifiable, Equatable {
+    let passkeyId: String
+    let name: String
+    let creationTime: String
+    let lastUsedTime: String?
+
+    var id: String { passkeyId }
+
+    enum CodingKeys: String, CodingKey {
+        case passkeyId = "passkey_id"
+        case name
+        case creationTime = "creation_time"
+        case lastUsedTime = "last_used_time"
+    }
+
+    /// "Added Jan 2, 2027 · Last used Jan 5, 2027". A time that can't be read is left out.
+    var details: String {
+        func day(_ time: String?) -> String? {
+            time.flatMap(RelativeTime.date(from:))?.formatted(date: .abbreviated, time: .omitted)
+        }
+        return [day(creationTime).map { "Added \($0)" }, day(lastUsedTime).map { "Last used \($0)" }]
+            .compactMap { $0 }
+            .joined(separator: " · ")
+    }
+}
+
+/// GET passkeys/: the list, and what adding one will ask for.
+struct PasskeyListFields: Codable {
+    let passkeys: [Passkey]
+    let hasPassword: Bool
+    let totpEnabled: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case passkeys
+        case hasPassword = "has_password"
+        case totpEnabled = "totp_enabled"
+    }
+}
+
+/// The response from saving a new passkey.
+struct AddPasskeyFields: Codable {
+    let passkey: Passkey
+}
+
 /// The signed-in account's own username and registered email, from GET /me/
 /// (issues #194/#197). Shown in the Settings "Contact Information" section.
 struct CurrentUserFields: Codable {

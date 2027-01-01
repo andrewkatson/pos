@@ -255,6 +255,12 @@ struct SettingsView: View {
                             .foregroundColor(.blue)
                     }.accessibilityIdentifier("ChangePasswordButton")
 
+                    NavigationLink {
+                        PasskeysView(api: api, keychainHelper: keychainHelper, googleSignIn: googleSignIn)
+                    } label: {
+                        Text("Passkeys")
+                    }.accessibilityIdentifier("PasskeysButton")
+
                     Button {
                         twoFactorConfirmCode = ""
                         twoFactorConfirmPassword = ""

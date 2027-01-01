@@ -144,6 +144,11 @@ fun ResetPasswordScreen(
                 )
             }
 
+            Text(
+                text = "Resetting your password also removes any passkeys on your account.",
+                style = MaterialTheme.typography.bodySmall
+            )
+
             if (isLoading) {
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
