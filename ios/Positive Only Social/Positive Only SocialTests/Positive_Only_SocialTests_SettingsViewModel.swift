@@ -99,6 +99,35 @@ struct Positive_Only_SocialTests_SettingsViewModel {
         // The main check is that mockAuthManager.logoutCallCount is 1.
     }
     
+    /// Another device ends the session while the request is pending, and the user
+    /// signs in again before it finishes (issue #699).
+    @Test(arguments: [false, true])
+    func testSlowLogoutOrDeletion_LeavesANewerSignInAlone(deleting: Bool) async throws {
+        let token = try await registerUserAndGetToken(username: "slowLogout")
+        let sut = SettingsViewModel(api: stubAPI, keychainHelper: keychainHelper)
+        let authenticationManager = makeAuthManager()
+        authenticationManager.login(with: UserSession(sessionToken: token, username: "slowLogout", userId: "1", isIdentityVerified: false))
+        let newSession = UserSession(sessionToken: "new-token", username: "slowLogout", userId: "1", isIdentityVerified: false)
+        stubAPI.simulatedLatency = 1
+
+        if deleting {
+            sut.deleteAccount(authManager: authenticationManager)
+        } else {
+            sut.logout(authManager: authenticationManager)
+        }
+        await yield(for: .seconds(0.3))
+        notificationCenter.post(name: .sessionEnded, object: token)
+        await yield(for: .seconds(0.3))
+        #expect(authenticationManager.isLoggedIn == false)
+        authenticationManager.login(with: newSession)
+        await yield()
+
+        #expect(stubAPI.findSession(byToken: token) == nil, "The request should have finished")
+        #expect(authenticationManager.session == newSession)
+        #expect(authenticationManager.isLoggedIn == true)
+        #expect(try keychainHelper.load(UserSession.self, from: GVOAppConstants.keychainService, account: "userSessionToken") == newSession)
+    }
+
     // --- Delete Account Tests ---
     
     @Test func testDeleteAccount_Success_CallsAPIAndAuthManager() async throws {

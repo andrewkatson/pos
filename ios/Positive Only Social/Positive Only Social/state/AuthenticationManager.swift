@@ -279,6 +279,16 @@ final class AuthenticationManager: ObservableObject {
         Task { clearSession() }
     }
 
+    /// Logs out of the session a finished request was made with. Does nothing if
+    /// the user has signed in again since: an ended session clears itself while a
+    /// logout is pending (issue #699), which must not then take the new one.
+    /// Clears at once, not in a Task, so no login can get in after the check.
+    func logout(endingSession sessionToken: String) {
+        if let current = session?.sessionToken, current != sessionToken { return }
+        beginLogout()
+        clearSession()
+    }
+
     private func beginLogout() {
         logoutCallCount += 1
         isLoggingOut = true

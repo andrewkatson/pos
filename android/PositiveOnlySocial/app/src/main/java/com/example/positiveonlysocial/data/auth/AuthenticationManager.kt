@@ -393,6 +393,20 @@ class AuthenticationManager(
         mutex.withLock { clearSession() }
     }
 
+    /**
+     * Logs out of the session a finished request was made with. Does nothing if
+     * the user has signed in again since: an ended session clears itself while a
+     * logout is pending (issue #699), which must not then take the new one.
+     */
+    suspend fun logout(sessionToken: String) {
+        mutex.withLock {
+            val current = _session.value?.sessionToken
+            if (current != null && current != sessionToken) return
+            dropPendingWork()
+            clearSession()
+        }
+    }
+
     private fun dropPendingWork() {
         AudienceSaves.dropWaiting()
         privacyPolicyCheckGeneration += 1

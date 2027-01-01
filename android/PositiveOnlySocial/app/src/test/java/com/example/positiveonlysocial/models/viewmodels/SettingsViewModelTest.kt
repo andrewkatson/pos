@@ -67,7 +67,7 @@ class SettingsViewModelTest {
         viewModel.logout()
 
         verify(api).logout("token123")
-        verify(authManager).logout()
+        verify(authManager).logout("token123")
         assertNull(viewModel.errorMessage.value)
     }
 
@@ -77,8 +77,33 @@ class SettingsViewModelTest {
 
         viewModel.logout()
 
-        verify(authManager).logout()
+        verify(authManager).logout("token123")
         assertEquals("Logout failed. Please try again.", viewModel.errorMessage.value)
+    }
+
+    @Test
+    fun `a slow logout or deletion leaves a newer sign-in alone (issue 699)`() = runTest {
+        val newSession = mockUserSession.copy(sessionToken = "new-token")
+        for (start in listOf(SettingsViewModel::logout, SettingsViewModel::deleteAccount)) {
+            val manager = AuthenticationManager(keychainHelper)
+            manager.login(mockUserSession)
+            val respond = CompletableDeferred<Unit>()
+            val answer = Response.success(GenericResponse("Success", "None"))
+            api.stub {
+                onBlocking { logout("token123") } doSuspendableAnswer { respond.await(); answer }
+                onBlocking { deleteUser("token123") } doSuspendableAnswer { respond.await(); answer }
+            }
+
+            start(SettingsViewModel(api, manager, keychainHelper))
+            // Another device ends the session, and the user signs in again.
+            manager.onSessionEnded("token123")
+            manager.login(newSession)
+            respond.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(newSession, manager.session.value)
+            assertTrue(manager.isLoggedIn.value)
+        }
     }
 
     @Test
@@ -88,7 +113,7 @@ class SettingsViewModelTest {
         viewModel.deleteAccount()
 
         verify(api).deleteUser("token123")
-        verify(authManager).logout()
+        verify(authManager).logout("token123")
     }
 
     @Test
@@ -98,7 +123,7 @@ class SettingsViewModelTest {
         viewModel.deleteAccount()
 
         verify(api).deleteUser("token123")
-        verify(authManager, org.mockito.kotlin.never()).logout()
+        verify(authManager, org.mockito.kotlin.never()).logout(any())
         assertEquals("Account deletion failed", viewModel.errorMessage.value)
     }
     @Test

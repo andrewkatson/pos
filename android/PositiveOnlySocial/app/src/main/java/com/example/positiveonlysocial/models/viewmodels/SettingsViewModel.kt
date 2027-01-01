@@ -159,8 +159,9 @@ class SettingsViewModel(
 
     fun logout() {
         viewModelScope.launch {
+            var userSession: UserSession? = null
             try {
-                val userSession = keychainHelper.load(UserSession::class.java, service, account)
+                userSession = keychainHelper.load(UserSession::class.java, service, account)
                 
                 if (userSession != null) {
                     // Call API to invalidate token on server
@@ -171,14 +172,20 @@ class SettingsViewModel(
                 }
                 
                 // Clear local session regardless of API success
-                authenticationManager.logout()
+                logoutLocally(userSession)
                 
             } catch (e: Exception) {
                 _errorMessage.value = ApiErrors.messageFor(e, fallback = "Logout failed. Please try again.")
                 // Force local logout anyway? Usually yes.
-                authenticationManager.logout()
+                logoutLocally(userSession)
             }
         }
+    }
+
+    /** Ends [requested], the session the request was made with, but not a newer one. */
+    private suspend fun logoutLocally(requested: UserSession?) {
+        if (requested == null) authenticationManager.logout()
+        else authenticationManager.logout(requested.sessionToken)
     }
 
     fun deleteAccount() {
@@ -189,7 +196,7 @@ class SettingsViewModel(
                 if (userSession != null) {
                     val response = api.deleteUser(userSession.sessionToken)
                     if (response.isSuccessful) {
-                        authenticationManager.logout()
+                        logoutLocally(userSession)
                     } else {
                         _errorMessage.value = ApiErrors.messageFor(response, fallback = "Failed to delete your account. Please try again.")
                     }
