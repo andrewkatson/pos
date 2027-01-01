@@ -18,12 +18,14 @@ import os
 import threading
 import time
 
+from django.core import mail
 from django.db import connection, transaction
 from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from .software_authenticator import RP_ID, WEBSITE_ORIGIN, SoftwareAuthenticator
+from .test_constants import false
 from .test_parent_case import PositiveOnlySocialTransactionTestCase
 from .. import moderation, tasks
 from ..classifiers.classifier_utils import ClassificationResult
@@ -449,3 +451,32 @@ class RowLockOrderTests(PositiveOnlySocialTransactionTestCase):
         self.assertEqual(was_reset.status_code, 200, was_reset.content)
         self.assertEqual((logged_in.status_code, logged_in.json()), (400, {'error': INVALID_PASSKEY}))
         self._assert_nothing_outlived_the_reset()
+
+    # -- new-device alerts -----------------------------------------------------
+
+    def _log_in_twice_at_once(self, known_user_agents):
+        """Log in from one phone on two app versions at once; the emails sent."""
+        user = self.post.author
+        user.known_devices.all().delete()
+        for user_agent in known_user_agents:
+            user.known_devices.create(ip='127.0.0.1', user_agent=user_agent)
+        mail.outbox.clear()
+
+        def log_in(app_version):
+            return lambda: Client().post(
+                reverse('login_user'),
+                data={'username_or_email': self.local_username, 'password': self.local_password,
+                      'remember_me': false},
+                content_type='application/json',
+                HTTP_USER_AGENT=f'Vibes-Android/{app_version} (Android 14; Pixel 7)')
+
+        for response in self._run_second_while_first_holds_lock(log_in('1.0'), USER_ROW_LOCK, log_in('1.1')):
+            self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(user.known_devices.count(), 1)
+        return mail.outbox
+
+    def test_two_logins_at_once_from_a_new_device_send_one_email(self):
+        self.assertEqual(len(self._log_in_twice_at_once([])), 1)
+
+    def test_two_logins_at_once_take_over_an_old_record_without_an_email(self):
+        self.assertEqual(len(self._log_in_twice_at_once(['okhttp/4.12.0'])), 0)

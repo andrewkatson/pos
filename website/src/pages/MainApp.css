@@ -1103,6 +1103,14 @@ a.audience-badge {
   margin: 0.75rem 0;
 }
 
+/* Says what a Top board ranks (issue #696). */
+.top-board-note {
+  margin: 0 0 0.75rem;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
 /* The relationship-category dropdown sits inline with Follow/Block, so it
    sizes to its content rather than stretching full width (issue #392). */
 .profile-category .select-input {
