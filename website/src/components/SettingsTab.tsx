@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router'
 import { apiClient } from '../api/client'
 import {
   clearSessionUnlessReplaced,
+  getTabSignInId,
   logOut,
   updateStoredUsername,
 } from '../api/session'
@@ -143,9 +144,10 @@ function SettingsTab({ onStartTutorial }: SettingsTabProps) {
 
   async function handleDelete() {
     close()
+    const signInId = getTabSignInId()
     try {
       await apiClient.deleteAccount()
-      if (clearSessionUnlessReplaced()) navigate('/')
+      if (clearSessionUnlessReplaced(signInId)) navigate('/')
       else window.location.reload()
     } catch {
       setErrorMessage('Failed to delete account. Please try again.')

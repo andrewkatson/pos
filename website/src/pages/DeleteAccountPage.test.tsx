@@ -20,6 +20,7 @@ vi.mock('../api/client', async importOriginal => {
 vi.mock('../api/session', () => ({
   getStoredSessionToken: vi.fn(),
   clearSessionUnlessReplaced: vi.fn(),
+  getTabSignInId: vi.fn(),
   restoreSession: vi.fn(),
 }))
 

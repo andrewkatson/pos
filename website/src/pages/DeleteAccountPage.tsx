@@ -11,7 +11,12 @@ import {
 } from '../api/client'
 import type { ApiError } from '../api/client'
 import { isTwoFactorRequired } from '../api/types'
-import { clearSessionUnlessReplaced, getStoredSessionToken, restoreSession } from '../api/session'
+import {
+  clearSessionUnlessReplaced,
+  getStoredSessionToken,
+  getTabSignInId,
+  restoreSession,
+} from '../api/session'
 import './LoginPage.css'
 import './DeleteAccountPage.css'
 
@@ -139,10 +144,11 @@ function DeleteAccountPage() {
     if (!acknowledged || isLoading) return
     setErrorMessage(null)
     setIsLoading(true)
+    const signInId = getTabSignInId()
     try {
       await apiClient.deleteAccount()
       // A newer sign-in from another tab stays, and this tab goes on with it.
-      if (!clearSessionUnlessReplaced()) restoreSession()
+      if (!clearSessionUnlessReplaced(signInId)) restoreSession()
       setStep('done')
     } catch (err) {
       const apiErr = err as ApiError
@@ -150,7 +156,7 @@ function DeleteAccountPage() {
       // revoked or expired, so there's nothing to retry from the confirmation
       // step — drop the stale session and send the user back to sign in.
       if (apiErr.status === 401) {
-        if (!clearSessionUnlessReplaced()) {
+        if (!clearSessionUnlessReplaced(signInId)) {
           window.location.reload()
           return
         }

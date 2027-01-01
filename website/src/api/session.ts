@@ -66,9 +66,9 @@ export function getStoredSignInId(): string | null {
   return readSessionValue('sign_in_id')
 }
 
-/** Call when this tab's ApiClient takes on a session read from storage. */
-export function setTabSignInId(signInId: string | null): void {
-  tabSignInId = signInId
+/** The stored one differs once another tab has signed in again. */
+export function getTabSignInId(): string | null {
+  return tabSignInId
 }
 
 /** Makes this tab use the stored session, if there is one. */
@@ -76,7 +76,7 @@ export function restoreSession(): void {
   const token = getStoredSessionToken()
   if (!token) return
   apiClient.setToken(token)
-  setTabSignInId(getStoredSignInId())
+  tabSignInId = getStoredSignInId()
 }
 
 export function getCurrentUsername(): string | null {
@@ -154,15 +154,16 @@ export function clearSession(): void {
 }
 
 /**
- * Clears the session this tab uses. If another tab has signed in again since
- * this one took its session on, that newer one stays and this returns false;
- * the caller should then reload, to restart with it.
+ * Clears the session after a request that ends it. `signInId` is
+ * getTabSignInId() from before the request. If there has been a newer sign-in,
+ * in another tab say, that one stays and this returns false; the caller should
+ * then reload, to restart with it.
  *
  * Compares sign-ins, not tokens: each new tab refreshes a remembered login,
  * which replaces its token.
  */
-export function clearSessionUnlessReplaced(): boolean {
-  if (getStoredSessionToken() !== null && getStoredSignInId() !== tabSignInId) return false
+export function clearSessionUnlessReplaced(signInId: string | null): boolean {
+  if (getStoredSessionToken() !== null && getStoredSignInId() !== signInId) return false
   clearSession()
   return true
 }
@@ -172,12 +173,13 @@ export function clearSessionUnlessReplaced(): boolean {
  * reloading instead, with another tab's newer session.
  */
 export async function logOut(): Promise<boolean> {
+  const signInId = getTabSignInId()
   try {
     await apiClient.logout()
   } catch {
     // Same as the native apps: log out here regardless.
   }
-  if (clearSessionUnlessReplaced()) return true
+  if (clearSessionUnlessReplaced(signInId)) return true
   window.location.reload()
   return false
 }
