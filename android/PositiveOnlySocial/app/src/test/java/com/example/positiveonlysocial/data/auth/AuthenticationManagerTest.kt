@@ -107,6 +107,22 @@ class AuthenticationManagerTest {
     }
 
     @Test
+    fun `signing in again withdraws a forced logout the UI has not reacted to (issue 699)`() = runTest {
+        val manager = AuthenticationManager(FakeKeychainHelper())
+        for (end in listOf<suspend () -> Unit>({ manager.onSessionEnded(session.sessionToken) }, { manager.forceLogout() })) {
+            manager.login(session)
+            end()
+            assertTrue(manager.forcedLogout.value)
+            manager.login(session)
+            assertFalse(manager.consumeForcedLogout())
+
+            end()
+            assertTrue(manager.consumeForcedLogout())
+            assertFalse(manager.forcedLogout.value)
+        }
+    }
+
+    @Test
     fun `an ended session does not take a login being saved with it (issue 699)`() = runTest {
         val keychain = FakeKeychainHelper()
         val manager = AuthenticationManager(keychain)

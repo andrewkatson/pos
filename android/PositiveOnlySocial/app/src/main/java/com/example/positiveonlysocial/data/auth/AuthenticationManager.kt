@@ -226,6 +226,8 @@ class AuthenticationManager(
             // Publish the new session and state
             _session.value = sessionData
             _isLoggedIn.value = true
+            // One the UI hasn't reacted to yet was about the session before.
+            _forcedLogout.value = false
         }
     }
 
@@ -438,8 +440,11 @@ class AuthenticationManager(
      * banned). Raises [forcedLogout] so the UI can navigate away.
      */
     suspend fun forceLogout() {
-        logout()
-        _forcedLogout.value = true
+        dropPendingWork()
+        mutex.withLock {
+            clearSession()
+            _forcedLogout.value = true
+        }
     }
 
     /**
@@ -458,11 +463,10 @@ class AuthenticationManager(
     }
 
     /**
-     * Call after the UI has reacted to [forcedLogout].
+     * Call when the UI reacts to [forcedLogout]. Returns false if there is
+     * nothing to react to any more, because the user has signed in since.
      */
-    fun clearForcedLogout() {
-        _forcedLogout.value = false
-    }
+    fun consumeForcedLogout(): Boolean = _forcedLogout.compareAndSet(expect = true, update = false)
 
     companion object {
         /**
