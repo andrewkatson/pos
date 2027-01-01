@@ -20,7 +20,9 @@ data class RegisterRequest(
     // backend records when, and which version. Nullable so Gson omits it.
     @SerializedName("accepted_policies") val acceptedPolicies: Boolean? = null,
     // The version (Constants.POLICY_VERSION) of the policies the user was shown.
-    @SerializedName("policy_version") val policyVersion: String? = null
+    @SerializedName("policy_version") val policyVersion: String? = null,
+    // DependencyProvider.installId. Nullable so Gson omits it when there is none.
+    @SerializedName("device_id") val deviceId: String? = null
 )
 
 data class IdentityVerificationRequest(
@@ -42,7 +44,9 @@ data class LoginRequest(
     @SerializedName("username_or_email") val usernameOrEmail: String,
     val password: String,
     @SerializedName("remember_me") val rememberMe: String,
-    val ip: String
+    val ip: String,
+    // DependencyProvider.installId. Nullable so Gson omits it when there is none.
+    @SerializedName("device_id") val deviceId: String? = null
 )
 
 // --- Two-Factor Authentication DTOs (issue #348) ---
@@ -85,14 +89,18 @@ data class GoogleLoginRequest(
     // omits it on a plain sign-in.
     @SerializedName("accepted_policies") val acceptedPolicies: Boolean? = null,
     // The version (Constants.POLICY_VERSION) of the policies the user was shown.
-    @SerializedName("policy_version") val policyVersion: String? = null
+    @SerializedName("policy_version") val policyVersion: String? = null,
+    // DependencyProvider.installId. Nullable so Gson omits it when there is none.
+    @SerializedName("device_id") val deviceId: String? = null
 )
 
 /** Second login step: exactly one of totpCode / recoveryCode is set (Gson omits nulls). */
 data class LoginTwoFactorRequest(
     @SerializedName("challenge_token") val challengeToken: String,
     @SerializedName("totp_code") val totpCode: String? = null,
-    @SerializedName("recovery_code") val recoveryCode: String? = null
+    @SerializedName("recovery_code") val recoveryCode: String? = null,
+    // DependencyProvider.installId. Nullable so Gson omits it when there is none.
+    @SerializedName("device_id") val deviceId: String? = null
 )
 
 data class TotpSetupResponse(
@@ -208,7 +216,9 @@ data class TokenRefreshRequest(
     @SerializedName("session_management_token") val sessionToken: String,
     @SerializedName("series_identifier") val seriesIdentifier: String,
     @SerializedName("login_cookie_token") val loginCookieToken: String,
-    val ip: String
+    val ip: String,
+    // DependencyProvider.installId. Nullable so Gson omits it when there is none.
+    @SerializedName("device_id") val deviceId: String? = null
 )
 
 data class TokenRefreshResponse(

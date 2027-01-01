@@ -1,3 +1,6 @@
+import os
+from unittest.mock import patch
+
 from django.core import mail
 from django.urls import reverse
 from .test_constants import false, true
@@ -15,6 +18,8 @@ ANDROID_USER_AGENT = 'Mozilla/5.0 (Linux; Android 14; Pixel 7)'
 # What the apps send, and what versions of them from before issue #693 send.
 ANDROID_APP_USER_AGENT = 'Vibes-Android/1.01.07 (Android 14; Pixel 7)'
 IOS_APP_USER_AGENT = 'Vibes-iOS/1.05.04 (iOS 18.1.0; iPhone16,2)'
+PHONE_ID = '3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b'
+OTHER_PHONE_ID = '9c8b7a6d-1e2f-4a3b-8c4d-5e6f7a8b9c0d'
 OLD_ANDROID_APP_USER_AGENT = 'okhttp/4.12.0'
 OLD_IOS_APP_USER_AGENT = 'Positive%20Only%20Social/8 CFNetwork/1498.700.2 Darwin/23.6.0'
 
@@ -26,12 +31,14 @@ class NewDeviceEmailTests(PositiveOnlySocialTestCase):
         self.login_url = reverse('login_user')
         self.registration_email= list(mail.outbox)
         mail.outbox.clear()
-    def _login(self, remote_addr, remember_me=false, user_agent=''):
+    def _login(self, remote_addr, remember_me=false, user_agent='', device_id=None):
         data = {
             'username_or_email': self.local_username,
             'password': self.local_password,
             'remember_me': remember_me,
         }
+        if device_id is not None:
+            data['device_id'] = device_id
         response = self.client.post(self.login_url, data=data,
                                     content_type='application/json',
                                     REMOTE_ADDR=remote_addr,
@@ -285,3 +292,94 @@ class NewDeviceEmailTests(PositiveOnlySocialTestCase):
         self._login(REGISTRATION_IP, user_agent=ANDROID_APP_USER_AGENT)
         self.assertEqual(len(mail.outbox), 0)
         self.assertEqual(self._known_user_agents(), [ANDROID_APP_USER_AGENT])
+
+    # --- install IDs ---
+
+    def _known_device_ids(self):
+        return sorted(KnownDevice.objects.filter(
+            user__username=self.local_username, ip=REGISTRATION_IP,
+        ).values_list('device_id', flat=True))
+
+    def _login_from_phone(self, device_id, user_agent=ANDROID_APP_USER_AGENT):
+        self._login(REGISTRATION_IP, user_agent=user_agent, device_id=device_id)
+
+    def test_second_phone_of_the_same_model_sends_email(self):
+        self._set_known_user_agents()
+        self._login_from_phone(PHONE_ID)
+        mail.outbox.clear()
+        self._login_from_phone(OTHER_PHONE_ID)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(self._known_device_ids(), [PHONE_ID, OTHER_PHONE_ID])
+
+    def test_known_phone_is_silent_whatever_its_user_agent(self):
+        self._set_known_user_agents()
+        self._login_from_phone(PHONE_ID)
+        mail.outbox.clear()
+        # Canonicalized, so the case an app happens to send doesn't matter.
+        self._login_from_phone(PHONE_ID.upper(), user_agent='Vibes-Android/9 (Android 20; Renamed)')
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertEqual(self._known_device_ids(), [PHONE_ID])
+
+    def test_known_phone_on_a_new_ip_sends_email(self):
+        self._login_from_phone(PHONE_ID)
+        mail.outbox.clear()
+        self._login(NEW_IP, user_agent=ANDROID_APP_USER_AGENT, device_id=PHONE_ID)
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_first_login_with_an_id_takes_over_the_phones_old_record_once(self):
+        for old_user_agent in [ANDROID_APP_USER_AGENT, OLD_ANDROID_APP_USER_AGENT, '']:
+            with self.subTest(old_user_agent=old_user_agent):
+                self._set_known_user_agents(old_user_agent)
+                mail.outbox.clear()
+                self._login_from_phone(PHONE_ID)
+                self.assertEqual(len(mail.outbox), 0)
+                self.assertEqual(self._known_device_ids(), [PHONE_ID])
+                self._login_from_phone(OTHER_PHONE_ID)
+                self.assertEqual(len(mail.outbox), 1)
+
+    def test_first_login_with_an_id_takes_over_every_old_record(self):
+        self._set_known_user_agents(
+            'okhttp/4.11.0', 'okhttp/4.12.0',
+            'Vibes-Android/1.0 (Android 13; Pixel 7)', 'Vibes-Android/1.1 (Android 14; Pixel 7)')
+        self._login_from_phone(PHONE_ID)
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertEqual(self._known_device_ids(), [PHONE_ID])
+
+    def test_leaving_out_the_id_does_not_pass_for_a_known_phone(self):
+        self._set_known_user_agents()
+        self._login_from_phone(PHONE_ID)
+        mail.outbox.clear()
+        self._login_from_phone(None)
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_unusable_id_is_ignored(self):
+        self._set_known_user_agents(ANDROID_APP_USER_AGENT)
+        for device_id in ['', 'not-a-uuid', 'A' * 5000, 12, ['x'], {'a': 1}]:
+            with self.subTest(device_id=str(device_id)[:20]):
+                self._login_from_phone(device_id)
+                self.assertEqual(len(mail.outbox), 0)
+                self.assertEqual(self._known_device_ids(), [''])
+
+    @patch.dict(os.environ, {"TESTING": "True"})
+    def test_registration_records_the_install_id(self):
+        response = self.client.post(reverse('register'), data={
+            'username': 'installiduser', 'email': 'installid@email.com',
+            'password': self.local_password, 'remember_me': false, 'device_id': PHONE_ID,
+        }, content_type='application/json')
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(
+            KnownDevice.objects.get(user__username='installiduser').device_id, PHONE_ID)
+
+    def test_remember_me_login_uses_the_install_id(self):
+        login_data = self._login(REGISTRATION_IP, remember_me=true, user_agent=ANDROID_APP_USER_AGENT,
+                                 device_id=PHONE_ID)
+        mail.outbox.clear()
+        response = self.client.post(reverse('login_user_with_remember_me'), data={
+            'session_management_token': login_data['session_management_token'],
+            'series_identifier': login_data['series_identifier'],
+            'login_cookie_token': login_data['login_cookie_token'],
+            'device_id': OTHER_PHONE_ID,
+        }, content_type='application/json', REMOTE_ADDR=REGISTRATION_IP,
+            HTTP_USER_AGENT=ANDROID_APP_USER_AGENT)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(mail.outbox), 1)

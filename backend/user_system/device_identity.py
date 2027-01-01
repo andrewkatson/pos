@@ -1,10 +1,11 @@
-"""What a User-Agent says about the device behind a login.
+"""What a login request says about the device behind it.
 
 Used by the new-device login email, both to name the device and to decide
 whether it has been seen before (see docs/authentication.md).
 """
 
 import re
+import uuid
 
 # The start of the User-Agent each app sends. Keep in sync with
 # DeviceUserAgent.kt (Android) and DeviceUserAgent in RealAPI.swift (iOS).
@@ -19,6 +20,17 @@ IOS_LIBRARY = 'cfnetwork/'
 
 _PRODUCT_VERSION = re.compile(r'/[^\s;)]+')
 _OS_VERSION = re.compile(r'\b(android|windows nt|os x|os|ios|cros \w+|rv:) ?\d[\d._]*')
+
+
+def parse_device_id(value):
+    """The canonical form of the install ID an app sent, or '' if there isn't a
+    usable one. Never an error: a bad ID must not stop anyone logging in."""
+    if not isinstance(value, str):
+        return ''
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        return ''
 
 
 def get_device_type(user_agent):
@@ -47,7 +59,8 @@ def get_device_type(user_agent):
 def get_device_key(user_agent):
     """`user_agent` without its version numbers.
 
-    Two logins with the same key are the same device as far as we can tell, so
+    Without an install ID to go by, two logins with the same key are the same
+    device as far as we can tell, so
     updating a browser, an app or an OS does not make a device look new. Model
     names keep their numbers: a Pixel 7 and a Pixel 8 are different devices.
     """

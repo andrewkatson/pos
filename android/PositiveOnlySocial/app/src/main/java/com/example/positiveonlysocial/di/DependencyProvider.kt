@@ -5,6 +5,7 @@ import com.example.positiveonlysocial.api.APIProvider
 import com.example.positiveonlysocial.api.PositiveOnlySocialAPI
 import com.example.positiveonlysocial.api.StatefulStubbedAPI
 import com.example.positiveonlysocial.data.auth.AuthenticationManager
+import com.example.positiveonlysocial.data.security.InstallId
 import com.example.positiveonlysocial.data.security.KeychainHelper
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
 
@@ -35,4 +36,7 @@ object DependencyProvider {
     val authManager: AuthenticationManager by lazy {
         AuthenticationManager(keychainHelper)
     }
+
+    /** Sent with every sign-in; see [InstallId]. Null in previews, which have no context. */
+    val installId: String? by lazy { appContext?.let { InstallId(it.noBackupFilesDir).value } }
 }

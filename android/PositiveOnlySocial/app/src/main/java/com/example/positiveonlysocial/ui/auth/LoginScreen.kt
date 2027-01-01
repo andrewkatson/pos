@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.navigation.NavController
 import androidx.navigation.compose.rememberNavController
+import com.example.positiveonlysocial.di.DependencyProvider
 import com.example.positiveonlysocial.ui.preview.PreviewHelpers
 import com.example.positiveonlysocial.api.ApiErrors
 import com.example.positiveonlysocial.api.PositiveOnlySocialAPI
@@ -181,6 +182,7 @@ fun LoginScreen(
                     ip = "127.0.0.1",
                     acceptedPolicies = if (acceptedPolicies) true else null,
                     policyVersion = if (acceptedPolicies) Constants.POLICY_VERSION else null,
+                    deviceId = DependencyProvider.installId,
                 )
             )
             if (response.isSuccessful) {
@@ -313,7 +315,8 @@ fun LoginScreen(
                                             totpCode = if (useRecoveryCode) null else code,
                                             // Recovery codes are sent lowercased to
                                             // match the backend pattern.
-                                            recoveryCode = if (useRecoveryCode) code.lowercase() else null
+                                            recoveryCode = if (useRecoveryCode) code.lowercase() else null,
+                                            deviceId = DependencyProvider.installId
                                         )
                                     )
                                     if (response.isSuccessful) {
@@ -429,7 +432,8 @@ fun LoginScreen(
                                         usernameOrEmail = usernameOrEmail,
                                         password = password,
                                         rememberMe = rememberMe.toString(),
-                                        ip = "127.0.0.1"
+                                        ip = "127.0.0.1",
+                                        deviceId = DependencyProvider.installId
                                     )
 
                                     val response = api.loginUser(

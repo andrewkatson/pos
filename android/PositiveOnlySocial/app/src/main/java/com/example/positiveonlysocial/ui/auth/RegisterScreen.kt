@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.navigation.NavController
 import androidx.navigation.compose.rememberNavController
+import com.example.positiveonlysocial.di.DependencyProvider
 import com.example.positiveonlysocial.ui.preview.PreviewHelpers
 import com.example.positiveonlysocial.api.ApiErrors
 import com.example.positiveonlysocial.api.PositiveOnlySocialAPI
@@ -112,7 +113,8 @@ fun RegisterScreen(
                                 interestFreeform = freeformInterests.ifEmpty { null },
                                 // Only reachable through this dialog's Agree.
                                 acceptedPolicies = true,
-                                policyVersion = Constants.POLICY_VERSION
+                                policyVersion = Constants.POLICY_VERSION,
+                                deviceId = DependencyProvider.installId
                             )
 
                             val response = api.register(
