@@ -470,10 +470,14 @@ function LoginPage() {
               Forgot Password?
             </button>
 
-            {isPasskeySupported() && !isLoading && (
+            {/* Neither removed nor `disabled` while busy: either would lose the
+                keyboard user's place when the prompt is closed or refused.
+                signInWithPasskey ignores the click. */}
+            {isPasskeySupported() && (
               <button
                 type="button"
                 className="auth-button auth-button--secondary"
+                aria-disabled={isLoading}
                 onClick={() =>
                   void signInWithPasskey(async () => getPasskey(await apiClient.getPasskeyLoginOptions()))
                 }

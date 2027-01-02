@@ -335,6 +335,11 @@
   border-color: var(--auth-accent-hover);
 }
 
+.auth-button--secondary[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 /* ---- Spinner ---- */
 
 .auth-spinner {

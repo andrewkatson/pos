@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router'
 import { vi, beforeEach, afterEach } from 'vitest'
@@ -733,6 +733,26 @@ test('signs in with a passkey, honouring Remember Me (issue #694)', async () => 
   expect(await screen.findByText('Home')).toBeInTheDocument()
   expect(mockGetPasskey).toHaveBeenCalledWith({ challenge: 'c' })
   expect(mockLoginWithPasskey).toHaveBeenCalledWith({ credential: PASSKEY, remember_me: true })
+})
+
+test.each([
+  ['cancelled', new PasskeyCancelledError()],
+  ['refused', new Error('invalid_passkey')],
+])('the passkey button keeps the focus when sign-in is %s', async (_, error) => {
+  let fail: (error: Error) => void = () => {}
+  mockGetPasskey.mockReturnValue(new Promise((_, reject) => { fail = reject }))
+  renderLoginPage()
+  const button = screen.getByRole('button', { name: 'Sign in with a passkey' })
+  await userEvent.click(button)
+  await waitFor(() => expect(mockGetPasskey).toHaveBeenCalledOnce())
+  expect(button).toHaveAttribute('aria-disabled', 'true')
+  await userEvent.click(button)
+  expect(mockPasskeyOptions).toHaveBeenCalledOnce()
+
+  fail(error)
+  await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'false'))
+  expect(button).toBeInTheDocument()
+  expect(button).toHaveFocus()
 })
 
 test('closing the passkey prompt is not an error', async () => {
