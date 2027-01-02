@@ -126,6 +126,19 @@ final class Positive_Only_SocialUITests: XCTestCase {
         // up, its Return key is already in the tree — there is nothing to wait
         // for beyond a render.
         guard poll(timeout: 0.5, until: { returnKey.exists }) else { return }
+        // In the tree is not yet in place: the key is there while the keyboard
+        // is still sliding up. A tap aimed at a moving key can land on another
+        // one and type into the field, which turned a password into a wrong one
+        // (issue #705). So wait until the key is on screen and has stopped.
+        var lastFrame = CGRect.null
+        let hasSettled = poll(until: {
+            guard returnKey.exists && returnKey.isHittable else { return false }
+            let frame = returnKey.frame
+            defer { lastFrame = frame }
+            return frame == lastFrame
+        })
+        // Never in reach means no keyboard is covering anything.
+        guard hasSettled else { return }
         returnKey.tap()
         // Let the dismissal animation finish so a following tap isn't swallowed
         // by the keyboard on its way out.
@@ -191,8 +204,11 @@ final class Positive_Only_SocialUITests: XCTestCase {
         let maxAttempts = 10
         var attempt = 0
 
-        // Most callers have just tapped the field, so it usually has focus.
-        if !hasKeyboardFocus(element) {
+        // Most callers have just tapped the field, so give that tap a moment to
+        // take effect. A second tap on a field that is only just getting focus
+        // opens its Paste/AutoFill menu, and the focus can be lost with it
+        // (issue #705).
+        if !poll(timeout: 1.0, until: { hasKeyboardFocus(element) }) {
             element.tap()
         }
 
@@ -229,8 +245,13 @@ final class Positive_Only_SocialUITests: XCTestCase {
         // Clear any pre-existing content so that a retry never appends to
         // stale text.  Triple-tap selects all text in a field on iOS; the
         // following typeText call then replaces the selection.
+        //
+        // An empty field reports its placeholder as its value, so that doesn't
+        // count as content. Triple-tapping an empty field is not just wasted
+        // time: the keyboard may still be sliding the form up, and the taps
+        // then land on the field below and take the focus there (issue #705).
         let existing = (element.value as? String) ?? ""
-        if !existing.isEmpty {
+        if !existing.isEmpty && existing != element.placeholderValue {
             element.tap(withNumberOfTaps: 3, numberOfTouches: 1)
             // Let the selection settle before typing over it. This branch only
             // runs on a retry, so the short fixed wait costs nothing on the
@@ -333,6 +354,21 @@ final class Positive_Only_SocialUITests: XCTestCase {
         element.tap()
     }
 
+    /// Taps where `element` is, without failing the test if something covers it.
+    ///
+    /// For the alerts that follow a sign-in, which is when the Save Password
+    /// prompt arrives. The prompt can land between checking that a button is
+    /// hittable and tapping it, and `tap()` on a covered button fails the test
+    /// on the spot (issue #705). A tap by coordinate just lands on the prompt,
+    /// so call this in a loop that clears the prompt and tries again.
+    ///
+    /// Left of centre, because the prompt's "Not Now" is on the left and "Save"
+    /// on the right: a tap the prompt takes can then never save the password.
+    private func tapAllowingCover(_ element: XCUIElement) {
+        guard element.exists && element.isHittable else { return }
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+    }
+
     private func assertOnRegisterView(app: XCUIApplication) {
         // The first check doubles as the "did we arrive?" wait, so it gets the
         // longer timeout and clears system alerts while waiting: it has to
@@ -390,22 +426,37 @@ final class Positive_Only_SocialUITests: XCTestCase {
             XCTAssertTrue(
                 poll(timeout: TestConstants.timeout, interval: 0.5, until: {
                     if done.exists { return true }
-                    // The Save Password prompt can sit on top of the alert, and
-                    // tapping a covered button fails the test.
                     dismissSavePasswordNow()
-                    if read.exists && read.isHittable { read.tap() }
+                    tapAllowingCover(read)
                     return done.exists
                 }),
                 "\(document) did not open")
             // The marker sits below the text, so seeing it means the end is up.
+            // All of it has to be above the home indicator: it already counts as
+            // hittable when it only touches the bottom edge, which is too early
+            // for the app to count the text as read (issue #705). Scrolled to
+            // the end, the marker rests well clear of the indicator.
+            let homeIndicatorHeight: CGFloat = 34
             let end = app.descendants(matching: .any)["\(document)End"].firstMatch
-            for _ in 0..<15 where !(end.exists && end.isHittable) {
+            let isAtEnd = {
+                end.exists && end.isHittable && end.frame.maxY <= app.frame.maxY - homeIndicatorHeight
+            }
+            var swipes = 0
+            while !isAtEnd() && swipes < 15 {
                 // The Save Password prompt can land on the sheet too, and
                 // swallows the swipes.
                 dismissSavePasswordNow()
                 app.swipeUp(velocity: .fast)
+                swipes += 1
             }
-            tapClearingSystemAlerts(done)
+            XCTAssertTrue(
+                poll(timeout: TestConstants.timeout, interval: 0.5, until: {
+                    guard done.exists else { return true }
+                    dismissSavePasswordNow()
+                    tapAllowingCover(done)
+                    return !done.exists
+                }),
+                "\(document) did not close")
             XCTAssertTrue(
                 waitForExistenceClearingSystemAlerts(agreeButton, timeout: TestConstants.timeout),
                 "Agreement alert should return after reading \(document)")
@@ -437,7 +488,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
             poll(timeout: TestConstants.timeout, interval: 0.5, until: {
                 guard alert.exists else { return true }
                 dismissSavePasswordNow()
-                if acceptButton.exists && acceptButton.isHittable { acceptButton.tap() }
+                tapAllowingCover(acceptButton)
                 return !alert.exists
             }),
             "Privacy policy re-accept alert did not close after accepting")
@@ -455,7 +506,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
             poll(timeout: TestConstants.timeout, interval: 0.5, until: {
                 guard alert.exists else { return true }
                 dismissSavePasswordNow()
-                if logOutButton.exists { logOutButton.tap() }
+                tapAllowingCover(logOutButton)
                 return !alert.exists
             }),
             "Privacy policy re-accept alert did not close after Log Out")
