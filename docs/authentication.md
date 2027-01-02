@@ -292,7 +292,9 @@ logging out first makes a second row.
 token, so the device also stops getting notifications. Logging out does the same
 for the current device. The signed-out device finds out on its next request, a 401
 with `Invalid session token`: every client then drops its copy of the session and
-returns to the login or welcome screen, unless it has signed in again meanwhile.
+returns to the login or welcome screen, unless it has signed in again meanwhile. The
+website's public pages stay where they are, and so does `/delete-account`, which
+asks the visitor to sign in again itself.
 
 **Names and activity.** The name comes from the User-Agent, read the same way as
 for [new-device login emails](#new-device-login-emails). The time, IP address and

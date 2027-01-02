@@ -19,6 +19,7 @@
  * /delete-account is deliberately *not* here: it has to sign the visitor in
  * before it can delete anything, so it handles those same errors itself with a
  * message rather than silently continuing.
+ * A session that has ended stays on it for that (see isDeleteAccountPath).
  */
 export const PUBLIC_PATHS = [
   '/support',
@@ -38,6 +39,14 @@ export const PUBLIC_PATHS = [
  * that renders the page but missed this check would still bounce to /login.
  */
 export function isPublicPath(pathname: string): boolean {
-  const normalized = pathname.toLowerCase().replace(/\/+$/, '')
-  return (PUBLIC_PATHS as readonly string[]).includes(normalized)
+  return (PUBLIC_PATHS as readonly string[]).includes(normalize(pathname))
+}
+
+/** True for the account deletion page, matched the same way. */
+export function isDeleteAccountPath(pathname: string): boolean {
+  return normalize(pathname) === '/delete-account'
+}
+
+function normalize(pathname: string): string {
+  return pathname.toLowerCase().replace(/\/+$/, '')
 }

@@ -1,6 +1,11 @@
 import { apiClient } from './client'
-import { clearSession, getStoredSessionToken } from './session'
-import { isPublicPath } from '../publicPaths'
+import {
+  clearSession,
+  clearSessionUnlessReplaced,
+  getStoredSessionToken,
+  getTabSignInId,
+} from './session'
+import { isDeleteAccountPath, isPublicPath } from '../publicPaths'
 
 /**
  * The bits of `window.location` these handlers need, injected so the wiring can
@@ -24,17 +29,19 @@ export interface LocationLike {
  * past. On those paths the session is still cleared; the page just stays.
  */
 export function installAuthFailureHandlers(location: LocationLike): void {
-  apiClient.setOnAccountBanned(() => {
-    clearSession()
+  const dropUnusableSession = (loginUrl: string) => {
+    if (!clearSessionUnlessReplaced(getTabSignInId())) {
+      // Another tab has signed in since, perhaps to an account that is fine.
+      location.reload()
+      return
+    }
     if (isPublicPath(location.pathname())) return
-    location.assign('/login?suspended=1')
-  })
+    location.assign(loginUrl)
+  }
 
-  apiClient.setOnEmailNotVerified(() => {
-    clearSession()
-    if (isPublicPath(location.pathname())) return
-    location.assign('/login?verify_email=1')
-  })
+  apiClient.setOnAccountBanned(() => dropUnusableSession('/login?suspended=1'))
+
+  apiClient.setOnEmailNotVerified(() => dropUnusableSession('/login?verify_email=1'))
 
   // Signed out from another device (issue #699).
   apiClient.setOnSessionEnded(token => {
@@ -47,7 +54,8 @@ export function installAuthFailureHandlers(location: LocationLike): void {
       return
     }
     clearSession()
-    if (isPublicPath(location.pathname())) return
+    // The deletion page has its own sign-in, which leads back to deleting.
+    if (isPublicPath(location.pathname()) || isDeleteAccountPath(location.pathname())) return
     location.assign('/login?signed_out=1')
   })
 }
