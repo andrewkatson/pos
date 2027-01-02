@@ -426,11 +426,15 @@ final class Positive_Only_SocialUITests: XCTestCase {
                 }),
                 "\(document) did not open")
             // The marker sits below the text, so seeing it means the end is up.
-            // All of it has to be on screen: it already counts as hittable when
-            // it only touches the bottom edge, which is too early for the app
-            // to count the text as read (issue #705).
+            // All of it has to be above the home indicator: it already counts as
+            // hittable when it only touches the bottom edge, which is too early
+            // for the app to count the text as read (issue #705). Scrolled to
+            // the end, the marker rests well clear of the indicator.
+            let homeIndicatorHeight: CGFloat = 34
             let end = app.descendants(matching: .any)["\(document)End"].firstMatch
-            let isAtEnd = { end.exists && end.isHittable && end.frame.maxY <= app.frame.maxY }
+            let isAtEnd = {
+                end.exists && end.isHittable && end.frame.maxY <= app.frame.maxY - homeIndicatorHeight
+            }
             var swipes = 0
             while !isAtEnd() && swipes < 15 {
                 // The Save Password prompt can land on the sheet too, and
