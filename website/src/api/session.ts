@@ -77,6 +77,8 @@ export function restoreSession(): void {
   if (!token) return
   apiClient.setToken(token)
   tabSignInId = getStoredSignInId()
+  // It can be another account's, signed in from another tab.
+  resetPrivacyPolicyAcceptance()
 }
 
 export function getCurrentUsername(): string | null {

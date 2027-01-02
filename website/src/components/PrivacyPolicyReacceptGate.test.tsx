@@ -330,3 +330,18 @@ test('a new sign-in is checked again even without a logout in between', async ()
   renderAt('/home')
   expect(await screen.findByRole('dialog', { name: 'Terms and Privacy Policy Updated' })).toBeInTheDocument()
 })
+
+test("going on with another tab's sign-in checks that account", async () => {
+  signIn()
+  markPrivacyPolicyAccepted()
+
+  // As the deletion page does once this tab's account is gone.
+  sessionStorage.clear()
+  localStorage.setItem('session_token', 'token-456')
+  localStorage.setItem('user_id', 'user-2')
+  act(() => restoreSession())
+
+  expect(hasAcceptedPrivacyPolicy()).toBe(false)
+  renderAt('/home')
+  expect(await screen.findByRole('dialog', { name: 'Terms and Privacy Policy Updated' })).toBeInTheDocument()
+})

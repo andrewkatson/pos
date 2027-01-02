@@ -5,8 +5,8 @@
 // (`policies_accepted_version`, read from GET /me/), so the re-accept prompt only
 // shows when that is missing or older than the POLICY_VERSION this build
 // bundles. The answer is cached in memory for the session: a page load or a new
-// sign-in (persistSession and clearSession both reset it) asks the backend
-// again. PrivacyPolicyReacceptGate drives the check and shows the prompt.
+// sign-in (persistSession, restoreSession and clearSession all reset it) asks
+// the backend again. PrivacyPolicyReacceptGate drives the check and shows the prompt.
 //
 //   unknown  → nobody has asked the backend yet for this session
 //   checking → GET /me/ is in flight
