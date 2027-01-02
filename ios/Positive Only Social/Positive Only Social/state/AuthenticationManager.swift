@@ -164,6 +164,28 @@ final class AuthenticationManager: ObservableObject {
         }
     }
     
+    /// Exchanges the "Remember Me" tokens for a new session and cookie token.
+    /// The backend only does that along with the session token they belong to, so
+    /// the saved session is needed too.
+    static func refresh(_ savedSession: UserSession?, seriesId: String, cookieToken: String,
+                        api: Networking) async throws -> (session: UserSession, cookieToken: String?) {
+        guard let savedSession else {
+            throw NSError(domain: "AutoLoginError", code: 0, userInfo: [NSLocalizedDescriptionKey: "No existing session found for remember-me refresh."])
+        }
+        guard !savedSession.userId.isEmpty else {
+            throw NSError(domain: "AutoLoginError", code: 0, userInfo: [NSLocalizedDescriptionKey: "Stored session has no valid user ID. Please log in again."])
+        }
+        let responseData = try await api.loginUserWithRememberMe(
+            sessionManagementToken: savedSession.sessionToken,
+            seriesIdentifier: seriesId,
+            loginCookieToken: cookieToken,
+            ip: "127.0.0.1"
+        )
+        let loginDetails = try JSONDecoder().decode(LoginResponseFields.self, from: responseData)
+        let session = UserSession(sessionToken: loginDetails.sessionManagementToken, username: savedSession.username, userId: savedSession.userId, isIdentityVerified: savedSession.isIdentityVerified)
+        return (session, loginDetails.loginCookieToken)
+    }
+
     /// Replaces the details of the session in use after a request made with it
     /// changed them (a rename, identity verification). Returns false, changing
     /// nothing, if that session has ended or been replaced since: a late answer

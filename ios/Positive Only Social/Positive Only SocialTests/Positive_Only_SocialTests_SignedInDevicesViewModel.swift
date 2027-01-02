@@ -127,6 +127,23 @@ struct Positive_Only_SocialTests_SignedInDevicesViewModel {
             loginCookieToken: phone.login_cookie_token, ip: "127.0.0.1")
     }
 
+    @Test func testRememberedLogin_RefreshesTheSavedSession() async throws {
+        _ = try await makeSUT()
+        let login = try await rememberedLogin()
+        let saved = UserSession(sessionToken: login.session_management_token, username: "deviceUser", userId: "1",
+                                isIdentityVerified: true)
+
+        let refreshed = try await AuthenticationManager.refresh(
+            saved, seriesId: login.series_identifier, cookieToken: login.login_cookie_token, api: stubAPI)
+
+        #expect(refreshed.session.sessionToken != saved.sessionToken)
+        #expect(stubAPI.findSession(byToken: refreshed.session.sessionToken) != nil)
+        #expect(refreshed.session.username == "deviceUser")
+        #expect(refreshed.session.isIdentityVerified)
+        let newCookieToken = try #require(refreshed.cookieToken)
+        #expect(newCookieToken != login.login_cookie_token)
+    }
+
     @Test func testSignedOutDevice_CannotRefreshItsWayBackIn() async throws {
         let (sut, _) = try await makeSUT()
         let phone = try await rememberedLogin()
