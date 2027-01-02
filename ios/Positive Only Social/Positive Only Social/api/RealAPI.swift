@@ -184,6 +184,26 @@ final class RealAPI: Networking {
         var device_id: String? = InstallID.value
     }
 
+    private struct PasskeyLoginBody: Encodable {
+        let credential: PasskeyCredential
+        let remember_me: String
+        // Left out of the JSON when nil.
+        var device_id: String? = InstallID.value
+    }
+
+    // Only the proofs that apply are sent; a nil one is omitted.
+    private struct StartAddingPasskeyBody: Encodable {
+        let password: String?
+        let id_token: String?
+        let totp_code: String?
+        let recovery_code: String?
+    }
+
+    private struct FinishAddingPasskeyBody: Encodable {
+        let credential: PasskeyCredential
+        let name: String
+    }
+
     private struct ConfirmTotpBody: Encodable {
         let password: String
         let totp_code: String
@@ -521,6 +541,69 @@ final class RealAPI: Networking {
             pathSegments: [GVOAppConstants.pathSegmentLogin, GVOAppConstants.pathSegmentTwoFactor],
             method: .post,
             body: requestBody
+        )
+    }
+
+    // MARK: - Passkeys (issue #694)
+
+    func getPasskeyLoginOptions() async throws -> Data {
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmentLogin, GVOAppConstants.pathSegmentPasskey, GVOAppConstants.pathSegmentOptions],
+            method: .post
+        )
+    }
+
+    func loginWithPasskey(credential: PasskeyCredential, rememberMe: String) async throws -> Data {
+        let requestBody = try encode(PasskeyLoginBody(credential: credential, remember_me: rememberMe))
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmentLogin, GVOAppConstants.pathSegmentPasskey],
+            method: .post,
+            body: requestBody
+        )
+    }
+
+    func getPasskeys(sessionManagementToken: String) async throws -> Data {
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmentPasskeys],
+            method: .get,
+            authToken: sessionManagementToken
+        )
+    }
+
+    func getPasskeyGoogleNonce(sessionManagementToken: String) async throws -> Data {
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmentPasskeys, GVOAppConstants.pathSegmentGoogleNonce],
+            method: .post,
+            authToken: sessionManagementToken
+        )
+    }
+
+    func startAddingPasskey(sessionManagementToken: String, password: String?, idToken: String?, totpCode: String?, recoveryCode: String?) async throws -> Data {
+        let requestBody = try encode(StartAddingPasskeyBody(
+            password: password, id_token: idToken, totp_code: totpCode, recovery_code: recoveryCode))
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmentPasskeys, GVOAppConstants.pathSegmentRegister, GVOAppConstants.pathSegmentOptions],
+            method: .post,
+            body: requestBody,
+            authToken: sessionManagementToken
+        )
+    }
+
+    func finishAddingPasskey(sessionManagementToken: String, credential: PasskeyCredential, name: String) async throws -> Data {
+        let requestBody = try encode(FinishAddingPasskeyBody(credential: credential, name: name))
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmentPasskeys, GVOAppConstants.pathSegmentRegister],
+            method: .post,
+            body: requestBody,
+            authToken: sessionManagementToken
+        )
+    }
+
+    func deletePasskey(sessionManagementToken: String, passkeyId: String) async throws -> Data {
+        return try await performRequest(
+            pathSegments: [GVOAppConstants.pathSegmentPasskeys, passkeyId, GVOAppConstants.pathSegmentDelete],
+            method: .post,
+            authToken: sessionManagementToken
         )
     }
 

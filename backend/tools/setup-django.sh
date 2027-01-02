@@ -87,6 +87,7 @@ DATABASE_HOST=""
 DATABASE_PORT="5432"
 ADMIN_IP_ALLOWLIST=""                 # optional: exact public IP(s) allowed to reach /admin
 REDIS_URL=""                          # optional: enables queue mode + the classification worker
+ANDROID_SHA256_CERT_FINGERPRINTS=""   # optional: lets the Android app use passkeys (issue #694)
 
 # Set false by setup_log_rotation if logrotate rejects the config it writes, so
 # print_summary can repeat the warning at the end of the run. Unlike a dead
@@ -149,6 +150,10 @@ Optional:
   --redis-url URL               Redis URL (e.g. redis://localhost:6379/0). Setting this
                                 enables queue mode: async classification runs in the
                                 classification-worker service instead of eagerly in-process.
+  --android-cert-fingerprints LIST
+                                SHA-256 signing certificate fingerprints from Play
+                                Console, comma separated. Without them the Android
+                                app cannot use passkeys.
   --admin-email EMAIL           Admin email for Let's Encrypt (standalone TLS only)
   --venv-dir PATH               Absolute path of the Python venv, using only letters,
                                 digits and . _ - / (default: $APP_DIR/venv)
@@ -186,6 +191,7 @@ parse_arguments() {
             --frontend-domain)       FRONTEND_DOMAIN="$2"; shift 2 ;;
             --admin-ip-allowlist)    ADMIN_IP_ALLOWLIST="$2"; shift 2 ;;
             --redis-url)             REDIS_URL="$2"; shift 2 ;;
+            --android-cert-fingerprints) ANDROID_SHA256_CERT_FINGERPRINTS="$2"; shift 2 ;;
             --admin-email)           ADMIN_EMAIL="$2"; shift 2 ;;
             --venv-dir)              VENV_DIR="$2"; shift 2 ;;
             --env-file)              ENV_FILE="$2"; shift 2 ;;
@@ -430,6 +436,16 @@ EOF
 
 # Redis (enables queue mode + the classification worker; also used for caching/rate-limiting)
 REDIS_URL=$(env_quote "$REDIS_URL")
+EOF
+    fi
+
+    # Optional: without it, passkeys are refused from the Android app only
+    # (issue #694, docs/authentication.md).
+    if [ -n "$ANDROID_SHA256_CERT_FINGERPRINTS" ]; then
+        cat >> "$ENV_FILE" << EOF
+
+# Signing certificates of the Android app, whose passkeys are accepted
+ANDROID_SHA256_CERT_FINGERPRINTS=$(env_quote "$ANDROID_SHA256_CERT_FINGERPRINTS")
 EOF
     fi
 

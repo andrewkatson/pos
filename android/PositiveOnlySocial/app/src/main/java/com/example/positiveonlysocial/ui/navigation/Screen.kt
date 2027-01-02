@@ -44,6 +44,8 @@ sealed class Screen(val route: String) {
     object SignedInDevices : Screen("signed_in_devices")
     // The push notification toggles (issue #593).
     object NotificationSettings : Screen("notification_settings")
+    // See, add and remove passkeys (issue #694).
+    object Passkeys : Screen("passkeys")
     // Incoming follow requests for a private account (issue #96).
     object FollowRequests : Screen("follow_requests")
 

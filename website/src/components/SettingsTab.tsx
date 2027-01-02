@@ -13,6 +13,7 @@ import { TERMS_OF_SERVICE_LAST_UPDATED, TERMS_OF_SERVICE_SECTIONS } from '../ter
 import { SUPPORT_EMAIL } from '../support'
 import Modal from './Modal'
 import InterestsModal from './InterestsModal'
+import PasskeysModal from './PasskeysModal'
 import { ChangeEmailModal, ChangeUsernameModal } from './AccountDetailsModals'
 import { formatChangeDate } from '../utils/formatChangeDate'
 import {
@@ -30,6 +31,7 @@ type ActiveModal =
   | 'enable2fa'
   | 'disable2fa'
   | 'changePassword'
+  | 'passkeys'
   | 'interests'
   | 'changeUsername'
   | 'changeEmail'
@@ -363,6 +365,13 @@ function SettingsTab({ onStartTutorial }: SettingsTabProps) {
         <button
           type="button"
           className="settings-row settings-row--action"
+          onClick={() => setActiveModal('passkeys')}
+        >
+          Passkeys
+        </button>
+        <button
+          type="button"
+          className="settings-row settings-row--action"
           onClick={() => setActiveModal('enable2fa')}
         >
           Enable Two-Factor Authentication
@@ -474,6 +483,8 @@ function SettingsTab({ onStartTutorial }: SettingsTabProps) {
           }}
         />
       )}
+
+      {activeModal === 'passkeys' && <PasskeysModal onClose={close} />}
 
       {activeModal === 'changeUsername' && currentUser && (
         <ChangeUsernameModal

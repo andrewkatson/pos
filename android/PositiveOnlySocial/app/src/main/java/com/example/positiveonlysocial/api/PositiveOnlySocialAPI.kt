@@ -46,6 +46,42 @@ interface PositiveOnlySocialAPI {
         @Body request: DisableTotpRequest
     ): Response<DisableTotpResponse>
 
+    // =============================================================================
+    // PASSKEYS (issue #694)
+    // =============================================================================
+
+    @POST("login/passkey/options/")
+    suspend fun getPasskeyLoginOptions(): Response<PasskeyOptionsResponse>
+
+    /** Never answers with a two-factor challenge: a passkey counts as both factors. */
+    @POST("login/passkey/")
+    suspend fun loginWithPasskey(@Body request: PasskeyLoginRequest): Response<AuthResponse>
+
+    @GET("passkeys/")
+    suspend fun getPasskeys(@Header("Authorization") token: String): Response<PasskeysResponse>
+
+    /** What an account with no password has Google sign before [startAddingPasskey]. Works once. */
+    @POST("passkeys/google-nonce/")
+    suspend fun getPasskeyGoogleNonce(@Header("Authorization") token: String): Response<PasskeyGoogleNonceResponse>
+
+    @POST("passkeys/register/options/")
+    suspend fun startAddingPasskey(
+        @Header("Authorization") token: String,
+        @Body request: StartAddingPasskeyRequest
+    ): Response<PasskeyOptionsResponse>
+
+    @POST("passkeys/register/")
+    suspend fun finishAddingPasskey(
+        @Header("Authorization") token: String,
+        @Body request: FinishAddingPasskeyRequest
+    ): Response<AddPasskeyResponse>
+
+    @POST("passkeys/{passkey_id}/delete/")
+    suspend fun deletePasskey(
+        @Header("Authorization") token: String,
+        @Path("passkey_id") passkeyId: String
+    ): Response<GenericResponse>
+
     @POST("register/")
     suspend fun register(@Body request: RegisterRequest): Response<AuthResponse>
 

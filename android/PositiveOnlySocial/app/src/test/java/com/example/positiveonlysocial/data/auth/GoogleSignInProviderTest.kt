@@ -95,5 +95,13 @@ class GoogleSignInProviderTest {
         assertEquals("stub-google-sub", claims["sub"].asString)
         assertEquals("stubperson@example.com", claims["email"].asString)
         assertTrue(claims["email_verified"].asBoolean)
+        assertNull(claims["nonce"])
+    }
+
+    @Test
+    fun `a nonce is handed to Google`() {
+        val provider = GoogleSignInProvider(webClientId = "web.apps.googleusercontent.com")
+        assertEquals("from-the-backend", provider.signInOption("from-the-backend").nonce)
+        assertNull(provider.signInOption(null).nonce)
     }
 }

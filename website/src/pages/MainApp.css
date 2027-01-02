@@ -1813,6 +1813,47 @@ a.audience-badge {
   margin: 0 0 0.5rem;
 }
 
+/* ---- Passkeys (#694) ---- */
+
+.passkey-list {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.passkey-list__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.passkey-list__details {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  text-align: left;
+  font-size: 0.85rem;
+}
+
+.passkey-list__name {
+  overflow-wrap: anywhere;
+  font-size: 1rem;
+  color: #ffffff;
+}
+
+.passkey-list__remove {
+  background: none;
+  border: none;
+  color: #ff6b6b;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
 .twofa-toggle-kind {
   background: none;
   border: none;

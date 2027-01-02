@@ -33,11 +33,19 @@ object ApiErrors {
     const val EMAIL_IN_USE = "email_in_use"
     const val REAUTHENTICATION_REQUIRED = "reauthentication_required"
 
+    const val INVALID_PASSKEY = "invalid_passkey"
+    const val PASSKEY_LIMIT_REACHED = "passkey_limit_reached"
+    const val INVALID_TWO_FACTOR_CODE = "invalid_two_factor_code"
+
     val codeMessages: Map<String, String> = mapOf(
         USERNAME_TAKEN to "That username is already taken.",
         USERNAME_CHANGE_TOO_SOON to "You've changed your username recently. Please try again later.",
         EMAIL_IN_USE to "Another account already uses that email address.",
-        REAUTHENTICATION_REQUIRED to "That didn't confirm it's you. Please check your password and try again.",
+        // Error codes from the passkey endpoints (issue #694).
+        INVALID_PASSKEY to "That passkey didn't work. Please try again or use another way to sign in.",
+        PASSKEY_LIMIT_REACHED to "You have the most passkeys an account can have. Remove one to add another.",
+        INVALID_TWO_FACTOR_CODE to "That two-factor code didn't work. Please try a new one.",
+        REAUTHENTICATION_REQUIRED to "That didn't confirm it's you. Please check your password or Google account and try again.",
     )
 
     /**

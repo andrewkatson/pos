@@ -7,6 +7,9 @@ struct LoginView: View {
     /// for a real ASWebAuthenticationSession.
     var googleSignIn: GoogleSignInProviding = Config.googleSignIn
 
+    /// Passkeys (issue #694), injected for the same reason.
+    var passkeys: PasskeyProviding = Config.passkeys
+
     // MARK: Environment Properties
     @EnvironmentObject var authManager: AuthenticationManager
 
@@ -58,19 +61,23 @@ struct LoginView: View {
 
     // MARK: - View Body
     var body: some View {
-        VStack(spacing: 20) {
-            Image(systemName: "lock.shield.fill").font(.system(size: 80)).foregroundColor(.blue)
-                // Let taps on this decorative icon fall through to the
-                // container's dismiss-keyboard gesture (issue #205).
-                .allowsHitTesting(false)
-            if twoFactorChallengeToken != nil {
-                twoFactorSection
-            } else {
-                loginSection
+        // Scrolls so that every way to sign in stays reachable on a small phone.
+        ScrollView {
+            VStack(spacing: 20) {
+                Image(systemName: "lock.shield.fill").font(.system(size: 80)).foregroundColor(.blue)
+                    // Let taps on this decorative icon fall through to the
+                    // container's dismiss-keyboard gesture (issue #205).
+                    .allowsHitTesting(false)
+                if twoFactorChallengeToken != nil {
+                    twoFactorSection
+                } else {
+                    loginSection
+                }
             }
-            Spacer()
+            .padding()
         }
-        .padding()
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.immediately)
         .dismissKeyboardOnTap { focusedField = nil }
         .onSubmit { focusedField = nil }
         .navigationTitle(twoFactorChallengeToken != nil ? "Two-Factor Login" : "Login")
@@ -125,14 +132,20 @@ struct LoginView: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityIdentifier("ForgotPasswordButton")
 
+        HStack {
+            VStack { Divider() }
+            Text("or").font(.footnote).foregroundColor(.secondary)
+            VStack { Divider() }
+        }
+        Button(action: signInWithPasskey) {
+            Label("Sign in with a passkey", systemImage: "person.badge.key.fill").fontWeight(.semibold)
+        }
+        .disabled(isLoading)
+        .accessibilityIdentifier("PasskeySignInButton")
+
         // Hidden outright when this build has no Google client ID, rather than
         // shown as a button that could only ever fail (see GoogleSignInConfig).
         if googleSignIn.isConfigured {
-            HStack {
-                VStack { Divider() }
-                Text("or").font(.footnote).foregroundColor(.secondary)
-                VStack { Divider() }
-            }
             Button(action: signInWithGoogle) {
                 HStack {
                     Image(systemName: "g.circle.fill")
@@ -208,6 +221,33 @@ struct LoginView: View {
                 errorMessage = "Login failed. Please check your credentials and try again."
                 showingErrorAlert = true
                 NSLog("%@", "🔴 Login failed with error: \(error)")
+            }
+            isLoading = false
+        }
+    }
+
+    // MARK: - Passkey Action (issue #694)
+    private func signInWithPasskey() {
+        focusedField = nil
+        Task {
+            isLoading = true
+            do {
+                let options = try JSONDecoder().decode(
+                    PasskeyOptionsFields<PasskeyRequestOptions>.self, from: await api.getPasskeyLoginOptions())
+                let credential = try await passkeys.signIn(options.publicKey)
+                let responseData = try await api.loginWithPasskey(credential: credential, rememberMe: String(rememberMe))
+                try completeLogin(with: JSONDecoder().decode(LoginResponseFields.self, from: responseData))
+            } catch PasskeyError.cancelled {
+                // Closing the sheet is a choice, not a failure.
+            } catch let error as PasskeyError {
+                errorMessage = error.message
+                showingErrorAlert = true
+            } catch let error as APIError where error.isAccountBanned || error.isEmailNotVerified {
+                handleLoginError(error)
+            } catch {
+                errorMessage = error.userFacingMessage
+                showingErrorAlert = true
+                NSLog("%@", "🔴 Passkey login failed with error: \(error)")
             }
             isLoading = false
         }

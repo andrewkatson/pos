@@ -133,6 +133,10 @@ struct Positive_Only_SocialTests_RealAPI {
         #expect(try await sentDeviceID {
             try await api.loginUser2FA(challengeToken: "c", totpCode: "1", recoveryCode: nil, ip: "127.0.0.1")
         } == installID)
+        #expect(try await sentDeviceID {
+            try await api.loginWithPasskey(
+                credential: PasskeyCredential(credentialID: Data([1]), response: [:]), rememberMe: "false")
+        } == installID)
     }
 
     @Test func testInstallIDIsCreatedOnceAndKept() throws {
@@ -416,5 +420,29 @@ struct Positive_Only_SocialTests_RealAPI {
         #expect(
             CapturingURLProtocol.lastRequestURL?.path
                 == "/user_index/posts/11111111-1111-1111-1111-111111111111/threads/22222222-2222-2222-2222-222222222222/comments/33333333-3333-3333-3333-333333333333/likes/0")
+    }
+
+    /// Passkeys (issue #694): every path the backend's urls.py serves.
+    @Test func testPasskeyPaths() async throws {
+        URLProtocol.registerClass(CapturingURLProtocol.self)
+        defer { URLProtocol.unregisterClass(CapturingURLProtocol.self) }
+        let api = RealAPI()
+        let credential = PasskeyCredential(credentialID: Data([1]), response: [:])
+        let calls: [(String, () async throws -> Data)] = [
+            ("login/passkey/options/", { try await api.getPasskeyLoginOptions() }),
+            ("login/passkey/", { try await api.loginWithPasskey(credential: credential, rememberMe: "true") }),
+            ("passkeys/", { try await api.getPasskeys(sessionManagementToken: "token") }),
+            ("passkeys/google-nonce/", { try await api.getPasskeyGoogleNonce(sessionManagementToken: "token") }),
+            ("passkeys/register/options/", {
+                try await api.startAddingPasskey(sessionManagementToken: "token", password: "pw", idToken: nil, totpCode: nil, recoveryCode: nil)
+            }),
+            ("passkeys/register/", { try await api.finishAddingPasskey(sessionManagementToken: "token", credential: credential, name: "") }),
+            ("passkeys/abc/delete/", { try await api.deletePasskey(sessionManagementToken: "token", passkeyId: "abc") }),
+        ]
+        for (path, call) in calls {
+            CapturingURLProtocol.lastRequestURL = nil
+            _ = try await call()
+            #expect(CapturingURLProtocol.lastRequestURL?.absoluteString == GVOAppConstants.baseURL + path)
+        }
     }
 }

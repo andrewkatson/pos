@@ -529,6 +529,61 @@ describe('google sign-in (issue #10)', () => {
   })
 })
 
+describe('passkeys (issue #694)', () => {
+  const CREDENTIAL = { id: 'cred', rawId: 'cred', type: 'public-key', response: { clientDataJSON: 'x' } }
+
+  test('loginWithPasskey asks for the cookie and stores the session', async () => {
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { public_key: { challenge: 'c' } }))
+      .mockResolvedValueOnce(jsonResponse(200, { session_management_token: 'tok', user_id: 'u1' }))
+    const client = new ApiClient({ baseUrl: 'https://api.test', fetchFn })
+
+    await expect(client.getPasskeyLoginOptions()).resolves.toEqual({ challenge: 'c' })
+    await client.loginWithPasskey({ credential: CREDENTIAL, remember_me: true })
+
+    expect(fetchFn.mock.calls[0][0]).toBe('https://api.test/login/passkey/options/')
+    const [url, init] = fetchFn.mock.calls[1]
+    expect(url).toBe('https://api.test/login/passkey/')
+    expect((init as RequestInit).credentials).toBe('include')
+    expect(JSON.parse((init as RequestInit).body as string)).toEqual({
+      credential: CREDENTIAL,
+      remember_me: true,
+      remember_me_cookie: true,
+    })
+    expect(client.getToken()).toBe('tok')
+  })
+
+  test('managing passkeys uses the session', async () => {
+    const passkey = { passkey_id: 'p1', name: 'Phone', creation_time: 't', last_used_time: null }
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(200, { passkeys: [], has_password: true, totp_enabled: false }))
+      .mockResolvedValueOnce(jsonResponse(200, { nonce: 'n' }))
+      .mockResolvedValueOnce(jsonResponse(200, { public_key: { challenge: 'c' } }))
+      .mockResolvedValueOnce(jsonResponse(201, { passkey }))
+      .mockResolvedValueOnce(jsonResponse(200, { message: 'ok' }))
+    const client = new ApiClient({ baseUrl: 'https://api.test', token: 'tok', fetchFn })
+
+    await client.getPasskeys()
+    await expect(client.getPasskeyGoogleNonce()).resolves.toBe('n')
+    await expect(client.startAddingPasskey({ password: 'pw' })).resolves.toEqual({ challenge: 'c' })
+    await expect(client.finishAddingPasskey({ credential: CREDENTIAL, name: 'Phone' })).resolves.toEqual(passkey)
+    await client.deletePasskey('p1')
+
+    expect(fetchFn.mock.calls.map(([url]) => url)).toEqual([
+      'https://api.test/passkeys/',
+      'https://api.test/passkeys/google-nonce/',
+      'https://api.test/passkeys/register/options/',
+      'https://api.test/passkeys/register/',
+      'https://api.test/passkeys/p1/delete/',
+    ])
+    for (const [, init] of fetchFn.mock.calls) {
+      expect((init as RequestInit).headers).toMatchObject({ Authorization: 'Bearer tok' })
+    }
+  })
+})
+
 describe('like listings (#478)', () => {
   test('getPostLikers gets /posts/<id>/likes/<batch>/ with the bearer token', async () => {
     const fetchFn = vi.fn().mockResolvedValue(jsonResponse(200, []))

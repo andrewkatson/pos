@@ -59,6 +59,8 @@ struct MockUser {
     // mapped freeform) and the freeform terms the user typed.
     var interestCategories: [String] = []
     var freeformInterests: [String] = []
+    // Passkeys (issue #694), by the device's credential id.
+    var passkeys: [(credentialId: String, passkey: Passkey)] = []
     // Google's `sub` claim once this account is linked to a Google identity
     // (issue #10); nil for password-only accounts.
     var googleSub: String? = nil
@@ -150,7 +152,7 @@ fileprivate struct MockPost {
     var replacementImageURL: String?
     /// Hashtags parsed from the caption (issue #379), normalized and sorted.
     var tags: [String] = []
-    let createdDate = Date()
+    var createdDate = Date()
     /// When the author last edited the caption (issue #462); nil if never.
     var editedDate: Date? = nil
 }
@@ -221,7 +223,7 @@ fileprivate struct MockComment {
     var reports: [(username: String, reason: String)] = []
     var isHidden: Bool = false
     var hiddenReason: String = GVOAppConstants.emptyString
-    let createdDate = Date()
+    var createdDate = Date()
     var updatedDate = Date()
     /// When the author last edited the comment (issue #462); nil if never.
     var editedDate: Date? = nil
@@ -238,6 +240,54 @@ fileprivate struct MockAppeal {
     let createdDate = Date()
 }
 
+
+// MARK: - Seeding
+
+/// What a UI test wants in the stub before the app opens (issue #687), so it
+/// only has to drive the one account whose behaviour it is checking instead of
+/// signing in as everyone else to create their posts and comments.
+///
+/// The Android instrumented tests do the same by calling the stub directly
+/// (`makePostViaApi`). An iOS UI test runs in another process, so it describes
+/// the content here and passes it as JSON in the `seed-content` launch
+/// environment variable. This file is compiled into the UI test target too, so
+/// both sides share this type.
+///
+/// The accounts themselves come from `seed-usernames`, and every name used here
+/// has to be one of them.
+struct StubSeed: Codable {
+    static let environmentKey = "seed-content"
+
+    struct Comment: Codable {
+        var author: String
+        var text: String
+    }
+
+    /// A text-only post, so that showing it never waits on an image download.
+    struct Post: Codable {
+        var author: String
+        var caption: String
+        /// Each thread is its root comment followed by the replies to it.
+        var threads: [[Comment]] = []
+    }
+
+    struct Follow: Codable {
+        var follower: String
+        var followed: String
+    }
+
+    /// Whether the seeded accounts already accepted the current policies. When
+    /// false, each one's first sign-in brings up the re-accept alert (#620).
+    var policiesAccepted = true
+    /// Oldest first.
+    var posts: [Post] = []
+    var follows: [Follow] = []
+}
+
+struct UnknownSeedUserError: Error, LocalizedError {
+    let username: String
+    var errorDescription: String? { "The seed names '\(username)', which is not a seeded account." }
+}
 
 // MARK: - Stateful API Implementation
 final class StatefulStubbedAPI: Networking {
@@ -279,6 +329,7 @@ final class StatefulStubbedAPI: Networking {
 
     init() {
         seedUsersFromEnvironment()
+        seedContentFromEnvironment()
     }
 
     /// Seeds verified accounts listed in the `seed-usernames` launch
@@ -318,6 +369,69 @@ final class StatefulStubbedAPI: Networking {
             user.emailVerified = true
             users.append(user)
             seededUsernames.insert(username)
+        }
+    }
+
+    /// Applies the `StubSeed` in the launch environment, if there is one.
+    private func seedContentFromEnvironment() {
+        guard isUITesting(),
+              let json = ProcessInfo.processInfo.environment[StubSeed.environmentKey] else { return }
+        do {
+            try seed(JSONDecoder().decode(StubSeed.self, from: Data(json.utf8)))
+        } catch {
+            NSLog("%@", "[seed] '\(StubSeed.environmentKey)' could not be applied: \(error.localizedDescription)")
+        }
+    }
+
+    /// Adds `seed` to the in-memory database. Its accounts must already exist.
+    func seed(_ seed: StubSeed) throws {
+        func account(_ username: String) throws -> MockUser {
+            guard let user = findUser(byUsername: username) else { throw UnknownSeedUserError(username: username) }
+            return user
+        }
+
+        if seed.policiesAccepted {
+            for index in users.indices {
+                users[index].policiesAcceptedVersion = GVOAppConstants.policyVersion
+            }
+        }
+
+        for follow in seed.follows {
+            userFollows.append(MockUserFollow(
+                userFromId: try account(follow.follower).id, userToId: try account(follow.followed).id))
+        }
+
+        // A second apart and all in the past: clients order posts and comments
+        // by a creation time that only has whole seconds, so rows made in the
+        // same instant would have no defined order.
+        let rowCount = seed.posts.reduce(0) { $0 + 1 + $1.threads.joined().count }
+        var created = Date().addingTimeInterval(-Double(rowCount + 1))
+        func nextDate() -> Date {
+            created.addTimeInterval(1)
+            return created
+        }
+
+        for seededPost in seed.posts {
+            var post = MockPost(authorId: try account(seededPost.author).id, imageURL: nil, caption: seededPost.caption)
+            post.tags = Self.extractTags(from: seededPost.caption)
+            post.createdDate = nextDate()
+            classify(&post)
+            posts.append(post)
+
+            for seededThread in seededPost.threads {
+                var thread = MockCommentThread(postId: post.postIdentifier)
+                for seededComment in seededThread {
+                    var comment = MockComment(
+                        threadId: thread.commentThreadIdentifier,
+                        authorUsername: try account(seededComment.author).username,
+                        body: seededComment.text)
+                    comment.createdDate = nextDate()
+                    comment.updatedDate = comment.createdDate
+                    thread.comments.append(comment)
+                    comments.append(comment)
+                }
+                commentThreads.append(thread)
+            }
         }
     }
 
@@ -842,6 +956,7 @@ final class StatefulStubbedAPI: Networking {
         let sub: String?
         let email: String?
         let email_verified: Bool?
+        let nonce: String?
     }
 
     static func decodeIdTokenClaims(_ idToken: String) -> StubGoogleClaims? {
@@ -954,6 +1069,151 @@ final class StatefulStubbedAPI: Networking {
         }
     }
 
+    // MARK: - Passkeys (issue #694)
+
+    // The stub can't check signatures; it only tracks which credential ids
+    // belong to whom and that each challenge is used once. The value is who a
+    // challenge was issued to, nil for a sign-in.
+    private var passkeyChallenges: [String: UUID?] = [:]
+    private var passkeyGoogleNonces: [String: UUID] = [:]
+
+    private func issuePasskeyChallenge(for userId: UUID?) -> String {
+        let challenge = generateToken()
+        passkeyChallenges.updateValue(userId, forKey: challenge)
+        return challenge
+    }
+
+    /// A new password, or turning on two-factor, cancels any passkey still being
+    /// added, as on the backend.
+    private func cancelPasskeyChallenges(for userId: UUID) {
+        passkeyChallenges = passkeyChallenges.filter { $0.value != userId }
+        passkeyGoogleNonces = passkeyGoogleNonces.filter { $0.value != userId }
+    }
+
+    private func spendPasskeyChallenge(in credential: PasskeyCredential, for userId: UUID?) throws {
+        struct ClientData: Decodable { let challenge: String }
+        guard let data = credential.response["clientDataJSON"].flatMap(Base64URL.decode),
+              let challenge = try? JSONDecoder().decode(ClientData.self, from: data).challenge,
+              let issuedTo = passkeyChallenges[challenge], issuedTo == userId else {
+            throw APIError.serverError(statusCode: 400, serverMessage: GVOAppConstants.invalidPasskeyError)
+        }
+        passkeyChallenges.removeValue(forKey: challenge)
+    }
+
+    func getPasskeyLoginOptions() async throws -> Data {
+        await simulateNetwork()
+        return try createSerializedResponse(fields: PasskeyOptionsFields(
+            publicKey: PasskeyRequestOptions(challenge: issuePasskeyChallenge(for: nil), rpId: "smiling.social")))
+    }
+
+    func loginWithPasskey(credential: PasskeyCredential, rememberMe: String) async throws -> Data {
+        await simulateNetwork()
+        try spendPasskeyChallenge(in: credential, for: nil)
+        guard let userIndex = users.firstIndex(where: { $0.passkeys.contains { $0.credentialId == credential.id } }),
+              let passkeyIndex = users[userIndex].passkeys.firstIndex(where: { $0.credentialId == credential.id }) else {
+            throw APIError.serverError(statusCode: 400, serverMessage: GVOAppConstants.invalidPasskeyError)
+        }
+        let used = users[userIndex].passkeys[passkeyIndex].passkey
+        users[userIndex].passkeys[passkeyIndex].passkey = Passkey(
+            passkeyId: used.passkeyId, name: used.name, creationTime: used.creationTime,
+            lastUsedTime: ISO8601DateFormatter().string(from: Date()))
+        let user = users[userIndex]
+
+        let newSession = MockSession(managementToken: generateToken(), userId: user.id, ip: "127.0.0.1")
+        sessions.append(newSession)
+        var cookie: MockLoginCookie?
+        if Bool(rememberMe.lowercased()) ?? false {
+            let newCookie = MockLoginCookie(seriesIdentifier: UUID().uuidString, token: generateToken(), userId: user.id, loginIdentifier: newSession.loginIdentifier)
+            loginCookies.append(newCookie)
+            cookie = newCookie
+        }
+
+        struct Fields: Codable {
+            let session_management_token, username, user_id: String
+            let series_identifier, login_cookie_token: String?
+        }
+        return try createSerializedResponse(fields: Fields(
+            session_management_token: newSession.managementToken,
+            username: user.username,
+            user_id: user.id.uuidString,
+            series_identifier: cookie?.seriesIdentifier,
+            login_cookie_token: cookie?.token
+        ))
+    }
+
+    func getPasskeys(sessionManagementToken: String) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken) else { throw APIError.badServerResponse(statusCode: 401) }
+        return try createSerializedResponse(fields: PasskeyListFields(
+            passkeys: user.passkeys.map(\.passkey),
+            hasPassword: !user.passwordHash.hasPrefix("no-password-"),
+            totpEnabled: user.totpEnabled))
+    }
+
+    func getPasskeyGoogleNonce(sessionManagementToken: String) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken) else { throw APIError.badServerResponse(statusCode: 401) }
+        let nonce = generateToken()
+        passkeyGoogleNonces[nonce] = user.id
+        return try createSerializedResponse(fields: PasskeyGoogleNonceFields(nonce: nonce))
+    }
+
+    func startAddingPasskey(sessionManagementToken: String, password: String?, idToken: String?, totpCode: String?, recoveryCode: String?) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken),
+              let userIndex = users.firstIndex(where: { $0.id == user.id })
+        else { throw APIError.badServerResponse(statusCode: 401) }
+        var isOwner = password == user.passwordHash
+        if user.passwordHash.hasPrefix("no-password-") {
+            let claims = idToken.flatMap(Self.decodeIdTokenClaims)
+            let nonce = claims?.nonce ?? ""
+            isOwner = claims != nil && claims?.sub == user.googleSub && passkeyGoogleNonces[nonce] == user.id
+            if isOwner { passkeyGoogleNonces.removeValue(forKey: nonce) }
+        }
+        guard isOwner else {
+            throw APIError.serverError(statusCode: 400, serverMessage: GVOAppConstants.reauthenticationRequiredError)
+        }
+        if user.totpEnabled && totpCode != Self.stubTotpCode {
+            // Recovery codes are single-use: consume on success.
+            guard let recoveryCode, let codeIndex = user.recoveryCodes.firstIndex(of: recoveryCode) else {
+                throw APIError.serverError(statusCode: 400, serverMessage: "invalid_two_factor_code")
+            }
+            users[userIndex].recoveryCodes.remove(at: codeIndex)
+        }
+        return try createSerializedResponse(fields: PasskeyOptionsFields(publicKey: PasskeyCreationOptions(
+            challenge: issuePasskeyChallenge(for: user.id),
+            rp: .init(id: "smiling.social"),
+            user: .init(id: GoogleOAuth.base64URLEncode(Data(user.id.uuidString.utf8)), name: user.username))))
+    }
+
+    func finishAddingPasskey(sessionManagementToken: String, credential: PasskeyCredential, name: String) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken),
+              let userIndex = users.firstIndex(where: { $0.id == user.id })
+        else { throw APIError.badServerResponse(statusCode: 401) }
+        try spendPasskeyChallenge(in: credential, for: user.id)
+        guard !users.contains(where: { $0.passkeys.contains { $0.credentialId == credential.id } }) else {
+            throw APIError.serverError(statusCode: 400, serverMessage: GVOAppConstants.invalidPasskeyError)
+        }
+        let passkey = Passkey(
+            passkeyId: UUID().uuidString, name: name.isEmpty ? "Passkey" : name,
+            creationTime: ISO8601DateFormatter().string(from: Date()), lastUsedTime: nil)
+        users[userIndex].passkeys.append((credential.id, passkey))
+        return try createSerializedResponse(fields: AddPasskeyFields(passkey: passkey))
+    }
+
+    func deletePasskey(sessionManagementToken: String, passkeyId: String) async throws -> Data {
+        await simulateNetwork()
+        guard let user = findUser(bySessionToken: sessionManagementToken),
+              let userIndex = users.firstIndex(where: { $0.id == user.id })
+        else { throw APIError.badServerResponse(statusCode: 401) }
+        guard let index = user.passkeys.firstIndex(where: { $0.passkey.passkeyId == passkeyId }) else {
+            throw APIError.serverError(statusCode: 404, serverMessage: "No passkey with that identifier")
+        }
+        users[userIndex].passkeys.remove(at: index)
+        return try createEmptySuccessResponse()
+    }
+
     func setupTotp(sessionManagementToken: String) async throws -> Data {
         await simulateNetwork()
         guard let user = findUser(bySessionToken: sessionManagementToken),
@@ -994,6 +1254,7 @@ final class StatefulStubbedAPI: Networking {
             throw APIError.serverError(statusCode: 400, serverMessage: "Invalid two-factor code")
         }
         users[userIndex].totpEnabled = true
+        cancelPasskeyChallenges(for: user.id)
         users[userIndex].recoveryCodes = (0..<10).map { _ in String(generateToken().lowercased().prefix(10)) }
 
         struct Fields: Codable { let totp_enabled: Bool; let recovery_codes: [String] }
@@ -1095,6 +1356,8 @@ final class StatefulStubbedAPI: Networking {
         }
         users[userIndex].passwordHash = newPassword
         users[userIndex].resetToken = nil
+        users[userIndex].passkeys = []
+        cancelPasskeyChallenges(for: users[userIndex].id)
         return try createEmptySuccessResponse()
     }
 
@@ -1268,6 +1531,7 @@ final class StatefulStubbedAPI: Networking {
             throw APIError.serverError(statusCode: 400, serverMessage: "New password must be different from the current password")
         }
         users[userIndex].passwordHash = newPassword
+        cancelPasskeyChallenges(for: user.id)
         // Mirror the backend: a password change evicts every *other* session and
         // all remember-me cookies, keeping only the caller's current session so
         // they aren't logged out of the device they just used.

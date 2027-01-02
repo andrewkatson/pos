@@ -740,6 +740,12 @@ fun SettingsScreen(
 
             HorizontalDivider()
 
+            ListListItem(text = "Passkeys") {
+                navController.navigate(Screen.Passkeys.route)
+            }
+
+            HorizontalDivider()
+
             ListListItem(text = "Enable Two-Factor Authentication", textColor = Color.Blue) {
                 twoFactorConfirmCode = ""
                 twoFactorConfirmPassword = ""

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router'
 import { vi, beforeEach, afterEach } from 'vitest'
@@ -21,11 +21,21 @@ vi.mock('../api/client', async importOriginal => {
       login: vi.fn(),
       loginWithGoogle: vi.fn(),
       loginWithTwoFactor: vi.fn(),
+      getPasskeyLoginOptions: vi.fn(),
+      loginWithPasskey: vi.fn(),
       setToken: vi.fn(),
       isAuthenticated: vi.fn(() => false),
     },
   }
 })
+
+// jsdom has no passkeys, so the browser's side is stubbed.
+vi.mock('../auth/passkeys', async importOriginal => ({
+  ...(await importOriginal<typeof import('../auth/passkeys')>()),
+  isPasskeySupported: vi.fn(() => true),
+  getPasskey: vi.fn(),
+  waitForAutofillPasskey: vi.fn(),
+}))
 
 // The Google button is Google's own iframe, drawn by a script we never load in
 // tests. Stub the component down to a plain button that hands back a canned
@@ -62,7 +72,18 @@ vi.mock('../components/GoogleSignInButton', async () => {
 })
 
 import { apiClient } from '../api/client'
+import {
+  PasskeyCancelledError,
+  getPasskey,
+  isPasskeySupported,
+  waitForAutofillPasskey,
+} from '../auth/passkeys'
 const mockLogin = vi.mocked(apiClient.login)
+const mockPasskeyOptions = vi.mocked(apiClient.getPasskeyLoginOptions)
+const mockLoginWithPasskey = vi.mocked(apiClient.loginWithPasskey)
+const mockGetPasskey = vi.mocked(getPasskey)
+const mockAutofill = vi.mocked(waitForAutofillPasskey)
+const mockPasskeySupported = vi.mocked(isPasskeySupported)
 const mockLoginWithGoogle = vi.mocked(apiClient.loginWithGoogle)
 const mockLoginWithTwoFactor = vi.mocked(apiClient.loginWithTwoFactor)
 const mockIsAuthenticated = vi.mocked(apiClient.isAuthenticated)
@@ -90,6 +111,11 @@ beforeEach(() => {
   mockLogin.mockReset()
   mockLoginWithGoogle.mockReset()
   mockLoginWithTwoFactor.mockReset()
+  mockPasskeyOptions.mockReset().mockResolvedValue({ challenge: 'c' })
+  mockLoginWithPasskey.mockReset()
+  mockGetPasskey.mockReset()
+  mockAutofill.mockReset().mockResolvedValue(null)
+  mockPasskeySupported.mockReset().mockReturnValue(true)
   mockIsAuthenticated.mockReset()
   mockIsAuthenticated.mockReturnValue(false)
   localStorageMock = makeStorageMock()
@@ -706,4 +732,90 @@ test('closing the consent modal hands focus back to the Google button', async ()
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   // ...and returns it to where the user was.
   expect(googleButton).toHaveFocus()
+})
+
+const PASSKEY = { id: 'cred', rawId: 'cred', type: 'public-key', response: { clientDataJSON: 'x' } }
+const PASSKEY_SESSION = { session_management_token: 'tok', user_id: 'u1', username: 'ada' }
+
+test('signs in with a passkey, honouring Remember Me (issue #694)', async () => {
+  mockGetPasskey.mockResolvedValue(PASSKEY)
+  mockLoginWithPasskey.mockResolvedValue(PASSKEY_SESSION)
+  renderLoginPage()
+  await userEvent.click(screen.getByLabelText('Remember me'))
+  await userEvent.click(screen.getByRole('button', { name: 'Sign in with a passkey' }))
+  expect(await screen.findByText('Home')).toBeInTheDocument()
+  expect(mockGetPasskey).toHaveBeenCalledWith({ challenge: 'c' })
+  expect(mockLoginWithPasskey).toHaveBeenCalledWith({ credential: PASSKEY, remember_me: true })
+})
+
+test.each([
+  ['cancelled', new PasskeyCancelledError()],
+  ['refused', new Error('invalid_passkey')],
+])('the passkey button keeps the focus when sign-in is %s', async (_, error) => {
+  let fail: (error: Error) => void = () => {}
+  mockGetPasskey.mockReturnValue(new Promise((_, reject) => { fail = reject }))
+  renderLoginPage()
+  const button = screen.getByRole('button', { name: 'Sign in with a passkey' })
+  await userEvent.click(button)
+  await waitFor(() => expect(mockGetPasskey).toHaveBeenCalledOnce())
+  expect(button).toHaveAttribute('aria-disabled', 'true')
+  await userEvent.click(button)
+  expect(mockPasskeyOptions).toHaveBeenCalledOnce()
+
+  fail(error)
+  await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'false'))
+  expect(button).toBeInTheDocument()
+  expect(button).toHaveFocus()
+})
+
+test('closing the passkey prompt is not an error', async () => {
+  mockGetPasskey.mockRejectedValue(new PasskeyCancelledError())
+  renderLoginPage()
+  await userEvent.click(screen.getByRole('button', { name: 'Sign in with a passkey' }))
+  expect(await screen.findByRole('button', { name: 'Sign in with a passkey' })).toBeInTheDocument()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(mockLoginWithPasskey).not.toHaveBeenCalled()
+})
+
+test.each([
+  ['invalid_passkey', /That passkey didn't work/],
+  ['account_banned', /suspended/],
+  ['email_not_verified', /verify your email/],
+])('a refused passkey explains itself: %s', async (code, copy) => {
+  mockGetPasskey.mockResolvedValue(PASSKEY)
+  mockLoginWithPasskey.mockRejectedValue(new Error(code))
+  renderLoginPage()
+  await userEvent.click(screen.getByRole('button', { name: 'Sign in with a passkey' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(copy)
+})
+
+test('a passkey picked from autofill signs in with the current Remember Me', async () => {
+  let pick: (credential: typeof PASSKEY) => void = () => {}
+  mockAutofill.mockImplementation(() => new Promise(resolve => (pick = resolve)))
+  mockLoginWithPasskey.mockResolvedValue(PASSKEY_SESSION)
+  renderLoginPage()
+  expect(screen.getByLabelText('Username or Email')).toHaveAttribute('autocomplete', 'username webauthn')
+  await userEvent.click(screen.getByLabelText('Remember me'))
+  pick(PASSKEY)
+  expect(await screen.findByText('Home')).toBeInTheDocument()
+  expect(mockLoginWithPasskey).toHaveBeenCalledWith({ credential: PASSKEY, remember_me: true })
+})
+
+test('autofill makes way for the button and comes back afterwards', async () => {
+  mockAutofill.mockImplementation(() => new Promise(() => {}))
+  mockGetPasskey.mockImplementation(async () => {
+    expect(mockAutofill.mock.calls[0][1].aborted).toBe(true)
+    throw new PasskeyCancelledError()
+  })
+  renderLoginPage()
+  await userEvent.click(screen.getByRole('button', { name: 'Sign in with a passkey' }))
+  await vi.waitFor(() => expect(mockAutofill).toHaveBeenCalledTimes(2))
+  expect(mockGetPasskey).toHaveBeenCalled()
+  expect(mockAutofill.mock.calls[1][1].aborted).toBe(false)
+})
+
+test('no passkey button where the browser has no passkeys', () => {
+  mockPasskeySupported.mockReturnValue(false)
+  renderLoginPage()
+  expect(screen.queryByRole('button', { name: 'Sign in with a passkey' })).not.toBeInTheDocument()
 })

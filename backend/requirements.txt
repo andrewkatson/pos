@@ -19,3 +19,4 @@ google-auth
 requests
 httpx
 h2
+webauthn

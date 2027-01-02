@@ -60,8 +60,12 @@ interface GoogleSignInProviding {
     /** False when this build has no web OAuth client ID; the button is then hidden. */
     val isConfigured: Boolean
 
-    /** Run the account picker and return the ID token Google issues. */
-    suspend fun signIn(context: Context): String
+    /**
+     * Run the account picker and return the ID token Google issues. [nonce], if
+     * given, is a value from the backend for Google to sign into the token,
+     * which shows that it was issued for this request.
+     */
+    suspend fun signIn(context: Context, nonce: String? = null): String
 }
 
 /**
@@ -86,7 +90,10 @@ class GoogleSignInProvider(
     override val isConfigured: Boolean
         get() = webClientId.isNotBlank()
 
-    override suspend fun signIn(context: Context): String {
+    internal fun signInOption(nonce: String?): GetSignInWithGoogleOption =
+        GetSignInWithGoogleOption.Builder(webClientId).apply { nonce?.let(::setNonce) }.build()
+
+    override suspend fun signIn(context: Context, nonce: String?): String {
         if (!isConfigured) throw GoogleSignInFailure.NotConfigured
 
         // Resolved up front so "nothing to show the picker over" is a reported
@@ -101,7 +108,7 @@ class GoogleSignInProvider(
         // whichever account signed in last, which is wrong for a button the
         // user pressed to choose an account.
         val request = GetCredentialRequest.Builder()
-            .addCredentialOption(GetSignInWithGoogleOption.Builder(webClientId).build())
+            .addCredentialOption(signInOption(nonce))
             .build()
 
         val response = try {
@@ -140,10 +147,11 @@ class StubbedGoogleSignIn(
 
     override val isConfigured: Boolean = true
 
-    override suspend fun signIn(context: Context): String {
+    override suspend fun signIn(context: Context, nonce: String?): String {
         val encoder = java.util.Base64.getUrlEncoder().withoutPadding()
         val header = encoder.encodeToString("""{"alg":"none"}""".toByteArray())
-        val claims = """{"sub":"$sub","email":"$email","email_verified":true}"""
+        val nonceClaim = nonce?.let { ""","nonce":"$it"""" }.orEmpty()
+        val claims = """{"sub":"$sub","email":"$email","email_verified":true$nonceClaim}"""
         return "$header.${encoder.encodeToString(claims.toByteArray())}.stubsignature"
     }
 }

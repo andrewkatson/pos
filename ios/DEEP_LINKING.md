@@ -10,7 +10,8 @@ association just means links keep opening the browser.
 
 - `Positive Only Social.entitlements` carries
   `com.apple.developer.associated-domains` = `applinks:smiling.social` and
-  `applinks:www.smiling.social`.
+  `applinks:www.smiling.social`. (`webcredentials:smiling.social` next to them is
+  for passkeys, see `docs/authentication.md`.)
 - `VibesHelpers/ShareURL.swift` — `ShareURL.parse(_:)` turns an incoming URL
   into a `SharedLink`: `.post(SharedPostLink)` (post id plus the optional
   `#comment-<id>` fragment) or `.profile(username:)`, or nil when the URL is not

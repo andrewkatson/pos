@@ -65,7 +65,15 @@ import Foundation
         usernameTakenError: "That username is already taken.",
         usernameChangeTooSoonError: "You've changed your username recently. Please try again later.",
         emailInUseError: "Another account already uses that email address.",
-        reauthenticationRequiredError: "That didn't confirm it's you. Please check your password and try again.",
+        reauthenticationRequiredError: "That didn't confirm it's you. Please check your password or Google account and try again.",
+    ]
+    // Error codes from the passkey endpoints (issue #694), mapped the same way.
+    static let invalidPasskeyError = "invalid_passkey"
+    static let passkeyMessages: [String: String] = [
+        invalidPasskeyError: "That passkey didn't work. Please try again or use another way to sign in.",
+        "passkey_limit_reached": "You have the most passkeys an account can have. Remove one to add another.",
+        "invalid_two_factor_code": "That two-factor code didn't work. Please try a new one.",
+        googleSignInUnavailableError: "Google sign-in isn't available right now. Please try again later.",
     ]
     // Returned by login/2fa/ when the challenge is expired, used, or invalid.
     // A stable code (like the two above) rather than prose, so the login screen
@@ -159,6 +167,9 @@ import Foundation
     static let queryKeyAfter = "after"
     // POST login/google/ — exchange a Google ID token for a session (issue #10).
     static let pathSegmentGoogle = "google"
+    static let pathSegmentPasskey = "passkey"
+    static let pathSegmentPasskeys = "passkeys"
+    static let pathSegmentGoogleNonce = "google-nonce"
     static let pathSegmentFollowers = "followers"
     static let pathSegmentFollowing = "following"
     static let pathSegmentLike = "like"
@@ -299,7 +310,7 @@ import Foundation
     /// together with POLICY_VERSION in backend/user_system/constants.py and the
     /// website and Android copies.
     static let policyVersion = "2027-01-01"
-    static let privacyPolicyText = "We collect your username, email address, and password for authentication; your password is stored as a salted hash, never in plain text. We do not store your date of birth itself, only whether you are an adult and whether your identity has been verified, derived from it at signup. We store your posts, comments, and related metadata such as like counts and reports. We also track follower/following relationships and blocked users to maintain the social environment. We also store the IP address, browser or app details, and sign-in and last-active times of your login sessions, and the IP address, browser or app details, and a random app install ID of your known devices, so we can show you where you're signed in and alert you to logins from a new device. To enforce our content guidelines, the content you submit (post captions and images, comments, and your username, bio, a mood you write yourself, profile photo, and interests) is sent to third-party AI providers for automated moderation and topic categorization: Google (Gemma), OpenAI (ChatGPT), Anthropic (Claude), and Mistral AI (Mistral), reached through the OpenRouter gateway. Your email address, password, date of birth, and IP address are not attached to these requests, but the content is sent as written, so any personal information you include in it is sent too. If you sign up with Google, the username we generate from the part of your email address before the @ is checked the same way."
+    static let privacyPolicyText = "We collect your username, email address, and password for authentication; your password is stored as a salted hash, never in plain text. If you add a passkey, we store its public key and identifier, the name you give it, the ways your device can connect to use it, and when it was added and last used; its private key stays with your device or password manager, and we never receive your fingerprint, face scan, or PIN. We do not store your date of birth itself, only whether you are an adult and whether your identity has been verified, derived from it at signup. We store your posts, comments, and related metadata such as like counts and reports. We also track follower/following relationships and blocked users to maintain the social environment. We also store the IP address, browser or app details, and sign-in and last-active times of your login sessions, and the IP address, browser or app details, and a random app install ID of your known devices, so we can show you where you're signed in and alert you to logins from a new device. To enforce our content guidelines, the content you submit (post captions and images, comments, and your username, bio, a mood you write yourself, profile photo, and interests) is sent to third-party AI providers for automated moderation and topic categorization: Google (Gemma), OpenAI (ChatGPT), Anthropic (Claude), and Mistral AI (Mistral), reached through the OpenRouter gateway. Your email address, password, date of birth, and IP address are not attached to these requests, but the content is sent as written, so any personal information you include in it is sent too. If you sign up with Google, the username we generate from the part of your email address before the @ is checked the same way."
     static let appIconName = "gvoiconnotransparency"
 }
 

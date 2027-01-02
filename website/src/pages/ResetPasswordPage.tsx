@@ -180,6 +180,11 @@ function ResetPasswordPage() {
             </p>
           )}
 
+          <p className="auth-instructions">
+            For your security, this signs you out everywhere and removes any passkeys on your
+            account. You can add them again in Settings.
+          </p>
+
           {isLoading ? (
             <div className="auth-spinner" aria-label="Resetting password…">
               <span className="spinner" />

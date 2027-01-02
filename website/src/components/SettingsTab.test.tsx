@@ -24,7 +24,7 @@ vi.mock('../api/client', () => ({
   },
   ACCOUNT_CHANGE_MESSAGES: {
     username_taken: 'That username is already taken.',
-    reauthentication_required: "That didn't confirm it's you. Please check your password and try again.",
+    reauthentication_required: "That didn't confirm it's you. Please check your password or Google account and try again.",
   },
 }))
 

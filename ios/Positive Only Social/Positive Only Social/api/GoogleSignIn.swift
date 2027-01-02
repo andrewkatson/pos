@@ -133,12 +133,13 @@ enum GoogleOAuth {
     /// exchange. Google binds `nonce` into the ID token it issues, and
     /// `idToken(fromTokenResponse:expectedNonce:)` checks it comes back, so a
     /// token minted for some other request cannot be passed off as this one's.
-    static func authorizationRequest(clientID: String) -> GoogleAuthorizationRequest? {
+    /// The backend picks the nonce where it checks for it itself (issue #694).
+    static func authorizationRequest(clientID: String, nonce: String? = nil) -> GoogleAuthorizationRequest? {
         guard let reversed = reversedClientID(for: clientID) else { return nil }
         let redirectURI = reversed + ":/oauth2redirect"
         let verifier = makeCodeVerifier()
         let state = makeCodeVerifier()
-        let nonce = makeCodeVerifier()
+        let nonce = nonce ?? makeCodeVerifier()
 
         guard var components = URLComponents(string: authorizationEndpoint) else { return nil }
         components.queryItems = [
@@ -274,8 +275,14 @@ enum GoogleSignUpConsent {
 protocol GoogleSignInProviding {
     /// False when no client ID is configured, in which case the button is hidden.
     var isConfigured: Bool { get }
-    /// Run the flow and return a Google ID token to post to the backend.
-    func signIn() async throws -> String
+    /// Run the flow and return a Google ID token to post to the backend. `nonce`,
+    /// if given, is a value from the backend for Google to sign into the token,
+    /// which shows that it was issued for this request.
+    func signIn(nonce: String?) async throws -> String
+}
+
+extension GoogleSignInProviding {
+    func signIn() async throws -> String { try await signIn(nonce: nil) }
 }
 
 /// The real flow: Google's consent screen in an ASWebAuthenticationSession,
@@ -298,9 +305,9 @@ final class GoogleSignInProvider: NSObject, GoogleSignInProviding, ASWebAuthenti
         GoogleOAuth.reversedClientID(for: clientID.trimmingCharacters(in: .whitespaces)) != nil
     }
 
-    func signIn() async throws -> String {
+    func signIn(nonce: String?) async throws -> String {
         guard isConfigured else { throw GoogleSignInError.notConfigured }
-        guard let request = GoogleOAuth.authorizationRequest(clientID: clientID) else {
+        guard let request = GoogleOAuth.authorizationRequest(clientID: clientID, nonce: nonce) else {
             throw GoogleSignInError.invalidConfiguration
         }
 
@@ -385,9 +392,10 @@ final class StubbedGoogleSignIn: GoogleSignInProviding {
 
     var isConfigured: Bool { true }
 
-    func signIn() async throws -> String {
+    func signIn(nonce: String?) async throws -> String {
         let header = GoogleOAuth.base64URLEncode(Data(#"{"alg":"none"}"#.utf8))
-        let claims = #"{"sub":"stub-google-sub","email":"\#(email)","email_verified":true}"#
+        let nonceClaim = nonce.map { #","nonce":"\#($0)""# } ?? ""
+        let claims = #"{"sub":"stub-google-sub","email":"\#(email)","email_verified":true\#(nonceClaim)}"#
         let payload = GoogleOAuth.base64URLEncode(Data(claims.utf8))
         return "\(header).\(payload).stubsignature"
     }

@@ -272,6 +272,7 @@ jobs:
                   "Positive Only SocialUITests/Positive_Only_SocialUITests/testVerifyIdentity"
                   "Positive Only SocialUITests/Positive_Only_SocialUITests/testLikeAndUnlikeCommentOnPostAndThread"
                   "Positive Only SocialUITests/Positive_Only_SocialUITests/testReportPost"
+                  "Positive Only SocialUITests/Positive_Only_SocialUITests/testCommentAndReplyOnPost"
                   "Positive Only SocialUITests/Positive_Only_SocialUITests/testDeleteOwnPost"
                 )
                 # "Positive Only Social" (default) plan covers both unit and UI tests
@@ -293,6 +294,7 @@ jobs:
                   "Positive Only SocialUITests/Positive_Only_SocialUITests/testOpenPostDetailFromProfileGrid"
                   "Positive Only SocialUITests/Positive_Only_SocialUITests/testOpenPostDetailFromFollowingFeed"
                   "Positive Only SocialUITests/Positive_Only_SocialUITests/testEnableTwoFactorAuthentication"
+                  "Positive Only SocialUITests/Positive_Only_SocialUITests/testAddPasskeyAndSignInWithIt"
                 )
                 # "Positive Only Social" (default) plan covers both unit and UI tests
                 XCTESTRUN=$(find build/Build/Products -name "*.xctestrun" | grep -v "Unit Tests" | head -1)

@@ -202,6 +202,9 @@ the OS fetches from the website at install time, published by
   simply do not verify (links keep opening the browser, which still works
   because the web page is public).
 
+Both files also let the apps use the site's [passkeys](authentication.md#passkeys)
+(issue #694).
+
 Only `/post/*` and `/profile/*` are claimed. Every other route — login, tags,
 the privacy policy — belongs to the website, and claiming them would hijack
 links the app has no screen for. A shared **profile** link (issue #510) opens

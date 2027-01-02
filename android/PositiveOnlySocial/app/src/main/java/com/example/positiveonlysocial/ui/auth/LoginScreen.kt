@@ -1,8 +1,10 @@
 package com.example.positiveonlysocial.ui.auth
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.*
@@ -29,11 +31,15 @@ import com.example.positiveonlysocial.data.auth.AuthenticationManager
 import com.example.positiveonlysocial.data.auth.GoogleSignInFailure
 import com.example.positiveonlysocial.data.auth.GoogleSignInProvider
 import com.example.positiveonlysocial.data.auth.GoogleSignInProviding
+import com.example.positiveonlysocial.data.auth.PasskeyFailure
+import com.example.positiveonlysocial.data.auth.PasskeyProvider
+import com.example.positiveonlysocial.data.auth.PasskeyProviding
 import com.example.positiveonlysocial.data.auth.SessionPersistenceException
 import com.example.positiveonlysocial.data.constants.Constants
 import com.example.positiveonlysocial.data.model.GoogleLoginRequest
 import com.example.positiveonlysocial.data.model.LoginRequest
 import com.example.positiveonlysocial.data.model.LoginTwoFactorRequest
+import com.example.positiveonlysocial.data.model.PasskeyLoginRequest
 import com.example.positiveonlysocial.data.model.RememberMeTokens
 import com.example.positiveonlysocial.data.model.UserSession
 import com.example.positiveonlysocial.data.security.KeychainHelperProtocol
@@ -53,6 +59,8 @@ fun LoginScreen(
     // Google sign-in (issue #10). Injected so previews and instrumentation
     // runs never try to drive a real Credential Manager account picker.
     googleSignIn: GoogleSignInProviding = remember { GoogleSignInProvider() },
+    // Passkeys (issue #694), injected for the same reason.
+    passkeys: PasskeyProviding = remember { PasskeyProvider() },
 ) {
     PositiveOnlySocialTheme {
         var usernameOrEmail by remember { mutableStateOf("") }
@@ -218,6 +226,39 @@ fun LoginScreen(
             }
         }
 
+        /** Signs in with a passkey (issue #694). Network failures are left to the caller. */
+        suspend fun signInWithPasskey() {
+            val fallback = "Passkey sign-in failed. Please try again."
+            val options = api.getPasskeyLoginOptions()
+            val publicKey = options.body()?.publicKey
+            if (!options.isSuccessful || publicKey == null) {
+                errorMessage = ApiErrors.messageFor(options, fallback)
+                showingErrorAlert = true
+                return
+            }
+            val credential = passkeys.signIn(context, publicKey)
+            val response = api.loginWithPasskey(
+                PasskeyLoginRequest(credential, rememberMe.toString(), deviceId = DependencyProvider.installId())
+            )
+            val body = response.body()
+            if (response.isSuccessful) {
+                completeLogin(
+                    sessionToken = body?.sessionToken,
+                    username = body?.username,
+                    userId = body?.userId,
+                    seriesIdentifier = body?.seriesIdentifier,
+                    loginCookieToken = body?.loginCookieToken
+                )
+                return
+            }
+            errorMessage = when (val message = ApiErrors.messageFor(response, fallback)) {
+                Constants.ACCOUNT_BANNED -> Constants.ACCOUNT_SUSPENDED_MESSAGE
+                Constants.EMAIL_NOT_VERIFIED -> Constants.EMAIL_NOT_VERIFIED_MESSAGE
+                else -> message
+            }
+            showingErrorAlert = true
+        }
+
         // Reading the texts opens on top of this dialog, so the held token
         // survives it.
         pendingGoogleIdToken?.let { heldToken ->
@@ -262,6 +303,8 @@ fun LoginScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .dismissKeyboardOnTap()
+                // So every way to sign in stays reachable on a small phone.
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -499,9 +542,7 @@ fun LoginScreen(
                     Text("Forgot Password?")
                 }
 
-                // Hidden outright when this build has no web OAuth client ID,
-                // rather than shown as a button that could only ever fail.
-                if (googleSignIn.isConfigured) {
+                if (passkeys.isSupported || googleSignIn.isConfigured) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -515,7 +556,41 @@ fun LoginScreen(
                         )
                         HorizontalDivider(modifier = Modifier.weight(1f))
                     }
+                }
 
+                // Hidden where Android has no passkeys.
+                if (passkeys.isSupported) {
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                isLoading = true
+                                try {
+                                    signInWithPasskey()
+                                } catch (e: PasskeyFailure.Cancelled) {
+                                    // Closing the sheet is a choice, not a failure.
+                                } catch (e: PasskeyFailure) {
+                                    errorMessage = e.message
+                                    showingErrorAlert = true
+                                } catch (e: Exception) {
+                                    errorMessage = ApiErrors.messageFor(e, "Passkey sign-in failed. Please try again.")
+                                    showingErrorAlert = true
+                                } finally {
+                                    isLoading = false
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("PasskeySignInButton"),
+                        enabled = !isLoading
+                    ) {
+                        Text("Sign in with a passkey", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                // Hidden outright when this build has no web OAuth client ID,
+                // rather than shown as a button that could only ever fail.
+                if (googleSignIn.isConfigured) {
                     Button(
                         onClick = {
                             scope.launch {
@@ -547,7 +622,6 @@ fun LoginScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
         }
     }
 }
