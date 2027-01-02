@@ -40,7 +40,7 @@ fun WelcomeScreen(
     authManager: AuthenticationManager
 ) {
     var authState by remember { mutableStateOf(AuthState.Checking) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var autoLoginFailed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     val keychainService = "positive-only-social.Positive-Only-Social"
@@ -123,7 +123,7 @@ fun WelcomeScreen(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Auto-login failed", e)
-                errorMessage = e.message
+                autoLoginFailed = true
                 // Clear old data and show manual login
                 try {
                     keychainHelper.delete(keychainService, rememberMeAccount)
@@ -137,7 +137,7 @@ fun WelcomeScreen(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "LaunchedEffect error", e)
-            errorMessage = e.message
+            autoLoginFailed = true
             authState = AuthState.NeedsAuth
         }
     }
@@ -175,17 +175,9 @@ fun WelcomeScreen(
                             CircularProgressIndicator()
                             Spacer(modifier = Modifier.height(16.dp))
                             Text("Checking session...")
-                            if (errorMessage != null) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    "Debug: $errorMessage",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.Gray
-                                )
-                            }
                         }
                         AuthState.NeedsAuth -> {
-                            NeedsAuthContent(navController, errorMessage)
+                            NeedsAuthContent(navController, autoLoginFailed)
                         }
                         AuthState.Authenticated -> {
                             CircularProgressIndicator()
@@ -200,7 +192,7 @@ fun WelcomeScreen(
 }
 
 @Composable
-fun NeedsAuthContent(navController: NavController, debugMessage: String? = null) {
+fun NeedsAuthContent(navController: NavController, autoLoginFailed: Boolean = false) {
     Column(
         modifier = Modifier.padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -212,9 +204,9 @@ fun NeedsAuthContent(navController: NavController, debugMessage: String? = null)
             fontWeight = FontWeight.Bold
         )
 
-        if (debugMessage != null) {
+        if (autoLoginFailed) {
             Text(
-                "Debug: $debugMessage",
+                "Please log in again.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.Gray
             )
