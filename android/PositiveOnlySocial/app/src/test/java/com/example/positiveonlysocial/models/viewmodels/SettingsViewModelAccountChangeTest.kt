@@ -63,15 +63,13 @@ class SettingsViewModelAccountChangeTest {
     @Test
     fun `changeUsername success updates the stored session and current user`() = runTest {
         loadUser(CurrentUserResponse("testuser_one", "t@example.com", hasPassword = true))
+        whenever(authManager.updateSession(any())).thenReturn(true)
         whenever(api.changeUsername("token123", ChangeUsernameRequest("renamed_user"))).thenReturn(
             Response.success(ChangeUsernameResponse("renamed_user", "2099-01-01T00:00:00Z")))
 
         viewModel.changeUsername("renamed_user")
 
-        val renamed = session.copy(username = "renamed_user")
-        verify(keychainHelper).save(eq(renamed), any(), any())
-        // A rename keeps the privacy policy answer (#620).
-        verify(authManager).login(renamed, true)
+        verify(authManager).updateSession(session.copy(username = "renamed_user"))
         assertEquals("renamed_user", viewModel.currentUser.value?.username)
         assertEquals("2099-01-01T00:00:00Z", viewModel.currentUser.value?.nextUsernameChangeTime)
         assertTrue(viewModel.accountChangeDone.value)
@@ -88,7 +86,7 @@ class SettingsViewModelAccountChangeTest {
 
         assertEquals("That username is already taken.", viewModel.accountChangeError.value)
         assertFalse(viewModel.accountChangeDone.value)
-        verify(authManager, never()).login(any(), any())
+        verify(authManager, never()).updateSession(any())
     }
 
     @Test

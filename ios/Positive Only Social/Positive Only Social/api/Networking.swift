@@ -91,6 +91,15 @@ protocol Networking {
     /// can only ever reveal the requester's own address.
     func getCurrentUser(sessionManagementToken: String) async throws -> Data
 
+    /// Where the account is signed in, this device first (issue #699).
+    func getSignedInDevices(sessionManagementToken: String) async throws -> Data
+
+    /// Signs one other device out. The current one is refused: use `logoutUser`.
+    func signOutDevice(sessionManagementToken: String, deviceIdentifier: String) async throws -> Data
+
+    /// Signs out every device except this one.
+    func signOutOtherDevices(sessionManagementToken: String) async throws -> Data
+
     /// Records that the signed-in user accepted the privacy policy re-accept
     /// prompt (issue #620), and which version: the one this build bundles
     /// (`GVOAppConstants.policyVersion`). `getCurrentUser` reads it back.

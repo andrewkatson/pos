@@ -234,6 +234,20 @@ struct Positive_Only_SocialTests_RealAPI {
         #expect(CapturingURLProtocol.lastRequestURL?.path == "/user_index/devices/register")
     }
 
+    /// The signed-in devices routes (issue #699).
+    @Test func testSignedInDevicesPaths() async throws {
+        CapturingURLProtocol.lastRequestURL = nil
+        URLProtocol.registerClass(CapturingURLProtocol.self)
+        defer { URLProtocol.unregisterClass(CapturingURLProtocol.self) }
+
+        _ = try await RealAPI().getSignedInDevices(sessionManagementToken: "token")
+        #expect(CapturingURLProtocol.lastRequestURL?.path == "/user_index/me/devices")
+        _ = try await RealAPI().signOutDevice(sessionManagementToken: "token", deviceIdentifier: "abc")
+        #expect(CapturingURLProtocol.lastRequestURL?.path == "/user_index/me/devices/abc/sign-out")
+        _ = try await RealAPI().signOutOtherDevices(sessionManagementToken: "token")
+        #expect(CapturingURLProtocol.lastRequestURL?.path == "/user_index/me/devices/sign-out-others")
+    }
+
     /// GET/POST notifications/preferences/ back the Settings toggles (#342/#343).
     @Test func testNotificationPreferencesUsesPreferencesPath() async throws {
         CapturingURLProtocol.lastRequestURL = nil

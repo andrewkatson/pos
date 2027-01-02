@@ -153,7 +153,10 @@ best-effort and never blocks registration; `resend-verification-email/`
 Until the address is verified, the account is rejected with an
 `email_not_verified` error at every entry point: password login, remember-me
 login, and every authenticated endpoint (the session issued at registration
-is therefore unusable until verification). Accounts created before this
+is therefore unusable until verification). No client keeps that session, so
+verifying the address — or linking Google, which also settles it — discards it;
+otherwise it would show up as a [signed-in device](#signed-in-devices-issue-699)
+nobody is using. Accounts created before this
 feature existed are grandfathered in as verified by the migration.
 
 ## Two-factor authentication (TOTP)
@@ -298,10 +301,14 @@ from the last visit.
   `CORS_ALLOWED_ORIGINS`, or it gets a 403. Without the flag the cookie is
   ignored, so a script can't have the token returned in a response body.
 - **Clearing it:** scripts can't delete the cookie, so a successful `logout/`
-  revokes the `LoginCookie` and expires it. A new website login does the same to
+  revokes the `LoginCookie` and expires it, unless it belongs to another login
+  made in that browser since. A new website login does the same to
   whatever that browser remembered before. If the logout request fails (offline,
   say) the cookie stays behind, but it is no use without a live session token for
   the same account.
+- **Signing out elsewhere:** a refresh locks the user row, as does ending a login,
+  so one in flight can't bring back a device that was just
+  [signed out](#signed-in-devices-issue-699).
 - **Overlapping requests:** the token is only replaced if it is still the one that
   was checked, so a refresh can't bring back a login that was revoked meanwhile.
   The website also runs its refresh, sign-in and logout requests one at a time
@@ -321,7 +328,57 @@ This needs `CORS_ALLOW_CREDENTIALS` on (the default), and the CloudFront
 distribution in front of the API must forward the `Cookie` and `Origin` request
 headers and `Set-Cookie` responses.
 
-The session token itself is still in localStorage or sessionStorage.
+The session token itself is still in localStorage or sessionStorage. Next to it
+is `sign_in_id`, which marks the sign-in and stays the same when a refresh
+replaces the token. Each tab remembers the one it is using, so logging out or
+deleting the account clears a login another tab has refreshed, but not a newer
+sign-in made there. For the same reason, a tab doesn't refresh a newer sign-in
+that another tab made. If one appears while a page is loading, the page reloads to
+use it, rather than show that account's name while acting as the earlier one.
+
+## Signed-in devices (issue #699)
+
+Settings → Security → **Signed-In Devices** lists where the account is signed in
+and lets the user sign the other devices out. It is its own screen on every
+client: `/devices` on the website, `SignedInDevicesView` on iOS and
+`SignedInDevicesScreen` on Android.
+
+**What a row is.** One sign-in on one device. A remember-me refresh issues a new
+`Session` and leaves the old one valid, so a device that is opened every day owns
+many; they share the `login_identifier` the sign-in was given, and so do its
+`LoginCookie` and the push token registered under it
+(`backend/user_system/sessions.py`). Signing in again on the same device without
+logging out first makes a second row.
+
+**Endpoints** (all need a session):
+
+- `GET /me/devices/` returns `{"devices": [...]}`, the current device first and
+  then the most recently used. Each has a `device_identifier`, a `device_name`
+  ready to show ("Chrome on macOS", "Vibes for iOS"), the `ip`, `login_time` and
+  `last_active_time` (each null when not known), and `is_current`. Session tokens
+  are never returned.
+- `POST /me/devices/<device_identifier>/sign-out/` signs one device out. It
+  succeeds if that device is already signed out. The current device is refused
+  (400): that is what `logout/` is for, which also clears the browser's cookies.
+- `POST /me/devices/sign-out-others/` signs out every device but the current one.
+  The clients ask for confirmation first.
+
+**Signing out** deletes all of the login's sessions, its `LoginCookie` and its push
+token, so the device also stops getting notifications. Logging out does the same
+for the current device. The signed-out device finds out on its next request, a 401
+with `Invalid session token`: every client then drops its copy of the session and
+returns to the login or welcome screen, unless it has signed in again meanwhile. The
+website's public pages stay where they are, and so does `/delete-account`, which
+asks the visitor to sign in again itself. [Passkeys](#passkeys) are kept, like the
+password: each is removed in its own list.
+
+**Names and activity.** The name comes from the User-Agent, read the same way as
+for [new-device login emails](#new-device-login-emails). The time, IP address and
+User-Agent of a session's last use are written at most once every 15 minutes.
+
+**Older sessions.** Sessions from before this existed carry none of this. Each
+becomes a normal row, without a sign-in date, the next time it is used. Those not
+used since are shown together as **Earlier sign-ins**, which signs them all out.
 
 ## New-device login emails
 

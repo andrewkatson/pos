@@ -271,6 +271,20 @@ struct Positive_Only_SocialTests_Passkeys {
         }
     }
 
+    @Test func testSigningInIsADeviceOfItsOwn() async throws {
+        _ = try await signUp()
+        let sut = await makeSUT()
+        #expect(await sut.add(name: "", proof: .password(Self.password), code: "", isRecoveryCode: false))
+        let session = try await signInWithPasskey()
+
+        let devices = try await JSONDecoder().decode(
+            SignedInDevicesResponse.self,
+            from: api.getSignedInDevices(sessionManagementToken: session.session_management_token)).devices
+        // The one that signed up is still there.
+        #expect(devices.count == 2)
+        #expect(devices.filter(\.isCurrent).count == 1)
+    }
+
     @Test func testCodeFormats() {
         #expect(PasskeysViewModel.isCodeValid(" 123456 ", isRecoveryCode: false))
         #expect(!PasskeysViewModel.isCodeValid("12345", isRecoveryCode: false))

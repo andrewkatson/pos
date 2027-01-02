@@ -380,8 +380,9 @@ the dialog up (buttons disabled) until the local session is gone.
 bundles (the table above). Versions are `YYYY-MM-DD` dates and compare as
 strings. Version 2026-12-31 is the first whose prompts present the terms as well
 as the privacy policy, so every earlier member is asked once; 2027-01-01 adds
-what we store for [passkeys](authentication.md#passkeys). Someone who
-accepted a newer copy on a more up-to-date client isn't asked about an older
+what we store for [passkeys](authentication.md#passkeys), and 2027-01-02 what we
+store for the [signed-in devices list](authentication.md#signed-in-devices-issue-699).
+Someone who accepted a newer copy on a more up-to-date client isn't asked about an older
 build's. If the check fails (network error, stale session)
 the client asks, since that's the safe answer. While the check is in flight the
 prompt isn't shown, but nothing behind it is usable either: the website keeps

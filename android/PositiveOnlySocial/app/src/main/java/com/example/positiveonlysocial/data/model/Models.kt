@@ -189,6 +189,24 @@ data class DisableTotpResponse(
     @SerializedName("totp_enabled") val totpEnabled: Boolean
 )
 
+/**
+ * One place the account is signed in, from `GET /me/devices/` (issue #699).
+ * [deviceName] is ready to show, e.g. "Chrome on macOS"; [ip] and the times
+ * (ISO) are null when the backend doesn't know them.
+ */
+data class SignedInDevice(
+    @SerializedName("device_identifier") val deviceIdentifier: String,
+    @SerializedName("device_name") val deviceName: String,
+    @SerializedName("ip") val ip: String?,
+    @SerializedName("login_time") val loginTime: String?,
+    @SerializedName("last_active_time") val lastActiveTime: String?,
+    @SerializedName("is_current") val isCurrent: Boolean
+)
+
+data class SignedInDevicesResponse(
+    @SerializedName("devices") val devices: List<SignedInDevice>
+)
+
 /** The signed-in account's own contact details, from `GET /me/` (issue #197/#194). */
 data class CurrentUserResponse(
     @SerializedName("username") val username: String,

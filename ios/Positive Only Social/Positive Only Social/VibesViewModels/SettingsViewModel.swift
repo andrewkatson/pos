@@ -124,14 +124,14 @@ final class SettingsViewModel: ObservableObject {
     /// Coordinates the full logout process.
     func logout(authManager: AuthenticationManager) {
         Task {
+            // 1. Get the session token from Keychain
+            guard let userSession = try? keychainHelper.load(UserSession.self, from: keychainService, account: account) else {
+                // If no token, we can't call the backend, but we can still log out locally.
+                authManager.logout()
+                return
+            }
+
             do {
-                // 1. Get the session token from Keychain
-                guard let userSession = try keychainHelper.load(UserSession.self, from: keychainService, account: account) else {
-                    // If no token, we can't call the backend, but we can still log out locally.
-                    authManager.logout()
-                    return
-                }
-                
                 // 2. Call the backend to invalidate the session
                 _ = try await api.logoutUser(sessionManagementToken: userSession.sessionToken)
                 
@@ -143,7 +143,7 @@ final class SettingsViewModel: ObservableObject {
             }
             
             // 3. Trigger the local logout via the AuthenticationManager
-            authManager.logout()
+            authManager.logout(endingSession: userSession.sessionToken)
         }
     }
     
@@ -165,7 +165,7 @@ final class SettingsViewModel: ObservableObject {
                 NSLog("%@", "✅ Account deletion successful.")
                 
                 // 3. Log out locally by clearing all tokens and updating the auth state.
-                authManager.logout()
+                authManager.logout(endingSession: userSession.sessionToken)
                 
             } catch {
                 errorMessage = "Failed to delete account. Please try again."
@@ -239,9 +239,8 @@ final class SettingsViewModel: ObservableObject {
                                           username: fields.username,
                                           userId: userSession.userId,
                                           isIdentityVerified: userSession.isIdentityVerified)
-                try keychainHelper.save(renamed, for: keychainService, account: account)
-                // Same session, just renamed: keep the privacy policy answer (#620).
-                authManager.login(with: renamed, keepPrivacyPolicyAcceptance: true)
+                // If the session has ended meanwhile, there is nobody here to tell.
+                guard try authManager.updateSession(renamed) else { return }
                 var userInfo: [String: Any] = [:]
                 if let formerUsername = fields.formerUsername,
                    let heldUntil = Self.parseChangeTime(fields.formerUsernameHeldUntil) {
@@ -653,11 +652,8 @@ final class SettingsViewModel: ObservableObject {
                     isIdentityVerified: true
                 )
                 
-                // Save updated session to keychain and auth manager
-                try keychainHelper.save(newSession, for: keychainService, account: account)
-                // Same user, same session, mid-use: keep their privacy policy
-                // answer rather than asking again (#620).
-                authManager.login(with: newSession, keepPrivacyPolicyAcceptance: true)
+                // If the session has ended meanwhile, there is nobody here to tell.
+                guard try authManager.updateSession(newSession) else { return }
                 
                 verificationMessage = "Identity verified successfully!"
                 showingVerificationAlert = true

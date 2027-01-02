@@ -456,6 +456,42 @@ a.audience-badge {
   font-weight: 600;
 }
 
+/* Signed-In Devices (issue #699). */
+.device-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.device-list__item {
+  justify-content: space-between;
+  cursor: default;
+}
+
+.device-list__text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.device-list__details {
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+/* .btn grows to fill its row, which would squeeze the details. */
+.device-list__item .btn {
+  flex: none;
+}
+
+.device-list__current {
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 0.85rem;
+}
+
 /* A long username on a Top profiles row ellipsizes rather than pushing the
    follower total off the row (usernames run up to 150 characters). */
 .top-profile__name {

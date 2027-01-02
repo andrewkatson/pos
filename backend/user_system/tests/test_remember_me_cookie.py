@@ -240,10 +240,29 @@ class RememberMeCookieTests(PositiveOnlySocialTestCase):
         self._assert_cookie_cleared(response)
         self.assertFalse(LoginCookie.objects.filter(cookie_user=self.user).exists())
 
-    def test_logout_does_not_revoke_another_accounts_cookie(self):
+    def test_logout_clears_a_cookie_that_is_no_longer_any_use(self):
+        token = self._login().json()[Fields.session_management_token]
+        LoginCookie.objects.all().delete()
+
+        self._assert_cookie_cleared(self._logout(token))
+
+    def test_logout_leaves_another_accounts_cookie_alone(self):
         self._login()
         other = self.make_user_with_prefix('second')
 
-        self.assertEqual(self._logout(other[Fields.session_management_token]).status_code, 200)
+        response = self._logout(other[Fields.session_management_token])
 
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(REMEMBER_ME_COOKIE_NAME, response.cookies)
         self.assertTrue(LoginCookie.objects.filter(cookie_user=self.user).exists())
+
+    def test_logout_leaves_the_cookie_of_a_newer_login_alone(self):
+        """One tab logs out after another has signed in again (issue #699)."""
+        older = self._login().json()[Fields.session_management_token]
+        newer = self._login().json()[Fields.session_management_token]
+
+        response = self._logout(older)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(REMEMBER_ME_COOKIE_NAME, response.cookies)
+        self.assertEqual(self._refresh(newer).status_code, 200)

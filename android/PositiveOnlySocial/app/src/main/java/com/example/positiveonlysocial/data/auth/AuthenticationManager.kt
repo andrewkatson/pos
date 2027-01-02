@@ -114,6 +114,11 @@ class AuthenticationManager(
     // This ensures login() and logout() cannot run at the same time.
     private val mutex = Mutex()
 
+    // Set from clearing a session until the next login. Deleting the saved
+    // session can fail, and what is left of it must not count (issue #699).
+    @Volatile
+    private var sessionCleared = false
+
     // Property for testing
     var logoutCallCount = 0
         private set // Makes the 'setter' private
@@ -179,54 +184,96 @@ class AuthenticationManager(
      * keychain before is not a fallback — when the store is unopenable it can't
      * be read either, and no screen consults this object's copy.
      *
-     * @param keepPrivacyPolicyAcceptance Pass true only when updating the session
-     * of a user who is already signed in and using the app (identity
-     * verification rewrites it in place), so they aren't asked to accept the
-     * privacy policy again mid-session (#620), or when rotating the session of
-     * one the app opening already asked ([onAppOpened]). Every other login asks.
+     * @param keepPrivacyPolicyAcceptance Pass true only when rotating the session
+     * of a user the app opening already asked to accept the privacy policy
+     * ([onAppOpened], #620). Every other login asks. To change the details of the
+     * session in use, call [updateSession] instead.
      */
     suspend fun login(sessionData: UserSession, keepPrivacyPolicyAcceptance: Boolean = false) {
         // Use mutex.withLock to ensure atomic operation
-        mutex.withLock {
-            try {
-                // Save the entire session object to secure storage
-                keychainHelper.save(
-                    sessionData,
-                    service = keychainService,
-                    account = sessionAccount
-                )
-            } catch (e: CancellationException) {
-                // A cancelled login is not a failed one. Without this, the catch
-                // below would rewrite it as a SessionPersistenceException, which
-                // the login screen shows to the user as "we couldn't save your
-                // login" — a report of something that never happened. Not
-                // reachable while the only call in the try is a blocking write,
-                // but this is a suspend function, so anything suspending added
-                // in here later would make it so silently.
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to save session", e)
-                AudienceSaves.dropWaiting()
-                _session.value = null
-                _isLoggedIn.value = false
-                throw SessionPersistenceException(e)
-            }
+        mutex.withLock { saveLogin(sessionData, keepPrivacyPolicyAcceptance) }
+    }
 
-            // Signing in, or being signed in automatically when the app opens,
-            // checks the privacy policy acceptance (#620). This deliberately
-            // doesn't look at isLoggedIn: this manager is a process-wide
-            // singleton, so it can still read "logged in" when the app is
-            // reopened in a process that outlived its Activity.
-            if (!keepPrivacyPolicyAcceptance || !_isLoggedIn.value) {
-                startPrivacyPolicyCheck()
-            }
+    /**
+     * [login] for a remember-me refresh of [original] into [refreshed]. Returns
+     * false, changing nothing, if [original] has ended or been replaced since: a
+     * late answer must not undo the sign-out (issue #699).
+     */
+    suspend fun loginRefreshed(original: UserSession, refreshed: UserSession): Boolean = mutex.withLock {
+        if (sessionInUse()?.sessionToken != original.sessionToken) return@withLock false
+        // A rotation, not a new sign-in, for a session still held in a
+        // surviving process: onAppOpened already asked this opening, so don't
+        // ask twice. On a cold start nobody is logged in yet and this asks as
+        // usual (#620).
+        saveLogin(refreshed, keepPrivacyPolicyAcceptance = true)
+        true
+    }
 
-            if (_session.value?.sessionToken != sessionData.sessionToken) AudienceSaves.dropWaiting()
+    /**
+     * Until someone is logged in or out here, the session in use is the saved
+     * one: on a cold start, Welcome and push registration already send it.
+     */
+    private fun sessionInUse(): UserSession? = _session.value
+        ?: if (sessionCleared) null
+        else keychainHelper.load(UserSession::class.java, keychainService, sessionAccount)
 
-            // Publish the new session and state
-            _session.value = sessionData
-            _isLoggedIn.value = true
+    /** [login]'s work. Call with [mutex] held. */
+    private fun saveLogin(sessionData: UserSession, keepPrivacyPolicyAcceptance: Boolean) {
+        try {
+            // Save the entire session object to secure storage
+            keychainHelper.save(
+                sessionData,
+                service = keychainService,
+                account = sessionAccount
+            )
+        } catch (e: CancellationException) {
+            // A cancelled login is not a failed one. Without this, the catch
+            // below would rewrite it as a SessionPersistenceException, which
+            // the login screen shows to the user as "we couldn't save your
+            // login" — a report of something that never happened. Not
+            // reachable while the only call in the try is a blocking write,
+            // but anything suspending added in here later would make it so
+            // silently.
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to save session", e)
+            AudienceSaves.dropWaiting()
+            _session.value = null
+            _isLoggedIn.value = false
+            throw SessionPersistenceException(e)
         }
+
+        // Signing in, or being signed in automatically when the app opens,
+        // checks the privacy policy acceptance (#620). This deliberately
+        // doesn't look at isLoggedIn: this manager is a process-wide
+        // singleton, so it can still read "logged in" when the app is
+        // reopened in a process that outlived its Activity.
+        if (!keepPrivacyPolicyAcceptance || !_isLoggedIn.value) {
+            startPrivacyPolicyCheck()
+        }
+
+        if (_session.value?.sessionToken != sessionData.sessionToken) AudienceSaves.dropWaiting()
+
+        // Publish the new session and state
+        _session.value = sessionData
+        sessionCleared = false
+        _isLoggedIn.value = true
+        // One the UI hasn't reacted to yet was about the session before.
+        _forcedLogout.value = false
+    }
+
+    /**
+     * Replaces the details of the session in use after a request made with it
+     * changed them (a rename, identity verification). Returns false, changing
+     * nothing, if that session has ended or been replaced since: a late answer
+     * must not bring it back (issue #699). Keeps the privacy policy answer, so
+     * nobody is asked again mid-session (#620).
+     */
+    suspend fun updateSession(updated: UserSession): Boolean = mutex.withLock {
+        if (_session.value?.sessionToken != updated.sessionToken) return@withLock false
+        keychainHelper.save(updated, service = keychainService, account = sessionAccount)
+        _session.value = updated
+        true
     }
 
     // Whether an Activity has been created in this process yet.
@@ -249,7 +296,7 @@ class AuthenticationManager(
     fun onActivityCreated(restoringState: Boolean) {
         if (!restoringState) {
             onAppOpened()
-        } else if (!activityCreatedInThisProcess) {
+        } else if (!activityCreatedInThisProcess && !sessionCleared) {
             checkInitialState()
         }
         activityCreatedInThisProcess = true
@@ -384,33 +431,54 @@ class AuthenticationManager(
      * This function is 'suspend' as it performs secure disk I/O.
      */
     suspend fun logout() {
-        AudienceSaves.dropWaiting()
-
         // Drop the prompt before waiting on the lock: logging out is also how
         // the user declines the policy, and the dialog should close at once
         // rather than linger until the session is cleared.
+        dropPendingWork()
+
+        // Use mutex.withLock to ensure atomic operation
+        mutex.withLock { clearSession() }
+    }
+
+    /**
+     * Logs out of the session a finished request was made with. Does nothing if
+     * the user has signed in again since: an ended session clears itself while a
+     * logout is pending (issue #699), which must not then take the new one.
+     */
+    suspend fun logout(sessionToken: String) {
+        mutex.withLock {
+            val current = _session.value?.sessionToken
+            if (current != null && current != sessionToken) return
+            dropPendingWork()
+            clearSession()
+        }
+    }
+
+    private fun dropPendingWork() {
+        AudienceSaves.dropWaiting()
         privacyPolicyCheckGeneration += 1
         _isCheckingPrivacyPolicyAcceptance.value = false
         _needsPrivacyPolicyAcceptance.value = false
+    }
 
-        // Use mutex.withLock to ensure atomic operation
-        mutex.withLock {
-            logoutCallCount += 1
+    /** Call while holding [mutex]. */
+    private fun clearSession() {
+        logoutCallCount += 1
+        sessionCleared = true
 
-            try {
-                // Delete the session from secure storage
-                keychainHelper.delete(keychainService, sessionAccount)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to delete session", e)
-                // Even if delete fails, we log out from the app's state
-            }
-
-            // Clear the published properties
-            _session.value = null
-            _isLoggedIn.value = false
-            // Again, for a save that read the stored token before it was deleted.
-            AudienceSaves.dropWaiting()
+        try {
+            // Delete the session from secure storage
+            keychainHelper.delete(keychainService, sessionAccount)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to delete session", e)
+            // Even if delete fails, we log out from the app's state
         }
+
+        // Clear the published properties
+        _session.value = null
+        _isLoggedIn.value = false
+        // Again, for a save that read the stored token before it was deleted.
+        AudienceSaves.dropWaiting()
     }
 
     /**
@@ -418,16 +486,39 @@ class AuthenticationManager(
      * banned). Raises [forcedLogout] so the UI can navigate away.
      */
     suspend fun forceLogout() {
-        logout()
-        _forcedLogout.value = true
+        dropPendingWork()
+        mutex.withLock {
+            clearSession()
+            _forcedLogout.value = true
+        }
     }
 
     /**
-     * Call after the UI has reacted to [forcedLogout].
+     * The backend says [sessionToken] has ended, e.g. it was signed out from
+     * another device (issue #699). Ignored for a session that has since been
+     * replaced, so a late answer can't end the new one. Compared and cleared
+     * under one lock, since a login may be saving its session meanwhile.
      */
-    fun clearForcedLogout() {
-        _forcedLogout.value = false
+    suspend fun onSessionEnded(sessionToken: String) {
+        mutex.withLock {
+            val current = try {
+                sessionInUse()
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not read the saved session", e)
+                null
+            }
+            if (current?.sessionToken != sessionToken) return
+            dropPendingWork()
+            clearSession()
+            _forcedLogout.value = true
+        }
     }
+
+    /**
+     * Call when the UI reacts to [forcedLogout]. Returns false if there is
+     * nothing to react to any more, because the user has signed in since.
+     */
+    fun consumeForcedLogout(): Boolean = _forcedLogout.compareAndSet(expect = true, update = false)
 
     companion object {
         /**

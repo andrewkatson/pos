@@ -19,16 +19,18 @@ vi.mock('../api/client', async importOriginal => {
 
 vi.mock('../api/session', () => ({
   getStoredSessionToken: vi.fn(),
-  clearSession: vi.fn(),
+  clearSessionUnlessReplaced: vi.fn(),
+  getTabSignInId: vi.fn(),
+  restoreSession: vi.fn(),
 }))
 
 import { apiClient } from '../api/client'
-import { clearSession, getStoredSessionToken } from '../api/session'
+import { clearSessionUnlessReplaced, getStoredSessionToken, restoreSession } from '../api/session'
 
 const mockLogin = vi.mocked(apiClient.login)
 const mockLoginWithTwoFactor = vi.mocked(apiClient.loginWithTwoFactor)
 const mockDeleteAccount = vi.mocked(apiClient.deleteAccount)
-const mockClearSession = vi.mocked(clearSession)
+const mockClearSession = vi.mocked(clearSessionUnlessReplaced)
 const mockGetStoredSessionToken = vi.mocked(getStoredSessionToken)
 
 function renderPage() {
@@ -46,7 +48,7 @@ beforeEach(() => {
   mockLogin.mockReset()
   mockLoginWithTwoFactor.mockReset()
   mockDeleteAccount.mockReset().mockResolvedValue({ message: 'ok' })
-  mockClearSession.mockReset()
+  mockClearSession.mockReset().mockReturnValue(true)
   mockGetStoredSessionToken.mockReset().mockReturnValue(null)
 })
 
@@ -192,6 +194,32 @@ test('an expired session (401) sends the user back to sign in', async () => {
   expect(
     screen.queryByRole('button', { name: 'Delete my account and data' }),
   ).not.toBeInTheDocument()
+})
+
+test("deleting one account keeps another tab's newer sign-in", async () => {
+  mockGetStoredSessionToken.mockReturnValue('newer-token')
+  mockClearSession.mockReturnValue(false)
+  renderPage()
+  await userEvent.click(await screen.findByRole('checkbox'))
+  await userEvent.click(screen.getByRole('button', { name: 'Delete my account and data' }))
+
+  expect(await screen.findByText(/permanently deleted/i)).toBeInTheDocument()
+  expect(vi.mocked(restoreSession)).toHaveBeenCalled()
+})
+
+test("an expired session restarts with another tab's newer one", async () => {
+  const reload = vi.fn()
+  vi.stubGlobal('location', { reload })
+  mockGetStoredSessionToken.mockReturnValue('newer-token')
+  mockClearSession.mockReturnValue(false)
+  renderPage()
+  await userEvent.click(await screen.findByRole('checkbox'))
+  mockDeleteAccount.mockRejectedValueOnce({ status: 401, message: 'Invalid session token' })
+  await userEvent.click(screen.getByRole('button', { name: 'Delete my account and data' }))
+
+  expect(reload).toHaveBeenCalled()
+  expect(screen.queryByLabelText('Username or Email')).not.toBeInTheDocument()
+  vi.unstubAllGlobals()
 })
 
 test('Cancel returns to the landing page', async () => {

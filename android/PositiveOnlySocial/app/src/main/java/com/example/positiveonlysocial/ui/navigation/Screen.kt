@@ -40,6 +40,8 @@ sealed class Screen(val route: String) {
     object Settings : Screen("settings")
     object Appeals : Screen("appeals")
     object BlockedUsers : Screen("blocked_users")
+    // Where the account is signed in (issue #699).
+    object SignedInDevices : Screen("signed_in_devices")
     // The push notification toggles (issue #593).
     object NotificationSettings : Screen("notification_settings")
     // See, add and remove passkeys (issue #694).

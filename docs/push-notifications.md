@@ -112,6 +112,13 @@ bring the user back to look.
   `Unregistered` on APNs, `404` / `NOT_FOUND` / `UNREGISTERED` on FCM), the send
   path deletes that `DeviceToken` row so we neither leak rows nor keep paying to
   send to it.
+- **Signing out.** A token belongs to the login it was registered under. Logging
+  out, or [signing the device out](authentication.md#signed-in-devices-issue-699)
+  from another one, deletes it; the client registers again at the next sign-in,
+  and a device that was signed out can't register until then. Tokens from before
+  logins were identified could belong to any device, so the first sign-out
+  removes those as well. The clients register each time they are opened, which
+  brings back the ones still in use.
 
 ## Activity notifications (issue #444)
 

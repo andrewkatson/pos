@@ -59,6 +59,7 @@ import type {
   ProfileDetails,
   PublicProfileDetails,
   RegisterDeviceRequest,
+  SignedInDevicesResponse,
   RegisterRequest,
   RemoveProfilePhotoResponse,
   SetNotificationPreferenceResponse,
@@ -122,6 +123,13 @@ export const ACCOUNT_SUSPENDED_MESSAGE =
 
 /** Error code the backend returns when the account's email address is unverified. */
 export const EMAIL_NOT_VERIFIED = 'email_not_verified'
+
+/** The 401 error for a session that has ended: signed out from another device
+ * (issue #699), or evicted by a password change. */
+export const INVALID_SESSION_TOKEN = 'Invalid session token'
+
+/** Shown on the login page after that happens. */
+export const SIGNED_OUT_MESSAGE = 'You were signed out of this device. Please log in again.'
 
 /** Error code from login/2fa/ when the challenge is expired, used, or invalid.
  * A stable code rather than prose, so the client can branch on it safely. */
@@ -366,6 +374,7 @@ export class ApiClient implements PositiveOnlySocialAPI {
   private sessionGeneration = 0
   private onAccountBanned: (() => void) | null = null
   private onEmailNotVerified: (() => void) | null = null
+  private onSessionEnded: ((token: string) => void) | null = null
 
   constructor(options: ApiClientOptions = {}) {
     const envBaseUrl =
@@ -410,12 +419,22 @@ export class ApiClient implements PositiveOnlySocialAPI {
     this.onEmailNotVerified = handler
   }
 
+  /**
+   * Handler invoked with the session token when an authenticated request is
+   * rejected because that session has ended server-side (issue #699). Not
+   * invoked for a token this client has since replaced.
+   */
+  setOnSessionEnded(handler: ((token: string) => void) | null): void {
+    this.onSessionEnded = handler
+  }
+
   private async request<T>(
     method: 'GET' | 'POST',
     path: string,
     options: { body?: unknown; auth?: boolean; timeoutMs?: number; signal?: AbortSignal; cookies?: boolean } = {},
   ): Promise<T> {
     const headers: Record<string, string> = {}
+    const sentToken = this.token
     if (options.body !== undefined) {
       headers['Content-Type'] = 'application/json'
     }
@@ -478,6 +497,15 @@ export class ApiClient implements PositiveOnlySocialAPI {
       }
       if (options.auth && rawMessage === EMAIL_NOT_VERIFIED) {
         this.onEmailNotVerified?.()
+      }
+      if (
+        options.auth &&
+        sentToken !== null &&
+        sentToken === this.token &&
+        response.status === 401 &&
+        rawMessage === INVALID_SESSION_TOKEN
+      ) {
+        this.onSessionEnded?.(sentToken)
       }
       const message = sanitizeErrorMessage(rawMessage)
       throw new ApiError(response.status, message)
@@ -697,6 +725,20 @@ export class ApiClient implements PositiveOnlySocialAPI {
   /** The signed-in account's own username and registered email (Settings). */
   getCurrentUser(): Promise<CurrentUser> {
     return this.request<CurrentUser>('GET', '/me/', { auth: true })
+  }
+
+  getSignedInDevices(): Promise<SignedInDevicesResponse> {
+    return this.request<SignedInDevicesResponse>('GET', '/me/devices/', { auth: true })
+  }
+
+  signOutDevice(deviceIdentifier: string): Promise<MessageResponse> {
+    return this.request<MessageResponse>('POST', `/me/devices/${deviceIdentifier}/sign-out/`, {
+      auth: true,
+    })
+  }
+
+  signOutOtherDevices(): Promise<MessageResponse> {
+    return this.request<MessageResponse>('POST', '/me/devices/sign-out-others/', { auth: true })
   }
 
   /** Rename the signed-in account (issue #594). */

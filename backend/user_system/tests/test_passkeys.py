@@ -18,8 +18,8 @@ from .test_parent_case import PositiveOnlySocialTestCase
 from .. import passkeys
 from ..constants import (
     ACCOUNT_BANNED, BAN_TYPE_OUTRIGHT, DEFAULT_PASSKEY_NAME, EMAIL_NOT_VERIFIED, Fields,
-    GOOGLE_SIGN_IN_UNAVAILABLE, INVALID_PASSKEY, INVALID_TWO_FACTOR_CODE, MAX_PASSKEY_NAME_LENGTH,
-    PASSKEY_LIMIT_REACHED, REAUTHENTICATION_REQUIRED, REMEMBER_ME_COOKIE_NAME,
+    GOOGLE_SIGN_IN_UNAVAILABLE, INVALID_PASSKEY, INVALID_SESSION_TOKEN, INVALID_TWO_FACTOR_CODE,
+    MAX_PASSKEY_NAME_LENGTH, PASSKEY_LIMIT_REACHED, REAUTHENTICATION_REQUIRED, REMEMBER_ME_COOKIE_NAME,
 )
 from ..models import LoginCookie, Passkey, PasskeyChallenge, Session, UserBan
 from ..views import _issue_recovery_codes
@@ -387,6 +387,21 @@ class PasskeyLoginTests(PasskeyTestCase):
         self.assertEqual(response['Cache-Control'], 'no-store')
         self.assertTrue(Session.objects.filter(
             management_user=self.user, management_token=body[Fields.session_management_token]).exists())
+
+    def test_login_is_a_device_that_can_be_signed_out(self):
+        body = self._login(self._sign_in(), remember_me=true).json()
+        new_header = {'HTTP_AUTHORIZATION': f'Bearer {body[Fields.session_management_token]}'}
+
+        devices = self.client.get(reverse('get_signed_in_devices'), **self.header).json()[Fields.devices]
+        login = Session.objects.get(management_token=body[Fields.session_management_token]).login_identifier
+        self.assertIn(str(login), [device[Fields.device_identifier] for device in devices])
+        response = self._post('sign_out_device', kwargs={'device_identifier': login}, **self.header)
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self._assert_refused(self.client.get(reverse('get_passkeys'), **new_header), INVALID_SESSION_TOKEN, 401)
+        self.assertFalse(LoginCookie.objects.filter(cookie_user=self.user).exists())
+        # Like the password, the passkey stays until it is removed itself.
+        self.assertTrue(self.user.passkeys.exists())
 
     def test_two_factor_code_is_not_asked_for(self):
         self._enable_totp()

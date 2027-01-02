@@ -108,37 +108,21 @@ struct WelcomeView: View {
                     return
                 }
                 
-                // 2. Call the API to log in with the tokens
-                let responseData = try await api.loginUserWithRememberMe(
-                    sessionManagementToken: "", // Not needed for this call
-                    seriesIdentifier: tokens.seriesId,
-                    loginCookieToken: tokens.cookieToken,
-                    ip: "127.0.0.1"
-                )
-                
-                // 3. Decode the response to get the NEW tokens
-                let loginDetails = try JSONDecoder().decode(LoginResponseFields.self, from: responseData)
-
-                // 4. Restore session identity from in-memory state or keychain fallback
-                let existingSession = authManager.session
+                // 2. Refresh the saved session with them
+                let savedSession = authManager.session
                     ?? (try? keychainHelper.load(UserSession.self, from: keychainService, account: sessionAccount))
-                guard let existingSession = existingSession else {
-                    throw NSError(domain: "AutoLoginError", code: 0, userInfo: [NSLocalizedDescriptionKey: "No existing session found for remember-me refresh."])
-                }
-                guard !existingSession.userId.isEmpty else {
-                    throw NSError(domain: "AutoLoginError", code: 0, userInfo: [NSLocalizedDescriptionKey: "Stored session has no valid user ID. Please log in again."])
-                }
-                let userSession = UserSession(sessionToken: loginDetails.sessionManagementToken, username: existingSession.username, userId: existingSession.userId, isIdentityVerified: existingSession.isIdentityVerified)
+                let (userSession, newCookieToken) = try await AuthenticationManager.refresh(
+                    savedSession, seriesId: tokens.seriesId, cookieToken: tokens.cookieToken, api: api)
                 authManager.login(with: userSession)
                 
-                // 5. Update the "Remember Me" tokens in the Keychain with the refreshed cookie token
-                if let newCookieToken = loginDetails.loginCookieToken {
+                // 3. Update the "Remember Me" tokens in the Keychain with the refreshed cookie token
+                if let newCookieToken {
                     let newTokens = RememberMeTokens(seriesId: tokens.seriesId, cookieToken: newCookieToken)
                     try keychainHelper.save(newTokens, for: keychainService, account: rememberMeAccount)
                 }
                 
                 NSLog("%@", "✅ Remember Me login successful!")
-                // 6. Update state to trigger navigation
+                // 4. Update state to trigger navigation
                 authState = .authenticated
                 path.append("HomeView")
 

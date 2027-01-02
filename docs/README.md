@@ -43,7 +43,8 @@ changes.
   or email, membership numbers, account deletion, the terms of service, the
   terms and privacy-policy re-accept prompt, and the public support page.
 - [Authentication](authentication.md) — Google sign-in, email verification,
-  two-factor authentication, passkeys, and new-device login emails.
+  two-factor authentication, passkeys, the signed-in devices list, and new-device
+  login emails.
 - [Google sign-in setup](google-sign-in-setup.md) — wiring the OAuth client
   IDs for each surface.
 - [Push notifications](push-notifications.md) — device tokens, the

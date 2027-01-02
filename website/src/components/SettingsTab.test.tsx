@@ -55,6 +55,7 @@ function renderTab() {
         <Route path="/appeals" element={<div>Appeals page</div>} />
         <Route path="/blocked" element={<div>Blocked users page</div>} />
         <Route path="/notifications" element={<div>Notifications page</div>} />
+        <Route path="/devices" element={<div>Devices page</div>} />
         <Route path="/saved" element={<div>Saved posts page</div>} />
         <Route path="/follow-requests" element={<div>Follow requests page</div>} />
       </Routes>
@@ -299,6 +300,12 @@ test('the notification toggles live on their own page (#593)', async () => {
   renderTab()
   await userEvent.click(screen.getByRole('button', { name: 'Notifications' }))
   expect(await screen.findByText('Notifications page')).toBeInTheDocument()
+})
+
+test('opens the signed-in devices page (#699)', async () => {
+  renderTab()
+  await userEvent.click(screen.getByRole('button', { name: 'Signed-In Devices' }))
+  expect(await screen.findByText('Devices page')).toBeInTheDocument()
 })
 
 test('the private account toggle saves the new setting (#96)', async () => {

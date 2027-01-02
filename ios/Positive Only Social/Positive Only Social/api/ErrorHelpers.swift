@@ -17,6 +17,11 @@ extension Notification.Name {
     /// and returns to the welcome screen.
     static let emailNotVerified = Notification.Name("emailNotVerified")
 
+    /// Posted by the API layer when an authenticated request is rejected
+    /// because its session has ended server-side, e.g. signed out from another
+    /// device (issue #699). The `object` is the refused session token.
+    static let sessionEnded = Notification.Name("sessionEnded")
+
     /// Posted after a post is successfully deleted, with the deleted post's
     /// identifier as the notification `object`. The Home grid listens for this
     /// so it can drop the post from its cached list — otherwise the deleted

@@ -6,6 +6,7 @@ import { apiClient } from './api/client'
 import {
   getCurrentUsername,
   getStoredSessionToken,
+  restoreSession,
   updateStoredUsername,
 } from './api/session'
 import { refreshRememberMeSession } from './api/rememberMe'
@@ -16,11 +17,8 @@ import './index.css'
 // Restore the session token persisted at login so a page reload keeps the user
 // authenticated (the ApiClient otherwise only holds the token in memory). The
 // token lives in localStorage for "remember me" sessions and sessionStorage
-// otherwise; getStoredSessionToken checks both.
-const storedToken = getStoredSessionToken()
-if (storedToken) {
-  apiClient.setToken(storedToken)
-}
+// otherwise; restoreSession checks both.
+restoreSession()
 
 // A banned account has its sessions revoked server-side, and an unverified
 // email blocks every authenticated endpoint, so a restored session that hits
@@ -30,6 +28,7 @@ if (storedToken) {
 installAuthFailureHandlers({
   pathname: () => window.location.pathname,
   assign: url => window.location.assign(url),
+  reload: () => window.location.reload(),
 })
 
 // Refresh a remembered session, then (whether or not it rotated) refresh this
@@ -49,7 +48,8 @@ installAuthFailureHandlers({
 // The cached username is refreshed too: another device may have renamed the
 // account (issue #594), and "is this me?" checks compare against the cache.
 // The old name keeps resolving for a while, so a stale cache is not urgent.
-void refreshRememberMeSession().finally(() => {
+void refreshRememberMeSession().then(ready => {
+  if (!ready) return
   void registerForPush()
   // The token /me/ is actually sent with: the client's, which can differ from
   // storage once another tab has signed in as someone else.

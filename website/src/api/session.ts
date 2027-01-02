@@ -16,7 +16,13 @@ import { resetPrivacyPolicyAcceptance } from '../auth/privacyPolicyConsent'
 
 // former_usernames: names this account gave up during the session (issue #594),
 // one "name<TAB>held-until epoch ms" per line. See useOwnUsernames.
-const SESSION_KEYS = ['session_token', 'user_id', 'username', 'former_usernames'] as const
+// sign_in_id: marks one sign-in. Refreshing a remembered login replaces the token
+// but not this, so the two can be told apart.
+const SESSION_KEYS = ['session_token', 'user_id', 'username', 'former_usernames', 'sign_in_id'] as const
+
+// The sign_in_id of the session this tab's ApiClient uses. The stored one can
+// belong to a newer sign-in from another tab.
+let tabSignInId: string | null = null
 
 function readSessionValue(key: string): string | null {
   return localStorage.getItem(key) ?? sessionStorage.getItem(key)
@@ -36,6 +42,8 @@ export function persistSession(
   const other = rememberMe ? sessionStorage : localStorage
   store.setItem('session_token', session.session_management_token)
   store.setItem('user_id', session.user_id)
+  tabSignInId = crypto.getRandomValues(new Uint32Array(4)).join('-')
+  store.setItem('sign_in_id', tabSignInId)
   // A fresh sign-in starts with no names given up.
   store.removeItem('former_usernames')
   if (session.username) {
@@ -52,6 +60,25 @@ export function persistSession(
 
 export function getStoredSessionToken(): string | null {
   return readSessionValue('session_token')
+}
+
+export function getStoredSignInId(): string | null {
+  return readSessionValue('sign_in_id')
+}
+
+/** The stored one differs once another tab has signed in again. */
+export function getTabSignInId(): string | null {
+  return tabSignInId
+}
+
+/** Makes this tab use the stored session, if there is one. */
+export function restoreSession(): void {
+  const token = getStoredSessionToken()
+  if (!token) return
+  apiClient.setToken(token)
+  tabSignInId = getStoredSignInId()
+  // It can be another account's, signed in from another tab.
+  resetPrivacyPolicyAcceptance()
 }
 
 export function getCurrentUsername(): string | null {
@@ -118,6 +145,7 @@ export function getCurrentUserId(): string | null {
 /** Clears the persisted session and the in-memory token (used by logout/delete). */
 export function clearSession(): void {
   apiClient.setToken(null)
+  tabSignInId = null
   SESSION_KEYS.forEach(key => {
     localStorage.removeItem(key)
     sessionStorage.removeItem(key)
@@ -125,6 +153,37 @@ export function clearSession(): void {
   clearRemembered()
   // Acceptance belongs to the session that gave it; the next sign-in asks again.
   resetPrivacyPolicyAcceptance()
+}
+
+/**
+ * Clears the session after a request that ends it. `signInId` is
+ * getTabSignInId() from before the request. If there has been a newer sign-in,
+ * in another tab say, that one stays and this returns false; the caller should
+ * then reload, to restart with it.
+ *
+ * Compares sign-ins, not tokens: each new tab refreshes a remembered login,
+ * which replaces its token.
+ */
+export function clearSessionUnlessReplaced(signInId: string | null): boolean {
+  if (getStoredSessionToken() !== null && getStoredSignInId() !== signInId) return false
+  clearSession()
+  return true
+}
+
+/**
+ * Logs out, locally even if the backend call fails. Returns false if the page is
+ * reloading instead, with another tab's newer session.
+ */
+export async function logOut(): Promise<boolean> {
+  const signInId = getTabSignInId()
+  try {
+    await apiClient.logout()
+  } catch {
+    // Same as the native apps: log out here regardless.
+  }
+  if (clearSessionUnlessReplaced(signInId)) return true
+  window.location.reload()
+  return false
 }
 
 // "Remember Me" credentials live in an HttpOnly cookie the backend sets, so no

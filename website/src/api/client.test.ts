@@ -2,6 +2,7 @@ import { vi, expect, test, describe } from 'vitest'
 import {
   ACCOUNT_BANNED,
   EMAIL_NOT_VERIFIED,
+  INVALID_SESSION_TOKEN,
   ApiClient,
   ApiError,
   SessionSupersededError,
@@ -50,6 +51,47 @@ describe('account_banned handling', () => {
     await expect(client.getFeed(0)).rejects.toThrow(ApiError)
 
     expect(onBanned).not.toHaveBeenCalled()
+  })
+})
+
+describe('ended session handling (issue #699)', () => {
+  const ended = () => jsonResponse(401, { error: INVALID_SESSION_TOKEN })
+
+  test('fires onSessionEnded with the token that was refused', async () => {
+    const client = new ApiClient({ token: 'sometoken', fetchFn: vi.fn().mockResolvedValue(ended()) })
+    const onEnded = vi.fn()
+    client.setOnSessionEnded(onEnded)
+
+    await expect(client.getFeed(0)).rejects.toThrow(ApiError)
+
+    expect(onEnded).toHaveBeenCalledExactlyOnceWith('sometoken')
+  })
+
+  test('ignores a late answer for a session that has since been replaced', async () => {
+    const client = new ApiClient({
+      token: 'old',
+      fetchFn: vi.fn().mockImplementation(async () => {
+        client.setToken('new')
+        return ended()
+      }),
+    })
+    const onEnded = vi.fn()
+    client.setOnSessionEnded(onEnded)
+
+    await expect(client.getFeed(0)).rejects.toThrow(ApiError)
+
+    expect(onEnded).not.toHaveBeenCalled()
+  })
+
+  test('ignores other 401s', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(jsonResponse(401, { error: 'Invalid token format' }))
+    const client = new ApiClient({ token: 'sometoken', fetchFn })
+    const onEnded = vi.fn()
+    client.setOnSessionEnded(onEnded)
+
+    await expect(client.getFeed(0)).rejects.toThrow(ApiError)
+
+    expect(onEnded).not.toHaveBeenCalled()
   })
 })
 

@@ -240,6 +240,11 @@ AGE_RESTRICTED = "age_restricted"
 # attempts to authenticate or call an authenticated endpoint
 EMAIL_NOT_VERIFIED = "email_not_verified"
 
+# The 401 error for a token whose session has ended: signed out from another
+# device (issue #699), or evicted by a password change. Clients match it to drop
+# their own copy of the session, so don't reword it.
+INVALID_SESSION_TOKEN = "Invalid session token"
+
 # How long an email verification link stays valid
 EMAIL_VERIFICATION_TOKEN_HOURS = 24
 
@@ -332,7 +337,7 @@ INVALID_TWO_FACTOR_CODE = "invalid_two_factor_code"
 # and the matching constant on each client (website/src/privacyPolicy.ts,
 # GVOAppConstants.policyVersion, Constants.POLICY_VERSION), with every material
 # change, so accounts that agreed to an older version can be told apart.
-POLICY_VERSION = "2027-01-01"
+POLICY_VERSION = "2027-01-02"
 
 # A Google account carries no username, so the first sign-in generates one from
 # the email local part. Generated names must still satisfy Patterns.username
@@ -555,6 +560,13 @@ class Fields:
     new_password = "new_password"
     remember_me = "remember_me"
     ip = "ip"
+    # The signed-in devices list (issue #699).
+    devices = "devices"
+    device_identifier = "device_identifier"
+    device_name = "device_name"
+    login_time = "login_time"
+    last_active_time = "last_active_time"
+    is_current = "is_current"
     username_or_email = "username_or_email"
     reason = "reason"
     comment_text = "comment_text"

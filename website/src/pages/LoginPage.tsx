@@ -13,6 +13,7 @@ import {
   INVALID_TWO_FACTOR_CHALLENGE,
   PASSKEY_MESSAGES,
   POLICY_ACCEPTANCE_REQUIRED,
+  SIGNED_OUT_MESSAGE,
   apiClient,
 } from '../api/client'
 import type { ApiError } from '../api/client'
@@ -39,7 +40,8 @@ import './LoginPage.css'
 function LoginPage() {
   const navigate = useNavigate()
   // Set when a session was force-cleared and the user was redirected here
-  // (see main.tsx): a banned account, or one whose email is unverified.
+  // (see main.tsx): a banned account, one whose email is unverified, or a
+  // session signed out from another device.
   const [searchParams] = useSearchParams()
   const [usernameOrEmail, setUsernameOrEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -49,7 +51,9 @@ function LoginPage() {
       ? ACCOUNT_SUSPENDED_MESSAGE
       : searchParams.has('verify_email')
         ? EMAIL_NOT_VERIFIED_MESSAGE
-        : null,
+        : searchParams.has('signed_out')
+          ? SIGNED_OUT_MESSAGE
+          : null,
   )
   const [isLoading, setIsLoading] = useState(false)
 
@@ -91,7 +95,7 @@ function LoginPage() {
   // If a remembered session was restored on startup (see main.tsx), a returning
   // user who lands here is already signed in — send them into the app instead of
   // asking them to log in (and clear 2FA) again (issue #411). The forced-logout
-  // entries (?suspended / ?verify_email) arrive with the session already
+  // entries (?suspended / ?verify_email / ?signed_out) arrive with the session already
   // cleared, so this never fires over their explanatory banner.
   useEffect(() => {
     if (apiClient.isAuthenticated()) {

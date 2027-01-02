@@ -171,13 +171,18 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
     private data class SessionMock(
         val managementToken: String,
         val userId: String,
-        val ip: String
+        val ip: String,
+        // Shared by every session one sign-in was refreshed into (issue #699).
+        val loginIdentifier: String = UUID.randomUUID().toString(),
+        val loginTime: String = java.time.Instant.now().toString()
     )
 
     private data class LoginCookieMock(
         val seriesIdentifier: String,
         var token: String,
-        val userId: String
+        val userId: String,
+        // The same as on the login's sessions.
+        val loginIdentifier: String
     )
 
     private data class PostMock(
@@ -310,7 +315,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         if (request.rememberMe.toBoolean()) {
             seriesId = UUID.randomUUID().toString()
             cookieToken = UUID.randomUUID().toString()
-            loginCookies.add(LoginCookieMock(seriesId, cookieToken, newUser.id))
+            loginCookies.add(LoginCookieMock(seriesId, cookieToken, newUser.id, loginOf(sessionToken)!!))
         }
 
         return Response.success(AuthResponse(sessionToken, newUser.username, newUser.id, seriesId, cookieToken, newUser.membershipNumber))
@@ -353,7 +358,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         if (request.rememberMe.toBoolean()) {
             seriesId = UUID.randomUUID().toString()
             cookieToken = UUID.randomUUID().toString()
-            loginCookies.add(LoginCookieMock(seriesId, cookieToken, user.id))
+            loginCookies.add(LoginCookieMock(seriesId, cookieToken, user.id, loginOf(sessionToken)!!))
         }
 
         // Auto-set the token for convenience in this stateful stub
@@ -458,7 +463,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         if (request.rememberMe.toBoolean()) {
             seriesId = UUID.randomUUID().toString()
             cookieToken = UUID.randomUUID().toString()
-            loginCookies.add(LoginCookieMock(seriesId, cookieToken, user.id))
+            loginCookies.add(LoginCookieMock(seriesId, cookieToken, user.id, loginOf(sessionToken)!!))
         }
 
         return Response.success(
@@ -536,7 +541,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         if (challenge.rememberMe) {
             seriesId = UUID.randomUUID().toString()
             cookieToken = UUID.randomUUID().toString()
-            loginCookies.add(LoginCookieMock(seriesId, cookieToken, user.id))
+            loginCookies.add(LoginCookieMock(seriesId, cookieToken, user.id, loginOf(sessionToken)!!))
         }
 
         return Response.success(AuthResponse(sessionToken, user.username, user.id, seriesId, cookieToken))
@@ -600,7 +605,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         if (request.rememberMe.toBoolean()) {
             seriesId = UUID.randomUUID().toString()
             cookieToken = UUID.randomUUID().toString()
-            loginCookies.add(LoginCookieMock(seriesId, cookieToken, user.id))
+            loginCookies.add(LoginCookieMock(seriesId, cookieToken, user.id, loginOf(sessionToken)!!))
         }
         return Response.success(AuthResponse(sessionToken, user.username, user.id, seriesId, cookieToken))
     }
@@ -748,25 +753,18 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             return errorGeneric(404, "Login cookie token does not match")
         }
 
+        // Only a live session of the cookie's own login can be refreshed: not
+        // one that was signed out, or another login's.
+        val oldSession = sessions.find {
+            it.managementToken == request.sessionToken && it.loginIdentifier == cookie.loginIdentifier
+        } ?: return errorGeneric(400, "Original session token is invalid")
+
         // Rotate tokens
         val newCookieToken = UUID.randomUUID().toString()
         cookie.token = newCookieToken
 
         val newSessionToken = UUID.randomUUID().toString()
-        // Look up user from the old session token provided in request
-        val oldSession = sessions.find { it.managementToken == request.sessionToken }
-
-        if (oldSession == null) {
-            // Fallback: find user by cookie (The python code actually checks the user via session first)
-            // Logic deviation handling: strict to python code, if session invalid, it errors.
-            // But strictly, if the cookie is valid, we know the user.
-            // We will stick to finding user via the cookie relation for the stub to work robustly.
-            val user = users.find { it.id == cookie.userId }!!
-            sessions.add(SessionMock(newSessionToken, user.id, request.ip))
-        } else {
-            val user = users.find { it.id == oldSession.userId }!!
-            sessions.add(SessionMock(newSessionToken, user.id, request.ip))
-        }
+        sessions.add(oldSession.copy(managementToken = newSessionToken, ip = request.ip))
 
         simulatedAuthToken = newSessionToken
 
@@ -775,8 +773,9 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
 
     override suspend fun logout(token: String): Response<GenericResponse> {
         val user = getAuthorizedUser(token) ?: return error(401, "Invalid session")
-        // Delete specific session
-        sessions.removeIf { it.managementToken == token }
+        // The whole login, including sessions it was refreshed from
+        val login = loginOf(token)
+        sessions.removeIf { it.userId == user.id && it.loginIdentifier == login }
         return Response.success(GenericResponse("Logout successful", null))
     }
 
@@ -826,6 +825,40 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
     // ============================================================================================
     // ACCOUNT / CONTACT (issue #197/#194)
     // ============================================================================================
+
+    private fun loginOf(token: String): String? =
+        sessions.find { it.managementToken == token }?.loginIdentifier
+
+    override suspend fun getSignedInDevices(token: String): Response<SignedInDevicesResponse> {
+        val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Invalid session")
+        val current = loginOf(token)
+        val devices = sessions.filter { it.userId == user.id }
+            .asReversed()
+            .distinctBy { it.loginIdentifier }
+            .map {
+                SignedInDevice(
+                    it.loginIdentifier, "Vibes for Android", it.ip, it.loginTime, it.loginTime,
+                    it.loginIdentifier == current
+                )
+            }
+        return Response.success(SignedInDevicesResponse(devices.sortedByDescending { it.isCurrent }))
+    }
+
+    override suspend fun signOutDevice(token: String, deviceIdentifier: String): Response<GenericResponse> {
+        val user = getAuthorizedUser(token) ?: return error(401, "Invalid session")
+        if (deviceIdentifier == loginOf(token)) {
+            return error(400, "Use log out to sign out of this device")
+        }
+        sessions.removeIf { it.userId == user.id && it.loginIdentifier == deviceIdentifier }
+        return Response.success(GenericResponse("Signed out", null))
+    }
+
+    override suspend fun signOutOtherDevices(token: String): Response<GenericResponse> {
+        val user = getAuthorizedUser(token) ?: return error(401, "Invalid session")
+        val current = loginOf(token)
+        sessions.removeIf { it.userId == user.id && it.loginIdentifier != current }
+        return Response.success(GenericResponse("Signed out", null))
+    }
 
     override suspend fun getCurrentUser(token: String): Response<CurrentUserResponse> {
         val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Invalid session")

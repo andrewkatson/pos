@@ -1,10 +1,19 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { ApiClient, ApiError, SessionSupersededError, apiClient } from './client'
 import { refreshRememberMeSession } from './rememberMe'
+import {
+  clearSession,
+  getStoredSessionToken,
+  logOut,
+  markRemembered,
+  persistSession,
+} from './session'
+import { withRememberMeCookieLock } from './rememberMeCookieLock'
 
 const refresh = vi.spyOn(apiClient, 'loginWithRememberMe')
 
 beforeEach(() => {
+  clearSession()
   localStorage.clear()
   sessionStorage.clear()
   refresh.mockReset()
@@ -30,6 +39,73 @@ test('rotates a remembered session without handling any credentials', async () =
   expect(refresh).toHaveBeenCalledWith({ session_management_token: 'old' }, expect.any(AbortSignal))
   expect(localStorage.getItem('session_token')).toBe('new')
   expect(localStorage.getItem('remembered')).toBe('1')
+})
+
+test('a refresh that finishes while logging out offline is logged out too', async () => {
+  persistSession({ session_management_token: 'old', user_id: 'user' }, true)
+  markRemembered()
+  const logout = vi.spyOn(apiClient, 'logout').mockImplementation(async () => {
+    await refreshRememberMeSession()
+    expect(getStoredSessionToken()).toBe('new')
+    throw new ApiError(0, 'offline')
+  })
+
+  expect(await logOut()).toBe(true)
+  expect(getStoredSessionToken()).toBeNull()
+  logout.mockRestore()
+})
+
+/** As another tab does when it signs in. */
+function signInFromAnotherTab() {
+  localStorage.setItem('session_token', 'second')
+  localStorage.setItem('sign_in_id', 'second-sign-in')
+}
+
+describe("another tab's newer sign-in", () => {
+  const reload = vi.fn()
+
+  beforeEach(() => {
+    reload.mockReset()
+    vi.stubGlobal('location', { reload })
+    persistSession({ session_management_token: 'first', user_id: 'user' }, true)
+    markRemembered()
+  })
+
+  test('is not refreshed here, but restarts this tab', async () => {
+    signInFromAnotherTab()
+
+    expect(await refreshRememberMeSession()).toBe(false)
+
+    expect(refresh).not.toHaveBeenCalled()
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(localStorage.getItem('session_token')).toBe('second')
+    expect(localStorage.getItem('remembered')).toBe('1')
+  })
+
+  test.each([
+    ['succeeds', () => Promise.resolve({ session_management_token: 'new' })],
+    ['fails', () => Promise.reject(new ApiError(400, 'no'))],
+  ])('during a refresh that %s is kept, and restarts this tab', async (_, respond) => {
+    refresh.mockImplementation(() => {
+      signInFromAnotherTab()
+      return respond()
+    })
+
+    expect(await refreshRememberMeSession()).toBe(false)
+
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(localStorage.getItem('session_token')).toBe('second')
+  })
+
+  test('is told apart from another tab refreshing the same login', async () => {
+    refresh.mockImplementation(async () => {
+      localStorage.setItem('session_token', 'refreshed-elsewhere')
+      return { session_management_token: 'new' }
+    })
+
+    expect(await refreshRememberMeSession()).toBe(true)
+    expect(reload).not.toHaveBeenCalled()
+  })
 })
 
 test('moves tokens left by an older version of the site out of localStorage', async () => {
@@ -152,6 +228,37 @@ describe('one cookie-changing request at a time', () => {
     stubLocks()
     localStorage.setItem('session_token', 'old')
     localStorage.setItem('remembered', '1')
+  })
+
+  // The refresh and the logout both wait for another tab's sign-in to finish.
+  test("logging out never ends another tab's sign-in, with a refresh pending", async () => {
+    const reload = vi.fn()
+    vi.stubGlobal('location', { reload })
+    const fetchFn = vi
+      .spyOn(apiClient as unknown as { fetchFn: typeof fetch }, 'fetchFn')
+      .mockResolvedValue(new Response('{"message":"ok"}', { status: 200 }))
+    persistSession({ session_management_token: 'first', user_id: 'user' }, true)
+    apiClient.setToken('first')
+    markRemembered()
+    refresh.mockImplementation(async body => {
+      apiClient.setToken(`${body.session_management_token}-refreshed`)
+      return { session_management_token: `${body.session_management_token}-refreshed` }
+    })
+    let finishSignIn: () => void = () => {}
+    const signIn = withRememberMeCookieLock(() => new Promise<void>(resolve => { finishSignIn = resolve }))
+
+    const refreshing = refreshRememberMeSession()
+    const loggingOut = logOut()
+    signInFromAnotherTab()
+    finishSignIn()
+    await Promise.all([signIn, refreshing])
+
+    expect(await loggingOut).toBe(false)
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(fetchFn.mock.calls[0][1]?.headers)).toContain('first')
+    expect(getStoredSessionToken()).toBe('second')
+    expect(reload).toHaveBeenCalled()
+    fetchFn.mockRestore()
   })
 
   test.each([

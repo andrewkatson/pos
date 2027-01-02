@@ -2,6 +2,9 @@ import { SessionSupersededError, apiClient } from './client'
 import { withRememberMeCookieLock } from './rememberMeCookieLock'
 import {
   clearRemembered,
+  getStoredSessionToken,
+  getStoredSignInId,
+  getTabSignInId,
   isRemembered,
   loadLegacyRememberMeTokens,
   markRemembered,
@@ -17,9 +20,12 @@ import {
  * ephemeral sessionStorage session, which we must not silently upgrade to
  * persistent. Best-effort and non-blocking: on any inconsistency or failure we
  * forget the remembered login and fall back to the existing session.
+ *
+ * Returns false if the page is reloading instead, because another tab signed in
+ * meanwhile: this one would show that account's name while acting as its own.
  */
-export async function refreshRememberMeSession(): Promise<void> {
-  if (!loadLegacyRememberMeTokens() && !isRemembered()) return
+export async function refreshRememberMeSession(): Promise<boolean> {
+  if (!loadLegacyRememberMeTokens() && !isRemembered()) return true
   // Storage is read inside the lock: another tab may rotate the session while
   // this one waits, and the old token would then be refused.
   try {
@@ -28,6 +34,9 @@ export async function refreshRememberMeSession(): Promise<void> {
     // Another request kept the lock too long. Nothing was sent, so carry on with
     // the existing session and try again on the next load.
   }
+  if (getStoredSessionToken() === null || getStoredSignInId() === getTabSignInId()) return true
+  window.location.reload()
+  return false
 }
 
 async function refreshWhileLocked(signal: AbortSignal): Promise<void> {
@@ -41,6 +50,9 @@ async function refreshWhileLocked(signal: AbortSignal): Promise<void> {
     clearRemembered()
     return
   }
+  // Another tab has signed in again, so this is not the login this tab shows.
+  // Taking it on would make logging out here end that one instead (issue #699).
+  if (getStoredSignInId() !== getTabSignInId()) return
   try {
     const result = await apiClient.loginWithRememberMe(
       { session_management_token: rememberedToken, ...legacyTokens },

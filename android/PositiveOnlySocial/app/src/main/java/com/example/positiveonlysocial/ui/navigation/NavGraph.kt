@@ -58,8 +58,11 @@ fun NavGraph(
     // send the user back to the welcome screen from wherever they are.
     val forcedLogout by authManager.forcedLogout.collectAsState()
     LaunchedEffect(forcedLogout) {
-        if (forcedLogout) {
-            authManager.clearForcedLogout()
+        // Someone already on a signed-out screen stays there: they may be signing
+        // in, e.g. right after logging out of a session that had ended (#699).
+        if (forcedLogout && authManager.consumeForcedLogout() &&
+            navController.currentDestination?.route !in SIGNED_OUT_ROUTES
+        ) {
             navController.navigate(Screen.Welcome.route) {
                 // Welcome is the start destination, so popping to it
                 // inclusively clears every authenticated screen.
@@ -332,6 +335,11 @@ fun NavGraph(
 
         composable(Screen.BlockedUsers.route) {
             BlockedUsersScreen(navController, api, keychainHelper)
+        }
+
+        // Where the account is signed in (issue #699).
+        composable(Screen.SignedInDevices.route) {
+            SignedInDevicesScreen(navController, api, keychainHelper)
         }
 
         // The push notification toggles (issue #593).

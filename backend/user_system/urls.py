@@ -339,6 +339,14 @@ urlpatterns = [
     # POST /me/email/cancel/ (Token in header) — withdraw a pending email change
     path('me/email/cancel/', views.cancel_email_change, name='cancel_email_change'),
 
+    # Signed-in devices (issue #699).
+    # GET /me/devices/ (Token in header) — where the account is signed in
+    path('me/devices/', views.get_signed_in_devices, name='get_signed_in_devices'),
+    # POST /me/devices/sign-out-others/ (Token in header) — every device but this one
+    path('me/devices/sign-out-others/', views.sign_out_other_devices, name='sign_out_other_devices'),
+    # POST /me/devices/<uuid:device_identifier>/sign-out/ (Token in header)
+    path('me/devices/<uuid:device_identifier>/sign-out/', views.sign_out_device, name='sign_out_device'),
+
     # POST /profile/photo/ (Token in header)
     path('profile/photo/', views.set_profile_photo, name='set_profile_photo'),
 

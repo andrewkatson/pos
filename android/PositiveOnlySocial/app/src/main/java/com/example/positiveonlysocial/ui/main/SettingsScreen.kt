@@ -764,6 +764,12 @@ fun SettingsScreen(
 
             HorizontalDivider()
 
+            ListListItem(text = "Signed-In Devices") {
+                navController.navigate(Screen.SignedInDevices.route)
+            }
+
+            HorizontalDivider()
+
             ListListItem(text = "Logout", textColor = Color.Red) {
                 showingLogoutConfirm = true
             }

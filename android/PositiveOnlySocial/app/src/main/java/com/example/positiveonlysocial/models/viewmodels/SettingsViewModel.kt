@@ -159,8 +159,9 @@ class SettingsViewModel(
 
     fun logout() {
         viewModelScope.launch {
+            var userSession: UserSession? = null
             try {
-                val userSession = keychainHelper.load(UserSession::class.java, service, account)
+                userSession = keychainHelper.load(UserSession::class.java, service, account)
                 
                 if (userSession != null) {
                     // Call API to invalidate token on server
@@ -171,14 +172,20 @@ class SettingsViewModel(
                 }
                 
                 // Clear local session regardless of API success
-                authenticationManager.logout()
+                logoutLocally(userSession)
                 
             } catch (e: Exception) {
                 _errorMessage.value = ApiErrors.messageFor(e, fallback = "Logout failed. Please try again.")
                 // Force local logout anyway? Usually yes.
-                authenticationManager.logout()
+                logoutLocally(userSession)
             }
         }
+    }
+
+    /** Ends [requested], the session the request was made with, but not a newer one. */
+    private suspend fun logoutLocally(requested: UserSession?) {
+        if (requested == null) authenticationManager.logout()
+        else authenticationManager.logout(requested.sessionToken)
     }
 
     fun deleteAccount() {
@@ -189,7 +196,7 @@ class SettingsViewModel(
                 if (userSession != null) {
                     val response = api.deleteUser(userSession.sessionToken)
                     if (response.isSuccessful) {
-                        authenticationManager.logout()
+                        logoutLocally(userSession)
                     } else {
                         _errorMessage.value = ApiErrors.messageFor(response, fallback = "Failed to delete your account. Please try again.")
                     }
@@ -415,9 +422,8 @@ class SettingsViewModel(
                 val body = response.body()
                 if (response.isSuccessful && body != null) {
                     val renamed = userSession.copy(username = body.username)
-                    keychainHelper.save(renamed, service, account)
-                    // Same session, just renamed: keep the privacy policy answer (#620).
-                    authenticationManager.login(renamed, keepPrivacyPolicyAcceptance = true)
+                    // If the session has ended meanwhile, there is nobody here to tell.
+                    if (!authenticationManager.updateSession(renamed)) return@launch
                     val heldUntil = body.formerUsernameHeldUntil?.let {
                         try { java.time.Instant.parse(it).toEpochMilli() } catch (e: Exception) { null }
                     }
@@ -736,10 +742,8 @@ class SettingsViewModel(
                     if (response.isSuccessful) {
                         // Update local session to verified
                         val newSession = userSession.copy(isIdentityVerified = true)
-                        keychainHelper.save(newSession, service, account)
-                        // Same user, same session, mid-use: keep their privacy
-                        // policy answer rather than asking again (#620).
-                        authenticationManager.login(newSession, keepPrivacyPolicyAcceptance = true)
+                        // If the session has ended meanwhile, there is nobody here to tell.
+                        if (!authenticationManager.updateSession(newSession)) return@launch
                         
                         _verificationMessage.value = "Identity verified successfully!"
                         _showingVerificationAlert.value = true

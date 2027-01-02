@@ -253,6 +253,22 @@ export interface ResetPasswordRequest {
   reset_token: string
 }
 
+/** One place the account is signed in, from `GET /me/devices/` (issue #699). */
+export interface SignedInDevice {
+  device_identifier: string
+  /** Ready to show, e.g. "Chrome on macOS" or "Vibes for iOS". */
+  device_name: string
+  /** These three are null when the backend doesn't know. */
+  ip: string | null
+  login_time: string | null
+  last_active_time: string | null
+  is_current: boolean
+}
+
+export interface SignedInDevicesResponse {
+  devices: SignedInDevice[]
+}
+
 /** The signed-in account's own contact details, from `GET /me/`. */
 export interface CurrentUser {
   username: string

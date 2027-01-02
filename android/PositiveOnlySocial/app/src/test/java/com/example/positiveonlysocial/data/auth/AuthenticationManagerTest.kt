@@ -56,8 +56,11 @@ class AuthenticationManagerTest {
         private val saveFailure: Exception? = null
     ) : KeychainHelperProtocol {
         val storage = mutableMapOf<String, Any?>()
+        var onSave: () -> Unit = {}
+        var deleteFailure: Exception? = null
 
         override fun <T> save(value: T, service: String, account: String) {
+            onSave()
             saveFailure?.let { throw it }
             storage["$service:$account"] = value
         }
@@ -67,6 +70,7 @@ class AuthenticationManagerTest {
             storage["$service:$account"] as? T
 
         override fun delete(service: String, account: String) {
+            deleteFailure?.let { throw it }
             storage.remove("$service:$account")
         }
     }
@@ -88,6 +92,139 @@ class AuthenticationManagerTest {
                 "userSessionToken"
             )
         )
+    }
+
+    @Test
+    fun `an ended session is dropped, unless it was already replaced (issue 699)`() = runTest {
+        val manager = AuthenticationManager(FakeKeychainHelper())
+        manager.login(session)
+
+        manager.onSessionEnded("older-token")
+        assertTrue(manager.isLoggedIn.value)
+        assertFalse(manager.forcedLogout.value)
+
+        manager.onSessionEnded(session.sessionToken)
+        assertFalse(manager.isLoggedIn.value)
+        assertTrue(manager.forcedLogout.value)
+    }
+
+    @Test
+    fun `signing in again withdraws a forced logout the UI has not reacted to (issue 699)`() = runTest {
+        val manager = AuthenticationManager(FakeKeychainHelper())
+        for (end in listOf<suspend () -> Unit>({ manager.onSessionEnded(session.sessionToken) }, { manager.forceLogout() })) {
+            manager.login(session)
+            end()
+            assertTrue(manager.forcedLogout.value)
+            manager.login(session)
+            assertFalse(manager.consumeForcedLogout())
+
+            end()
+            assertTrue(manager.consumeForcedLogout())
+            assertFalse(manager.forcedLogout.value)
+        }
+    }
+
+    @Test
+    fun `an ended session does not take a login being saved with it (issue 699)`() = runTest {
+        val keychain = FakeKeychainHelper()
+        val manager = AuthenticationManager(keychain)
+        manager.login(session)
+        val newSession = session.copy(sessionToken = "new-token")
+        // The old session is refused while the login holds the lock. Unconfined,
+        // so it runs until it has to wait for that.
+        keychain.onSave = {
+            launch(UnconfinedTestDispatcher(testScheduler)) { manager.onSessionEnded(session.sessionToken) }
+        }
+
+        manager.login(newSession)
+        runCurrent()
+
+        assertEquals(newSession, manager.session.value)
+        assertTrue(keychain.storage.containsValue(newSession))
+        assertFalse(manager.forcedLogout.value)
+    }
+
+    @Test
+    fun `a remember-me refresh applies only to the session it was made for (issue 699)`() = runTest {
+        val refreshed = session.copy(sessionToken = "refreshed")
+        val other = session.copy(sessionToken = "other-sign-in")
+
+        // Signed out while the refresh was under way.
+        val keychain = FakeKeychainHelper()
+        val manager = AuthenticationManager(keychain)
+        manager.login(session)
+        manager.onSessionEnded(session.sessionToken)
+        assertFalse(manager.loginRefreshed(session, refreshed))
+        assertFalse(manager.isLoggedIn.value)
+        assertNull(storedSession(keychain))
+        assertTrue(manager.forcedLogout.value)
+
+        // Signed in again.
+        manager.login(other)
+        assertFalse(manager.loginRefreshed(session, refreshed))
+        assertEquals(other, manager.session.value)
+        assertEquals(other, storedSession(keychain))
+
+        // Still in use.
+        assertTrue(manager.loginRefreshed(other, refreshed))
+        assertEquals(refreshed, manager.session.value)
+        assertEquals(refreshed, storedSession(keychain))
+    }
+
+    @Test
+    fun `a remember-me refresh after a cold start goes by the saved session (issue 699)`() = runTest {
+        val refreshed = session.copy(sessionToken = "refreshed")
+        val keychain = FakeKeychainHelper()
+        AuthenticationManager(keychain).login(session)
+
+        val manager = AuthenticationManager(keychain)
+        assertNull(manager.session.value)
+        assertTrue(manager.loginRefreshed(session, refreshed))
+
+        assertEquals(refreshed, manager.session.value)
+        assertEquals(refreshed, storedSession(keychain))
+        assertChecking(manager)
+    }
+
+    @Test
+    fun `a saved session that ends during a cold start is not refreshed back (issue 699)`() = runTest {
+        val keychain = FakeKeychainHelper()
+        AuthenticationManager(keychain).login(session)
+
+        // Push registration sends the saved session before anyone is logged in.
+        val manager = AuthenticationManager(keychain)
+        manager.onSessionEnded("older-token")
+        assertEquals(session, storedSession(keychain))
+        manager.onSessionEnded(session.sessionToken)
+
+        assertNull(storedSession(keychain))
+        assertFalse(manager.loginRefreshed(session, session.copy(sessionToken = "refreshed")))
+        assertFalse(manager.isLoggedIn.value)
+        assertNull(storedSession(keychain))
+    }
+
+    @Test
+    fun `an ended session that could not be deleted does not come back (issue 699)`() = runTest {
+        val refreshed = session.copy(sessionToken = "refreshed")
+        for (coldStart in listOf(false, true)) {
+            val keychain = FakeKeychainHelper()
+            var manager = AuthenticationManager(keychain)
+            manager.login(session)
+            if (coldStart) manager = AuthenticationManager(keychain)
+            keychain.deleteFailure = GeneralSecurityException("keystore is unreadable")
+
+            manager.onSessionEnded(session.sessionToken)
+            assertEquals(session, storedSession(keychain))
+
+            assertFalse(manager.loginRefreshed(session, refreshed))
+            manager.onActivityCreated(restoringState = true)
+            assertFalse(manager.isLoggedIn.value)
+            assertTrue(manager.forcedLogout.value)
+
+            // A fresh sign-in works, and can be refreshed.
+            manager.login(session.copy(sessionToken = "new-sign-in"))
+            assertTrue(manager.loginRefreshed(session.copy(sessionToken = "new-sign-in"), refreshed))
+        }
     }
 
     @Test
@@ -510,7 +647,7 @@ class AuthenticationManagerTest {
         manager.onAppOpened()
         manager.acceptPrivacyPolicy() // this opening's check settled
 
-        manager.login(session.copy(sessionToken = "rotated"), keepPrivacyPolicyAcceptance = true)
+        assertTrue(manager.loginRefreshed(session, session.copy(sessionToken = "rotated")))
 
         assertSettledAccepted(manager)
     }

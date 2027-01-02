@@ -163,6 +163,23 @@ class MockPositiveOnlySocialAPI : PositiveOnlySocialAPI {
 
     // --- Account / Contact (issue #197/#194) ---
 
+    override suspend fun getSignedInDevices(token: String): Response<SignedInDevicesResponse> =
+        Response.success(
+            SignedInDevicesResponse(
+                listOf(
+                    SignedInDevice("1", "Vibes for Android", "203.0.113.7", "2026-03-03T12:00:00Z", "2026-03-20T12:00:00Z", true),
+                    SignedInDevice("2", "Chrome on macOS", "198.51.100.1", "2026-03-10T12:00:00Z", "2026-03-19T12:00:00Z", false),
+                    SignedInDevice("3", "Earlier sign-ins", null, null, null, false)
+                )
+            )
+        )
+
+    override suspend fun signOutDevice(token: String, deviceIdentifier: String): Response<GenericResponse> =
+        Response.success(GenericResponse("Signed out", null))
+
+    override suspend fun signOutOtherDevices(token: String): Response<GenericResponse> =
+        Response.success(GenericResponse("Signed out", null))
+
     override suspend fun getCurrentUser(token: String): Response<CurrentUserResponse> {
         return Response.success(
             CurrentUserResponse(

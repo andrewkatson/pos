@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { apiClient } from '../api/client'
-import { clearSession, updateStoredUsername } from '../api/session'
+import {
+  clearSessionUnlessReplaced,
+  getTabSignInId,
+  logOut,
+  updateStoredUsername,
+} from '../api/session'
 import type { CurrentUser } from '../api/types'
 import { PRIVACY_POLICY_TEXT } from '../privacyPolicy'
 import { TERMS_OF_SERVICE_LAST_UPDATED, TERMS_OF_SERVICE_SECTIONS } from '../termsOfService'
@@ -136,21 +141,16 @@ function SettingsTab({ onStartTutorial }: SettingsTabProps) {
 
   async function handleLogout() {
     close()
-    try {
-      await apiClient.logout()
-    } catch {
-      // Even if the backend call fails, log out locally (mirrors the native apps).
-    }
-    clearSession()
-    navigate('/')
+    if (await logOut()) navigate('/')
   }
 
   async function handleDelete() {
     close()
+    const signInId = getTabSignInId()
     try {
       await apiClient.deleteAccount()
-      clearSession()
-      navigate('/')
+      if (clearSessionUnlessReplaced(signInId)) navigate('/')
+      else window.location.reload()
     } catch {
       setErrorMessage('Failed to delete account. Please try again.')
     }
@@ -382,6 +382,13 @@ function SettingsTab({ onStartTutorial }: SettingsTabProps) {
           onClick={() => setActiveModal('disable2fa')}
         >
           Disable Two-Factor Authentication
+        </button>
+        <button
+          type="button"
+          className="settings-row"
+          onClick={() => navigate('/devices')}
+        >
+          Signed-In Devices
         </button>
       </div>
 

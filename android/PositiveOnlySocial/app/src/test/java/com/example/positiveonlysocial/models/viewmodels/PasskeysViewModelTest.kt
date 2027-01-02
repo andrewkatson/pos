@@ -98,6 +98,18 @@ class PasskeysViewModelTest {
     }
 
     @Test
+    fun `signing in is a device of its own, which can be signed out`() = runTest {
+        val token = signUp()
+        loadedViewModel().add()
+        val login = signIn(rememberMe = true).body()!!
+        assertEquals(2, api.getSignedInDevices(token).body()!!.devices.size)
+
+        assertTrue(api.signOutOtherDevices(token).isSuccessful)
+
+        assertEquals(401, api.getSignedInDevices(login.sessionToken!!).code())
+    }
+
+    @Test
     fun `an added passkey signs in until it is removed`() = runTest {
         signUp()
         val viewModel = loadedViewModel()

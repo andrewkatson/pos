@@ -27,7 +27,7 @@ from django.views.decorators.http import require_POST, require_GET, require_http
 from django_ratelimit.decorators import ratelimit
 from django_ratelimit.exceptions import Ratelimited
 
-from . import link_preview, moderation, notifications, passkeys, tasks
+from . import link_preview, moderation, notifications, passkeys, sessions, tasks
 from .classifiers import image_classifier, text_classifier, interest_classifier, model_chain
 from .classifiers.classifier_constants import REASON_PHRASES, GENERIC_REASON_CODE
 from .classifiers.classifier_utils import get_available_apis
@@ -66,7 +66,7 @@ from .constants import Patterns, Params, POST_BATCH_SIZE, \
     EMAIL_IN_USE, EMAIL_CHANGE_TOKEN_HOURS, REAUTHENTICATION_REQUIRED, \
     REMEMBER_ME_COOKIE_NAME, REMEMBER_ME_COOKIE_MAX_AGE_SECONDS, \
     MAX_PASSKEYS_PER_USER, MAX_PASSKEY_NAME_LENGTH, DEFAULT_PASSKEY_NAME, \
-    INVALID_PASSKEY, PASSKEY_LIMIT_REACHED, INVALID_TWO_FACTOR_CODE
+    INVALID_PASSKEY, PASSKEY_LIMIT_REACHED, INVALID_TWO_FACTOR_CODE, INVALID_SESSION_TOKEN
 from .device_identity import get_device_key, get_device_type, is_superseded_by, parse_device_id
 from .feed_algorithm import feed_algorithm
 from .google_auth import GoogleTokenError, is_google_sign_in_configured, verify_google_id_token
@@ -75,7 +75,7 @@ from .models import LoginCookie, Session, Post, CommentThread, PositiveOnlySocia
     PostLike, SavedPost, UserBlock, UserBan, UserFollow, KnownDevice, Appeal, TwoFactorChallenge, RecoveryCode, \
     InterestCategory, UserFreeformInterest, DeviceToken, NotificationPreference, FollowRequest, AccountReport, \
     UsernameHold, PostImageReplacement, Passkey
-from .utils import convert_to_bool, generate_login_cookie_token, generate_management_token, generate_series_identifier, \
+from .utils import convert_to_bool, generate_login_cookie_token, \
     get_queryset_batch
 from .cloudfront import sign_compressed_url, sign_original_url
 from .s3 import delete_image, generate_presigned_upload, image_url_to_key, is_source_bucket_url, \
@@ -435,10 +435,11 @@ def api_login_required(view_func):
         if not is_valid_pattern(token, Patterns.alphanumeric):
             return JsonResponse({'error': 'Invalid token format'}, status=401)
 
-        user = get_user_with_session_management_token(token)
+        session = Session.objects.filter(management_token=token).select_related('management_user').first()
 
-        if user is None:
-            return JsonResponse({'error': 'Invalid session token'}, status=401)
+        if session is None:
+            return JsonResponse({'error': INVALID_SESSION_TOKEN}, status=401)
+        user = session.management_user
 
         if has_active_outright_ban(user):
             logger.warning(f"Request rejected: Account banned for user_id: {user.id}")
@@ -454,6 +455,8 @@ def api_login_required(view_func):
         request.user = user
         request.token = token
         try:
+            if not sessions.record_activity(session, _get_client_ip(None, request), request):
+                return JsonResponse({'error': INVALID_SESSION_TOKEN}, status=401)
             return view_func(request, *args, **kwargs)
         except Ratelimited:
             raise
@@ -521,9 +524,7 @@ def _record_device_and_maybe_notify(user, ip, request=None, notify=True):
     user_agent = ''
     device_id = ''
     if request is not None:
-        user_agent = (
-            request.META.get('HTTP_USER_AGENT', '') or ''
-        )[:512]
+        user_agent = sessions.get_user_agent(request)
         data = _get_json_body(request)
         if isinstance(data, dict):
             device_id = parse_device_id(data.get(Fields.device_id))
@@ -918,12 +919,7 @@ def _create_authenticated_session(view_name, request, user, ip, remember_me, ext
     else:
         login(request, user)  # Logs into Django's session auth
 
-    new_login_cookie = None
-    if remember_me:
-        new_login_cookie = user.logincookie_set.create(series_identifier=generate_series_identifier(),
-                                                       token=generate_login_cookie_token())
-
-    new_session = user.session_set.create(management_token=generate_management_token(), ip=ip)
+    new_session, new_login_cookie = sessions.start_login(user, ip, request, remember_me)
 
     # Alert the user by email if this login is from a device we have not seen
     # for them before. `request` is required: device identity includes the
@@ -1065,6 +1061,9 @@ def register(request):
             new_user.save()
             if _taken_name_is_held(username, new_user):
                 raise _AccountClaimConflict()
+            # Before anyone can verify the address, which discards this session.
+            # Made any later, it could outlive that as a device nobody is using.
+            new_session, new_login_cookie = sessions.start_login(new_user, ip, request, remember_me)
     except (_AccountClaimConflict, IntegrityError):
         # The username's unique index, a hold created by a concurrent rename, or
         # an address taken meanwhile: the same answer as the check above.
@@ -1105,14 +1104,6 @@ def register(request):
         )
     except Exception:
         logger.exception("Failed to send welcome email for user: %s",new_user.id)
-    new_login_cookie = None
-    if remember_me:
-        new_login_cookie = new_user.logincookie_set.create(series_identifier=generate_series_identifier(),
-                                                           token=generate_login_cookie_token())
-        # .create() already saves
-
-    new_session = new_user.session_set.create(management_token=generate_management_token(), ip=ip)
-    # .create() already saves
 
     # Record the registering device as known so the user's first real login
     # from it is not flagged as new, but don't email them about it.
@@ -1314,6 +1305,8 @@ def _link_google_identity(user, claims):
                 return None
             user = locked
             user.google_sub = claims['sub']
+            if not user.email_verified:
+                sessions.drop_unverified_logins(user)
             # Google vouching for the address settles our own verification too:
             # an account still sitting on an unclicked link is now proven.
             user.email_verified = True
@@ -1610,26 +1603,42 @@ def login_user_with_remember_me(request):
         logger.warning(f"Login with remember me failed: Email not verified for user_id: {existing.id}")
         return log_and_return_json("login_user_with_remember_me", {'error': EMAIL_NOT_VERIFIED}, status=403)
 
-    # Issue a new login cookie token (token rotation), but only if the one just
-    # checked is still there. A logout or another refresh may have got in since,
-    # and save() would put back a row that logout deleted.
+    # Issue a new login cookie token (token rotation) and session, but only if
+    # the ones just checked are still there. A logout, a sign-out from another
+    # device or another refresh may have got in since, and save() would put back
+    # a row that was deleted. The user lock keeps those out until both are done.
     new_login_cookie_token = generate_login_cookie_token()
-    rotated = LoginCookie.objects.filter(
-        series_identifier=series_identifier, token=login_cookie_token
-    ).update(token=new_login_cookie_token)
-    if not rotated:
+    new_session = None
+    with transaction.atomic():
+        sessions.lock_user(existing)
+        presented = Session.objects.filter(
+            management_token=session_management_token, management_user=existing).first()
+        if presented is None:
+            logger.warning("Login with remember me failed: Session ended during the request")
+            return log_and_return_json("login_user_with_remember_me", {'error': "Original session token is invalid"}, status=400)
+        if matching_login_cookie.login_identifier and presented.login_identifier \
+                and matching_login_cookie.login_identifier != presented.login_identifier:
+            # Moving the cookie to the other login would leave it usable after
+            # the one it came from was signed out (issue #699).
+            logger.warning(f"Login with remember me failed: Session token belongs to another login than series: {series_identifier}")
+            return log_and_return_json("login_user_with_remember_me", {'error': "Original session token is invalid"}, status=400)
+        # The new session belongs to the login it refreshes.
+        login_identifier = sessions.ensure_login_identifier(presented, matching_login_cookie.login_identifier)
+        rotated = LoginCookie.objects.filter(
+            series_identifier=series_identifier, token=login_cookie_token
+        ).update(token=new_login_cookie_token, login_identifier=login_identifier)
+        if rotated:
+            new_session = sessions.create_session(
+                existing, ip, request, login_identifier, login_time=presented.login_time)
+    if new_session is None:
         logger.warning(f"Login with remember me failed: Login cookie changed during the request for series: {series_identifier}")
         return log_and_return_json("login_user_with_remember_me", {'error': "Login cookie token does not match"}, status=400)
-
-    # Issue a new session management token
-    new_session_management_token = generate_management_token()
-    _ = existing.session_set.create(management_token=new_session_management_token, ip=ip)
 
     # Alert the user by email if this remember-me login is from a device (IP+user-agent)
     # we have not seen for them before.
     _record_device_and_maybe_notify(existing, ip, request=request)
 
-    response_data = {Fields.session_management_token: new_session_management_token}
+    response_data = {Fields.session_management_token: new_session.management_token}
     if not use_cookie:
         response_data[Fields.login_cookie_token] = new_login_cookie_token
     logger.info(f"Login with remember me successful for user_id: {existing.id}")
@@ -1649,22 +1658,31 @@ def login_user_with_remember_me(request):
 def logout_user(request):
     logger.info("Endpoint logout_user invoked by IP or User")
     # request.user and request.token are added by the decorator
-    try:
-        # Find the specific session object and delete it to invalidate the token
-        session = request.user.session_set.get(management_token=request.token)
-        session.delete()
-    except Session.DoesNotExist:
-        # This could happen if the token is valid but the session was already deleted
-        logger.warning(f"Logout failed: Session not found or already logged out for user_id: {request.user.id}")
-        return log_and_return_json("logout_user", {'error': 'Session not found or already logged out'}, status=400)
-
-    # Page scripts can't clear the website's HttpOnly remember-me cookie, so
-    # logging out has to (issue #268). Matched on the series alone: a refresh
-    # still in flight may have rotated the token.
     user = request.user
-    series_identifier, _ = _read_remember_me_cookie(request)
-    if series_identifier is not None:
-        LoginCookie.objects.filter(series_identifier=series_identifier, cookie_user=user).delete()
+    with transaction.atomic():
+        sessions.lock_user(user)
+        session = Session.objects.filter(management_user=user, management_token=request.token).first()
+        if session is None:
+            # This could happen if the token is valid but the session was already deleted
+            logger.warning(f"Logout failed: Session not found or already logged out for user_id: {user.id}")
+            return log_and_return_json("logout_user", {'error': 'Session not found or already logged out'}, status=400)
+        # The whole login, not just this token: the sessions it was refreshed
+        # from would otherwise keep the device listed as signed in (issue #699).
+        login_identifier = sessions.ensure_login_identifier(session)
+        sessions.end_login(user, login_identifier)
+
+        # Page scripts can't clear the website's HttpOnly remember-me cookie, so
+        # logging out has to (issue #268). Matched on the series alone: a refresh
+        # still in flight may have rotated the token.
+        # It stays if it belongs to another login: the browser has signed in again
+        # since, in another tab (issue #699).
+        series_identifier, _ = _read_remember_me_cookie(request)
+        remembered = LoginCookie.objects.filter(series_identifier=series_identifier).first()
+        keep_cookie = remembered is not None and (
+            remembered.cookie_user_id != user.pk
+            or remembered.login_identifier not in (None, login_identifier))
+        if remembered is not None and not keep_cookie:
+            remembered.delete()
 
     # Also log out of the standard Django session, unless it is someone else's:
     # a browser signed in to /admin sends that session here too.
@@ -1672,7 +1690,7 @@ def logout_user(request):
         logout(request)
     logger.info(f"Logout successful for user_id: {user.id}")
     response = log_and_return_json("logout_user", {'message': 'Logout successful'})
-    if REMEMBER_ME_COOKIE_NAME in request.COOKIES:
+    if REMEMBER_ME_COOKIE_NAME in request.COOKIES and not keep_cookie:
         _clear_remember_me_cookie(response)
     return response
 
@@ -2339,6 +2357,7 @@ def verify_email(request):
         user.email_verification_token = None
         user.email_verification_token_expires = None
         user.save(update_fields=['email_verified', 'email_verification_token', 'email_verification_token_expires'])
+        sessions.drop_unverified_logins(user)
 
     logger.info(f"Email verification successful for user_id: {user.id}")
     return log_and_return_json("verify_email", {'message': 'Email verified'})
@@ -7202,10 +7221,17 @@ def register_device(request):
         return log_and_return_json(
             "register_device", {'error': f"Invalid fields {invalid_fields}"}, status=400)
 
-    DeviceToken.objects.update_or_create(
-        platform=platform, token=token,
-        defaults={'user': request.user},
-    )
+    with transaction.atomic():
+        # Locked, or a device being signed out (issue #699) could put its token
+        # back just after that removed it.
+        user = sessions.lock_user(request.user)
+        session = Session.objects.filter(management_user=user, management_token=request.token).first()
+        if session is None:
+            return log_and_return_json("register_device", {'error': INVALID_SESSION_TOKEN}, status=401)
+        DeviceToken.objects.update_or_create(
+            platform=platform, token=token,
+            defaults={'user': user, 'login_identifier': session.login_identifier},
+        )
     logger.info(f"Device registered ({platform}) for user_id: {request.user.id}")
     return log_and_return_json("register_device", {'message': "Device registered."})
 
@@ -7374,6 +7400,63 @@ def get_current_user(request):
     # and browsers from caching it, matching the auth/token responses.
     response['Cache-Control'] = 'no-store'
     return response
+
+
+@api_login_required
+@ratelimit(key='user', rate='30/m', block=True)
+@require_GET
+def get_signed_in_devices(request):
+    """Where the account is signed in, for Settings → Signed-In Devices
+    (issue #699): the device asking first, then the most recently used."""
+    logger.info("Endpoint get_signed_in_devices invoked by User")
+    response = log_and_return_json("get_signed_in_devices", {
+        Fields.devices: sessions.list_devices(request.user, request.token)})
+    # IP addresses are personal data; see get_current_user.
+    response['Cache-Control'] = 'no-store'
+    return response
+
+
+def _sign_out_devices(view_name, request, sign_out):
+    """Run sign_out(user, current login identifier) under the user's row lock,
+    unless the caller's own session ended while it waited. `sign_out` returns
+    an error message, or None."""
+    with transaction.atomic():
+        user = sessions.lock_user(request.user)
+        session = Session.objects.filter(management_user=user, management_token=request.token).first()
+        if session is None:
+            return log_and_return_json(view_name, {'error': INVALID_SESSION_TOKEN}, status=401)
+        error = sign_out(user, sessions.ensure_login_identifier(session))
+    if error is not None:
+        return log_and_return_json(view_name, {'error': error}, status=400)
+    return log_and_return_json(view_name, {'message': 'Signed out'})
+
+
+@csrf_exempt
+@api_login_required
+@ratelimit(key='user', rate='30/m', block=True)
+@require_POST
+def sign_out_device(request, device_identifier):
+    """Sign one other device out. Succeeds for one that is already signed out,
+    or was never this account's: either way it isn't signed in now."""
+    logger.info("Endpoint sign_out_device invoked by User")
+
+    def sign_out(user, current):
+        if device_identifier == current:
+            # logout/ also clears the browser's cookies.
+            return "Use log out to sign out of this device"
+        sessions.end_login(user, device_identifier)
+
+    return _sign_out_devices("sign_out_device", request, sign_out)
+
+
+@csrf_exempt
+@api_login_required
+@ratelimit(key='user', rate='30/m', block=True)
+@require_POST
+def sign_out_other_devices(request):
+    """Sign out every device except the one asking."""
+    logger.info("Endpoint sign_out_other_devices invoked by User")
+    return _sign_out_devices("sign_out_other_devices", request, sessions.end_other_logins)
 
 
 @api_login_required

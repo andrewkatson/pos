@@ -148,6 +148,28 @@ struct MockedAPI: Networking {
                                             policiesAcceptedVersion: GVOAppConstants.policyVersion))
     }
 
+    func getSignedInDevices(sessionManagementToken: String) async throws -> Data {
+        func time(hoursAgo: Double) -> String {
+            ISO8601DateFormatter().string(from: Date().addingTimeInterval(-hoursAgo * 60 * 60))
+        }
+        return try encode(SignedInDevicesResponse(devices: [
+            SignedInDevice(id: "1", deviceName: "Vibes for iOS", ip: "203.0.113.7", loginTime: time(hoursAgo: 400),
+                           lastActiveTime: time(hoursAgo: 0), isCurrent: true),
+            SignedInDevice(id: "2", deviceName: "Chrome on macOS", ip: "198.51.100.1", loginTime: time(hoursAgo: 90),
+                           lastActiveTime: time(hoursAgo: 3), isCurrent: false),
+            SignedInDevice(id: "3", deviceName: "Earlier sign-ins", ip: nil, loginTime: nil,
+                           lastActiveTime: nil, isCurrent: false)
+        ]))
+    }
+
+    func signOutDevice(sessionManagementToken: String, deviceIdentifier: String) async throws -> Data {
+        return try encode(["message": "Signed out"])
+    }
+
+    func signOutOtherDevices(sessionManagementToken: String) async throws -> Data {
+        return try encode(["message": "Signed out"])
+    }
+
     func acceptPolicies(sessionManagementToken: String, policyVersion: String) async throws -> Data {
         return try encode(["policies_accepted_version": policyVersion])
     }

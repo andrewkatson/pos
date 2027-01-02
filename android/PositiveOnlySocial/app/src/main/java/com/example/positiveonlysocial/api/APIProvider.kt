@@ -27,6 +27,14 @@ object APIProvider {
      */
     @Volatile
     var onEmailNotVerified: (() -> Unit)? = null
+
+    /**
+     * Invoked with the refused session token when an authenticated request is
+     * rejected because that session has ended server-side, e.g. signed out from
+     * another device (issue #699).
+     */
+    @Volatile
+    var onSessionEnded: ((String) -> Unit)? = null
     
     @Volatile
     private var realService: PositiveOnlySocialAPI? = null
@@ -89,7 +97,8 @@ object APIProvider {
             .addInterceptor { chain ->
                 val request = prepareRequest(chain.request())
                 val response = chain.proceed(request)
-                if (response.code == 403 && request.header("Authorization") != null) {
+                val sentToken = request.header("Authorization")?.removePrefix("Bearer ")
+                if ((response.code == 401 || response.code == 403) && sentToken != null) {
                     // Peek so the body stays readable for the Retrofit consumer.
                     val errorCode = try {
                         JSONObject(response.peekBody(1024).string()).getString("error")
@@ -99,6 +108,7 @@ object APIProvider {
                     when (errorCode) {
                         Constants.ACCOUNT_BANNED -> onAccountBanned?.invoke()
                         Constants.EMAIL_NOT_VERIFIED -> onEmailNotVerified?.invoke()
+                        Constants.INVALID_SESSION_TOKEN -> onSessionEnded?.invoke(sentToken)
                     }
                 }
                 response
