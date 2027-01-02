@@ -1434,6 +1434,12 @@ a.audience-badge {
   display: block;
 }
 
+/* The absolutely positioned blur needs a box before the photo has dimensions.
+   Let the image's natural ratio take over as soon as it is known. */
+.detail-image > .post-thumbnail__blur + .post-thumbnail__img {
+  aspect-ratio: auto 1 / 1;
+}
+
 .detail-meta {
   display: flex;
   align-items: center;
