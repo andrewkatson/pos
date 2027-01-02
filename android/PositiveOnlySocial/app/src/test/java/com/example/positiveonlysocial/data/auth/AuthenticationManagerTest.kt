@@ -57,6 +57,7 @@ class AuthenticationManagerTest {
     ) : KeychainHelperProtocol {
         val storage = mutableMapOf<String, Any?>()
         var onSave: () -> Unit = {}
+        var deleteFailure: Exception? = null
 
         override fun <T> save(value: T, service: String, account: String) {
             onSave()
@@ -69,6 +70,7 @@ class AuthenticationManagerTest {
             storage["$service:$account"] as? T
 
         override fun delete(service: String, account: String) {
+            deleteFailure?.let { throw it }
             storage.remove("$service:$account")
         }
     }
@@ -199,6 +201,30 @@ class AuthenticationManagerTest {
         assertFalse(manager.loginRefreshed(session, session.copy(sessionToken = "refreshed")))
         assertFalse(manager.isLoggedIn.value)
         assertNull(storedSession(keychain))
+    }
+
+    @Test
+    fun `an ended session that could not be deleted does not come back (issue 699)`() = runTest {
+        val refreshed = session.copy(sessionToken = "refreshed")
+        for (coldStart in listOf(false, true)) {
+            val keychain = FakeKeychainHelper()
+            var manager = AuthenticationManager(keychain)
+            manager.login(session)
+            if (coldStart) manager = AuthenticationManager(keychain)
+            keychain.deleteFailure = GeneralSecurityException("keystore is unreadable")
+
+            manager.onSessionEnded(session.sessionToken)
+            assertEquals(session, storedSession(keychain))
+
+            assertFalse(manager.loginRefreshed(session, refreshed))
+            manager.onActivityCreated(restoringState = true)
+            assertFalse(manager.isLoggedIn.value)
+            assertTrue(manager.forcedLogout.value)
+
+            // A fresh sign-in works, and can be refreshed.
+            manager.login(session.copy(sessionToken = "new-sign-in"))
+            assertTrue(manager.loginRefreshed(session.copy(sessionToken = "new-sign-in"), refreshed))
+        }
     }
 
     @Test

@@ -114,6 +114,11 @@ class AuthenticationManager(
     // This ensures login() and logout() cannot run at the same time.
     private val mutex = Mutex()
 
+    // Set from clearing a session until the next login. Deleting the saved
+    // session can fail, and what is left of it must not count (issue #699).
+    @Volatile
+    private var sessionCleared = false
+
     // Property for testing
     var logoutCallCount = 0
         private set // Makes the 'setter' private
@@ -205,11 +210,12 @@ class AuthenticationManager(
     }
 
     /**
-     * Until someone is logged in here, the session in use is the saved one: on a
-     * cold start, Welcome and push registration already send it.
+     * Until someone is logged in or out here, the session in use is the saved
+     * one: on a cold start, Welcome and push registration already send it.
      */
     private fun sessionInUse(): UserSession? = _session.value
-        ?: keychainHelper.load(UserSession::class.java, keychainService, sessionAccount)
+        ?: if (sessionCleared) null
+        else keychainHelper.load(UserSession::class.java, keychainService, sessionAccount)
 
     /** [login]'s work. Call with [mutex] held. */
     private fun saveLogin(sessionData: UserSession, keepPrivacyPolicyAcceptance: Boolean) {
@@ -250,6 +256,7 @@ class AuthenticationManager(
 
         // Publish the new session and state
         _session.value = sessionData
+        sessionCleared = false
         _isLoggedIn.value = true
         // One the UI hasn't reacted to yet was about the session before.
         _forcedLogout.value = false
@@ -289,7 +296,7 @@ class AuthenticationManager(
     fun onActivityCreated(restoringState: Boolean) {
         if (!restoringState) {
             onAppOpened()
-        } else if (!activityCreatedInThisProcess) {
+        } else if (!activityCreatedInThisProcess && !sessionCleared) {
             checkInitialState()
         }
         activityCreatedInThisProcess = true
@@ -457,6 +464,7 @@ class AuthenticationManager(
     /** Call while holding [mutex]. */
     private fun clearSession() {
         logoutCallCount += 1
+        sessionCleared = true
 
         try {
             // Delete the session from secure storage
