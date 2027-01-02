@@ -26,6 +26,8 @@ from ..views import _issue_recovery_codes
 
 ANDROID_ORIGIN = 'android:apk-key-hash:CpPz7jKgfCIey1-cgIoRn9sWa27vw8b2R6vihje7gPI'
 GOOGLE_TOKEN = 'aaaaaaaaaa.bbbbbbbbbb.cccccccccc'
+PHONE_ID = '11111111-1111-4111-8111-111111111111'
+OTHER_PHONE_ID = '22222222-2222-4222-8222-222222222222'
 
 
 @override_settings(PASSKEY_RP_ID=RP_ID, PASSKEY_ORIGINS=[WEBSITE_ORIGIN, ANDROID_ORIGIN],
@@ -404,6 +406,15 @@ class PasskeyLoginTests(PasskeyTestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertIn(REMEMBER_ME_COOKIE_NAME, response.cookies)
         self.assertNotIn(Fields.login_cookie_token, response.json())
+
+    def test_a_phone_is_known_by_its_install_id(self):
+        mail.outbox = []
+        for device_id, emails in ((PHONE_ID, 1), (PHONE_ID, 1), (OTHER_PHONE_ID, 2)):
+            response = self._post('login_user_passkey', {
+                Fields.credential: self.device.sign_in(self._login_options()), Fields.device_id: device_id,
+            }, HTTP_USER_AGENT='Vibes/1.0 (Android 16; Pixel 9)', HTTP_X_FORWARDED_FOR='203.0.113.9')
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual(len(mail.outbox), emails)
 
     def test_new_device_is_emailed(self):
         mail.outbox = []

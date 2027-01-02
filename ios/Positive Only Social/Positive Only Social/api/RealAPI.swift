@@ -63,6 +63,42 @@ enum DeviceUserAgent {
     }
 }
 
+// MARK: - Install ID
+/// A random ID this install makes up for itself and sends when signing in, so
+/// the backend can tell it from another device of the same model when deciding
+/// whether to send a new-login email (issue #693).
+///
+/// It says nothing about the hardware or the person. It is kept in the
+/// keychain, next to the session, because `KeychainHelper` stores items as
+/// "this device only": a backup restored onto a second iPhone doesn't bring it
+/// along, which would give both the same ID. Like the session, it can outlive
+/// deleting the app.
+enum InstallID {
+    private static let service = "positive-only-social.install"
+    private static let account = "installId"
+    private static let lock = NSLock()
+
+    static var value: String? { value(in: KeychainHelper()) }
+
+    /// The ID, created on first use. Nil if the keychain can't be used: an ID
+    /// that changed every time would make each login look like a new device,
+    /// and signing in works without one.
+    static func value(in keychain: KeychainHelperProtocol) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        do {
+            if let saved = try keychain.load(String.self, from: service, account: account) {
+                return saved
+            }
+            let created = UUID().uuidString.lowercased()
+            try keychain.save(created, for: service, account: account)
+            return created
+        } catch {
+            return nil
+        }
+    }
+}
+
 // MARK: - Real API Implementation
 /// A concrete class that implements the APIProtocol to make live network requests.
 final class RealAPI: Networking {
@@ -95,6 +131,8 @@ final class RealAPI: Networking {
         // agreed, and to the version of the texts this build shows.
         var accepted_policies: Bool = true
         var policy_version: String = GVOAppConstants.policyVersion
+        // Left out of the JSON when nil.
+        var device_id: String? = InstallID.value
     }
 
     private struct AcceptPoliciesBody: Encodable {
@@ -110,6 +148,8 @@ final class RealAPI: Networking {
         let password: String
         let remember_me: String
         let ip: String
+        // Left out of the JSON when nil.
+        var device_id: String? = InstallID.value
     }
 
     private struct GoogleLoginBody: Encodable {
@@ -119,6 +159,8 @@ final class RealAPI: Networking {
         // The version of the policies this build showed; only sent with consent.
         let policy_version: String?
         let ip: String
+        // Left out of the JSON when nil.
+        var device_id: String? = InstallID.value
     }
     
     private struct RememberMeBody: Encodable {
@@ -126,6 +168,8 @@ final class RealAPI: Networking {
         let series_identifier: String
         let login_cookie_token: String
         let ip: String
+        // Left out of the JSON when nil.
+        var device_id: String? = InstallID.value
     }
 
     // TODO(#331): see above — covered by the same file-wide naming refactor.
@@ -136,11 +180,15 @@ final class RealAPI: Networking {
         let totp_code: String?
         let recovery_code: String?
         let ip: String
+        // Left out of the JSON when nil.
+        var device_id: String? = InstallID.value
     }
 
     private struct PasskeyLoginBody: Encodable {
         let credential: PasskeyCredential
         let remember_me: String
+        // Left out of the JSON when nil.
+        var device_id: String? = InstallID.value
     }
 
     // Only the proofs that apply are sent; a nil one is omitted.

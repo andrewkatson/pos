@@ -1855,7 +1855,8 @@ final class Positive_Only_SocialUITests: XCTestCase {
         assertOnLoginView(app: app)
         dismissKeyboardIfPresent(app)
         tapClearingSystemAlerts(app.buttons["PasskeySignInButton"])
-        acceptPrivacyPolicyUpdate(app: app)
+        // No policy alert: this account accepted at its first sign-in above.
+        XCTAssertTrue(app.buttons["Profile"].waitForExistence(timeout: TestConstants.timeout), "The passkey should sign in")
         assertOnHomeView(app: app)
     }
 

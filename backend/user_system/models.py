@@ -425,22 +425,25 @@ class PasskeyChallenge(models.Model):
         app_label = 'user_system'
 
 
-# A device a user has logged in from, identified by its IP and its User-Agent.
-# The first time a user logs in from a pair we have not recorded before we email
-# them so they are alerted to the new login. The User-Agent is stored as sent, but
-# compared without version numbers (see device_identity.py). Kept as its own
+# A device a user has logged in from, identified by its IP and, for the apps, the
+# random ID each install makes up for itself. Browsers and older app versions send
+# no ID (it is blank) and are identified by their User-Agent instead, which is
+# stored as sent but compared without version numbers (see device_identity.py).
+# The first time a user logs in from a device we have not recorded before we
+# email them so they are alerted to the new login. Kept as its own
 # record rather than relying on Session rows because those are deleted on
 # logout/ban, which would make the same device look "new" again.
 class KnownDevice(models.Model):
     user = models.ForeignKey(PositiveOnlySocialUser, related_name='known_devices', on_delete=models.CASCADE)
     ip = models.TextField()
     user_agent = models.CharField(max_length=512,default="", blank=True)
+    device_id = models.CharField(max_length=36, default="", db_default="", blank=True)
     first_seen = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         app_label = 'user_system'
         constraints = [
-            models.UniqueConstraint(fields=['user', 'ip','user_agent'], name='unique_user_device_ip_user_agent')
+            models.UniqueConstraint(fields=['user', 'ip', 'user_agent', 'device_id'], name='unique_user_ip_user_agent_device_id')
         ]
 
     def __str__(self):
