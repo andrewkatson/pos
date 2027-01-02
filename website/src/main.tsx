@@ -48,7 +48,8 @@ installAuthFailureHandlers({
 // The cached username is refreshed too: another device may have renamed the
 // account (issue #594), and "is this me?" checks compare against the cache.
 // The old name keeps resolving for a while, so a stale cache is not urgent.
-void refreshRememberMeSession().finally(() => {
+void refreshRememberMeSession().then(ready => {
+  if (!ready) return
   void registerForPush()
   // The token /me/ is actually sent with: the client's, which can differ from
   // storage once another tab has signed in as someone else.

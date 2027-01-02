@@ -61,17 +61,51 @@ function signInFromAnotherTab() {
   localStorage.setItem('sign_in_id', 'second-sign-in')
 }
 
-test("leaves another tab's newer sign-in to that tab", async () => {
-  persistSession({ session_management_token: 'first', user_id: 'user' }, true)
-  markRemembered()
-  signInFromAnotherTab()
+describe("another tab's newer sign-in", () => {
+  const reload = vi.fn()
 
-  await refreshRememberMeSession()
+  beforeEach(() => {
+    reload.mockReset()
+    vi.stubGlobal('location', { reload })
+    persistSession({ session_management_token: 'first', user_id: 'user' }, true)
+    markRemembered()
+  })
 
-  expect(refresh).not.toHaveBeenCalled()
-  expect(apiClient.getToken()).not.toBe('second')
-  expect(localStorage.getItem('session_token')).toBe('second')
-  expect(localStorage.getItem('remembered')).toBe('1')
+  test('is not refreshed here, but restarts this tab', async () => {
+    signInFromAnotherTab()
+
+    expect(await refreshRememberMeSession()).toBe(false)
+
+    expect(refresh).not.toHaveBeenCalled()
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(localStorage.getItem('session_token')).toBe('second')
+    expect(localStorage.getItem('remembered')).toBe('1')
+  })
+
+  test.each([
+    ['succeeds', () => Promise.resolve({ session_management_token: 'new' })],
+    ['fails', () => Promise.reject(new ApiError(400, 'no'))],
+  ])('during a refresh that %s is kept, and restarts this tab', async (_, respond) => {
+    refresh.mockImplementation(() => {
+      signInFromAnotherTab()
+      return respond()
+    })
+
+    expect(await refreshRememberMeSession()).toBe(false)
+
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(localStorage.getItem('session_token')).toBe('second')
+  })
+
+  test('is told apart from another tab refreshing the same login', async () => {
+    refresh.mockImplementation(async () => {
+      localStorage.setItem('session_token', 'refreshed-elsewhere')
+      return { session_management_token: 'new' }
+    })
+
+    expect(await refreshRememberMeSession()).toBe(true)
+    expect(reload).not.toHaveBeenCalled()
+  })
 })
 
 test('moves tokens left by an older version of the site out of localStorage', async () => {

@@ -333,7 +333,8 @@ is `sign_in_id`, which marks the sign-in and stays the same when a refresh
 replaces the token. Each tab remembers the one it is using, so logging out or
 deleting the account clears a login another tab has refreshed, but not a newer
 sign-in made there. For the same reason, a tab doesn't refresh a newer sign-in
-that another tab made.
+that another tab made. If one appears while a page is loading, the page reloads to
+use it, rather than show that account's name while acting as the earlier one.
 
 ## Signed-in devices (issue #699)
 
