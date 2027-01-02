@@ -272,6 +272,7 @@ jobs:
                   "Positive Only SocialUITests/Positive_Only_SocialUITests/testVerifyIdentity"
                   "Positive Only SocialUITests/Positive_Only_SocialUITests/testLikeAndUnlikeCommentOnPostAndThread"
                   "Positive Only SocialUITests/Positive_Only_SocialUITests/testReportPost"
+                  "Positive Only SocialUITests/Positive_Only_SocialUITests/testCommentAndReplyOnPost"
                   "Positive Only SocialUITests/Positive_Only_SocialUITests/testDeleteOwnPost"
                 )
                 # "Positive Only Social" (default) plan covers both unit and UI tests

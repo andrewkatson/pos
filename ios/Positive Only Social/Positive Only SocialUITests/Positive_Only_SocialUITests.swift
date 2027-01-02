@@ -19,6 +19,11 @@ final class Positive_Only_SocialUITests: XCTestCase {
     var unseededTestUsername: String = ""
     let strongPassword: String = "StrongPassword123-"
     let newStrongPassword: String = "NewStrongPassword456-"
+    /// Whether this test has started the app yet. See `launchToWelcome`.
+    private var hasLaunched = false
+    /// Whether the seeded accounts already accepted the policies, so that
+    /// `loginUser` knows if the re-accept alert is coming.
+    private var policiesAccepted = false
 
     override func setUpWithError() throws {
         try super.setUpWithError()
@@ -56,7 +61,8 @@ final class Positive_Only_SocialUITests: XCTestCase {
             .joined(separator: ";")
         app.launchEnvironment["seed-secret"] = strongPassword
 
-        app.launch()
+        // The launch itself is left to launchToWelcome: the stub reads its seed
+        // as the app starts, and only the test knows what it needs in there.
 
         // Automatically dismiss any "Save Password" / "Update Password" system
         // dialogs (presented by SpringBoard, not the app) that would otherwise
@@ -411,8 +417,9 @@ final class Positive_Only_SocialUITests: XCTestCase {
     ///
     /// It comes up after a sign-in, or a launch that restores a session, until
     /// the account's acceptance of the current version is on record. Every test
-    /// launches a fresh stub, whose accounts have nothing on record, so the
-    /// first sign-in of each account in a run is asked and later ones aren't.
+    /// launches a fresh stub. Accounts seeded with `policiesAccepted` are never
+    /// asked; any other account is asked at its first sign-in in a run and not
+    /// at later ones.
     /// The Save Password prompt can land on top of it, so both the wait and the
     /// tap clear that first.
     private func acceptPrivacyPolicyUpdate(app: XCUIApplication) {
@@ -488,7 +495,24 @@ final class Positive_Only_SocialUITests: XCTestCase {
         XCTAssertTrue(app.buttons["AddACommentButton"].waitForExistence(timeout: TestConstants.shortTimeout), "Add a comment button not present")
     }
     
+    /// Launches the app with `seed` already in the stub, ending on Welcome.
+    ///
+    /// Everything that isn't what the test is about belongs in the seed: other
+    /// people's posts and comments, existing follows, accepted policies. The
+    /// test then signs in once, as the account it is checking (issue #687).
+    /// Signing in as each author to create their content took minutes per test.
+    private func launchToWelcome(seeding seed: StubSeed = StubSeed()) throws {
+        app.launchEnvironment[StubSeed.environmentKey] = String(
+            decoding: try JSONEncoder().encode(seed), as: UTF8.self)
+        policiesAccepted = seed.policiesAccepted
+        hasLaunched = true
+        app.launch()
+        try returnToWelcomeIfSignedIn(app: app)
+    }
+
     /// Gets back to the Welcome view when the app launched already signed in.
+    /// Called before anything has launched the app, it launches it first, with
+    /// seeded accounts that have yet to accept the policies.
     ///
     /// The keychain session outlives the app process and is keyed by test name,
     /// so a retried test (either xcodebuild's `-test-iterations` or the
@@ -504,6 +528,11 @@ final class Positive_Only_SocialUITests: XCTestCase {
     /// resetting: the stub's database is in-memory and is rebuilt, reseeded,
     /// on every launch.
     private func returnToWelcomeIfSignedIn(app: XCUIApplication) throws {
+        guard hasLaunched else {
+            try launchToWelcome(seeding: StubSeed(policiesAccepted: false))
+            return
+        }
+
         // Wait for whichever screen the launch settles on, rather than only for
         // the signed-in one. Polling for Home alone would mean the common
         // signed-out case never satisfies the condition and always pays the
@@ -671,6 +700,9 @@ final class Positive_Only_SocialUITests: XCTestCase {
     /// then log out and back in), which cost several typed fields per account
     /// and dominated the suite's runtime. Tests that specifically exercise
     /// registration still call `registerUser` directly.
+    ///
+    /// Sign in only as the account under test; seed what the others did through
+    /// `launchToWelcome` (issue #687).
     private func loginUser(app: XCUIApplication, username: String, password: String, rememberMe: Bool) throws {
         assertOnWelcomeView(app: app)
 
@@ -711,17 +743,44 @@ final class Positive_Only_SocialUITests: XCTestCase {
         XCTAssertTrue(loginButton2.waitForExistence(timeout: TestConstants.shortTimeout))
         tapClearingSystemAlerts(loginButton2)
 
-        acceptPrivacyPolicyUpdate(app: app)
+        if policiesAccepted {
+            // Home comes straight up, and the Save Password prompt with it.
+            XCTAssertTrue(
+                waitForExistenceClearingSystemAlerts(app.buttons["Profile"], timeout: TestConstants.timeout),
+                "Home did not appear after signing in")
+        } else {
+            acceptPrivacyPolicyUpdate(app: app)
+        }
 
         assertOnHomeView(app: app)
 
         dismissSavePassword(app: app)
     }
     
+    /// Opens one of the app's tabs. Clears a Save Password prompt first: this is
+    /// usually the first tap after a sign-in, when iOS may still be raising it.
+    private func openTab(app: XCUIApplication, _ name: String) {
+        let tab = app.buttons[name]
+        XCTAssertTrue(tab.waitForExistence(timeout: TestConstants.shortTimeout), "\(name) tab not present")
+        tapClearingSystemAlerts(tab)
+    }
+
+    /// Searches for a user from Home and opens their profile.
+    private func openProfileFromSearch(app: XCUIApplication, username: String) {
+        let userSearchField = app.searchFields["Search for Users"]
+        XCTAssertTrue(userSearchField.waitForExistence(timeout: TestConstants.shortTimeout))
+        tapClearingSystemAlerts(userSearchField)
+        typeText(element: userSearchField, text: username)
+
+        let userLink = app.buttons[username]
+        XCTAssertTrue(userLink.waitForExistence(timeout: TestConstants.shortTimeout))
+        userLink.tap()
+
+        assertOnProfileView(app: app)
+    }
+
     private func logoutUserFromHome(app: XCUIApplication) throws {
-        let settingsTab = app.buttons["Settings"]
-        XCTAssertTrue(settingsTab.waitForExistence(timeout: TestConstants.shortTimeout))
-        settingsTab.tap()
+        openTab(app: app, "Settings")
         
         assertOnSettingsView(app: app)
         
@@ -772,9 +831,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
     }
 
     private func deleteAccountFromHome(app: XCUIApplication) throws {
-        let settingsTab = app.buttons["Settings"]
-        XCTAssertTrue(settingsTab.waitForExistence(timeout: TestConstants.shortTimeout))
-        settingsTab.tap()
+        openTab(app: app, "Settings")
         
         assertOnSettingsView(app: app)
         
@@ -798,9 +855,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
     private func makePost(app: XCUIApplication, postText: String) throws {
         assertOnHomeView(app: app)
         
-        let newPostTab = app.buttons["Post"]
-        XCTAssertTrue(newPostTab.waitForExistence(timeout: TestConstants.shortTimeout))
-        newPostTab.tap()
+        openTab(app: app, "Post")
         
         assertOnNewPostView(app: app)
         
@@ -857,33 +912,20 @@ final class Positive_Only_SocialUITests: XCTestCase {
         assertOnHomeView(app: app)
     }
     
-    /// Makes a comment on the first post found in the For You Feed. Assumes the user is logged in and we are on HomeView and a post was made already.
-    /// Note the For You feed excludes the signed-in user's own posts, so the
-    /// post being commented on must belong to ANOTHER user; to comment on the
-    /// user's own post, use openOwnPostFromHomeGrid + addCommentToOpenPost.
-    /// Ends on the PostDetailView.
-    private func makeCommentOnPost(app: XCUIApplication, commentText: String) {
+    /// Opens the first post in the For You feed from Home, ending on the
+    /// PostDetailView. The feed excludes the signed-in user's own posts, so the
+    /// post must belong to ANOTHER user; for an own post use
+    /// openOwnPostFromHomeGrid.
+    private func openFirstPostInFeed(app: XCUIApplication) {
         assertOnHomeView(app: app)
 
-        let feedTab = app.buttons["Feed"]
-        XCTAssertTrue(feedTab.waitForExistence(timeout: TestConstants.shortTimeout))
-        feedTab.tap()
-
+        openTab(app: app, "Feed")
         assertOnFeedView(app: app)
 
-        // First, get the query for all elements matching our identifier.
-        // (NavigationLinks are 'buttons' in the accessibility tree)
-        let allPostsQuery = app.buttons.matching(identifier: "ForYouPostImage")
-
-        // Now, get the specific element at index 0 (the first one)
-        let firstPostElement = allPostsQuery.element(boundBy: 0)
-
-        XCTAssertTrue(firstPostElement.waitForExistence(timeout: TestConstants.shortTimeout))
-        firstPostElement.tap()
-
-        assertOnPostDetailView(app: app)
-
-        addCommentToOpenPost(app: app, commentText: commentText)
+        // NavigationLinks are 'buttons' in the accessibility tree.
+        let firstPost = app.buttons.matching(identifier: "ForYouPostImage").element(boundBy: 0)
+        XCTAssertTrue(firstPost.waitForExistence(timeout: TestConstants.shortTimeout))
+        firstPost.tap()
 
         assertOnPostDetailView(app: app)
     }
@@ -934,30 +976,9 @@ final class Positive_Only_SocialUITests: XCTestCase {
         XCTAssert(commentElements.count == 1, "Expected to find 1 comment, but found \(commentElements.count)")
     }
 
-    /// Makes a comment on the first comment thread found on the first post found in the For You Feed. Assumes the user is logged in and we are on
-    /// HomeView and a post was made already. Ends on the PostDetailView.
-    private func makeCommentOnThread(app: XCUIApplication, commentText: String) {
-        assertOnHomeView(app: app)
-        
-        let feedTab = app.buttons["Feed"]
-        XCTAssertTrue(feedTab.waitForExistence(timeout: TestConstants.shortTimeout))
-        feedTab.tap()
-        
-        assertOnFeedView(app: app)
-        
-        // First, get the query for all elements matching our identifier.
-        // (NavigationLinks are 'buttons' in the accessibility tree)
-        let allPostsQuery = app.buttons.matching(identifier: "ForYouPostImage")
-
-        // Now, get the specific element at index 0 (the first one)
-        let firstPostElement = allPostsQuery.element(boundBy: 0)
-        
-        XCTAssertTrue(firstPostElement.waitForExistence(timeout: TestConstants.shortTimeout))
-        firstPostElement.tap()
-        
-        assertOnPostDetailView(app: app)
-        
-        // Wait for comments to load
+    /// Replies to the only comment on the currently open PostDetailView, then
+    /// waits for the reply to appear below it.
+    private func replyToOnlyComment(app: XCUIApplication, commentText: String) {
         let replyButton = app.buttons["ReplyToCommentThreadButton"]
         XCTAssertTrue(replyButton.waitForExistence(timeout: TestConstants.shortTimeout))
         
@@ -1008,10 +1029,10 @@ final class Positive_Only_SocialUITests: XCTestCase {
     /// keyboard so the buttons it was covering (Register, Login, …) become
     /// reachable again. Exercised on the Register screen; the dismissal itself
     /// is purely a UI behavior, though the test first clears any signed-in
-    /// state via `returnToWelcomeIfSignedIn` to reach the Welcome → Register flow.
+    /// state via `launchToWelcome` to reach the Welcome → Register flow.
     @MainActor
     func testTappingOutsideFieldDismissesKeyboard() throws {
-        try returnToWelcomeIfSignedIn(app: app)
+        try launchToWelcome()
 
         // Navigate to the Register screen. Same shared assertion and
         // alert-clearing as registerUser: this test reaches Welcome after a
@@ -1050,7 +1071,8 @@ final class Positive_Only_SocialUITests: XCTestCase {
     @MainActor
     func testAutomaticLoginAfterRememberMe() throws {
         
-        try returnToWelcomeIfSignedIn(app: app)
+        // Not accepted yet: this test answers the re-accept alert itself.
+        try launchToWelcome(seeding: StubSeed(policiesAccepted: false))
         
         try loginUser(app: app, username: testUsername, password: strongPassword, rememberMe: true)
         
@@ -1066,7 +1088,8 @@ final class Positive_Only_SocialUITests: XCTestCase {
     @MainActor
     func testDecliningPrivacyPolicyUpdateLogsOut() throws {
 
-        try returnToWelcomeIfSignedIn(app: app)
+        // Not accepted yet: this test answers the re-accept alert itself.
+        try launchToWelcome(seeding: StubSeed(policiesAccepted: false))
 
         // Sign in without going through loginUser, which accepts the alert.
         assertOnWelcomeView(app: app)
@@ -1107,7 +1130,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
     /// stubbed backend applies the same consent gate as login_user_google.
     @MainActor
     func testGoogleSignUpFromLoginAsksForConsentFirst() throws {
-        try returnToWelcomeIfSignedIn(app: app)
+        try launchToWelcome()
         assertOnWelcomeView(app: app)
         tapClearingSystemAlerts(app.buttons["LoginText"])
         assertOnLoginView(app: app)
@@ -1167,7 +1190,7 @@ final class Positive_Only_SocialUITests: XCTestCase {
     @MainActor
     func testDeleteAccount() throws {
         
-        try returnToWelcomeIfSignedIn(app: app)
+        try launchToWelcome()
         
         // Remember me is true here so we can test that the deleting clears the token
         try loginUser(app: app, username: testUsername, password: strongPassword, rememberMe: true)
@@ -1216,7 +1239,8 @@ final class Positive_Only_SocialUITests: XCTestCase {
     @MainActor
     func testResetPassword() throws {
         
-        try returnToWelcomeIfSignedIn(app: app)
+        // Not accepted yet: this test answers the re-accept alert itself.
+        try launchToWelcome(seeding: StubSeed(policiesAccepted: false))
 
         // The account is seeded (issue #377), so go straight to the login form
         // and start the forgot-password flow from there.
@@ -1334,22 +1358,13 @@ final class Positive_Only_SocialUITests: XCTestCase {
     @MainActor
     func testFollowAndUnfollowFromSearch() throws {
         
-        try returnToWelcomeIfSignedIn(app: app)
+        try launchToWelcome()
 
         // The other user is seeded (issue #377), so there is no need to create
         // it through the registration UI and log back out first.
         try loginUser(app: app, username: testUsername, password: strongPassword, rememberMe: false)
 
-        let userSearchField = app.searchFields["Search for Users"]
-        XCTAssertTrue(userSearchField.waitForExistence(timeout: TestConstants.shortTimeout))
-        userSearchField.tap()
-        typeText(element: userSearchField, text: otherTestUsername)
-        
-        let userLink = app.buttons[otherTestUsername]
-        XCTAssertTrue(userLink.waitForExistence(timeout: TestConstants.shortTimeout))
-        userLink.tap()
-        
-        assertOnProfileView(app: app)
+        openProfileFromSearch(app: app, username: otherTestUsername)
         
         let followersLabel = app.staticTexts["FollowersCount"]
         let followButton = app.buttons["FollowButton"]
@@ -1394,20 +1409,12 @@ final class Positive_Only_SocialUITests: XCTestCase {
     
     @MainActor
     func testFollowAndUnfollowFromPost() throws {
-        
-        try returnToWelcomeIfSignedIn(app: app)
-        
-        try loginUser(app: app, username: testUsername, password: strongPassword, rememberMe: false)
-        
-        try makePost(app: app, postText: "Some Post Caption")
-        
-        try logoutUserFromHome(app: app)
-        
+
+        try launchToWelcome(seeding: StubSeed(posts: [.init(author: testUsername, caption: "Some Post Caption")]))
+
         try loginUser(app: app, username: otherTestUsername, password: strongPassword, rememberMe: false)
-        
-        let feedTab = app.buttons["Feed"]
-        XCTAssertTrue(feedTab.waitForExistence(timeout: TestConstants.shortTimeout))
-        feedTab.tap()
+
+        openTab(app: app, "Feed")
         
         assertOnFeedView(app: app)
         
@@ -1521,34 +1528,12 @@ final class Positive_Only_SocialUITests: XCTestCase {
     
     @MainActor
     func testLikeAndUnlikePost() throws {
-        
-        try returnToWelcomeIfSignedIn(app: app)
 
-        try loginUser(app: app, username: testUsername, password: strongPassword, rememberMe: false)
-        
-        try makePost(app: app, postText: "Some Post Caption")
-        
-        try logoutUserFromHome(app: app)
-        
+        try launchToWelcome(seeding: StubSeed(posts: [.init(author: testUsername, caption: "Some Post Caption")]))
+
         try loginUser(app: app, username: otherTestUsername, password: strongPassword, rememberMe: false)
-        
-        let feedTab = app.buttons["Feed"]
-        XCTAssertTrue(feedTab.waitForExistence(timeout: TestConstants.shortTimeout))
-        feedTab.tap()
-        
-        assertOnFeedView(app: app)
-        
-        // First, get the query for all elements matching our identifier.
-        // (NavigationLinks are 'buttons' in the accessibility tree)
-        let allPostsQuery = app.buttons.matching(identifier: "ForYouPostImage")
 
-        // Now, get the specific element at index 0 (the first one)
-        let firstPostElement = allPostsQuery.element(boundBy: 0)
-
-        XCTAssertTrue(firstPostElement.waitForExistence(timeout: TestConstants.shortTimeout))
-        firstPostElement.tap()
-
-        assertOnPostDetailView(app: app)
+        openFirstPostInFeed(app: app)
 
         let postImage = app.buttons["PostImage"]
         XCTAssertTrue(postImage.waitForExistence(timeout: TestConstants.shortTimeout))
@@ -1589,11 +1574,12 @@ final class Positive_Only_SocialUITests: XCTestCase {
     }
     
     /// A newly created post shows up in the Home grid in real time (without a
-    /// manual refresh), and tapping it opens the post detail view.
+    /// manual refresh), and tapping it opens the post detail view. Other tests
+    /// seed their posts, so this is the one that goes through the composer.
     @MainActor
     func testOpenPostDetailFromHomeGrid() throws {
 
-        try returnToWelcomeIfSignedIn(app: app)
+        try launchToWelcome()
 
         try loginUser(app: app, username: testUsername, password: strongPassword, rememberMe: false)
 
@@ -1624,25 +1610,12 @@ final class Positive_Only_SocialUITests: XCTestCase {
     @MainActor
     func testOpenPostDetailFromProfileGrid() throws {
 
-        try returnToWelcomeIfSignedIn(app: app)
-
-        try loginUser(app: app, username: testUsername, password: strongPassword, rememberMe: false)
-        try makePost(app: app, postText: "Profile Grid Post")
-        try logoutUserFromHome(app: app)
+        try launchToWelcome(seeding: StubSeed(posts: [.init(author: testUsername, caption: "Profile Grid Post")]))
 
         try loginUser(app: app, username: otherTestUsername, password: strongPassword, rememberMe: false)
 
         // Search for the author and open their profile.
-        let userSearchField = app.searchFields["Search for Users"]
-        XCTAssertTrue(userSearchField.waitForExistence(timeout: TestConstants.shortTimeout))
-        userSearchField.tap()
-        typeText(element: userSearchField, text: testUsername)
-
-        let userLink = app.buttons[testUsername]
-        XCTAssertTrue(userLink.waitForExistence(timeout: TestConstants.shortTimeout))
-        userLink.tap()
-
-        assertOnProfileView(app: app)
+        openProfileFromSearch(app: app, username: testUsername)
 
         let profilePosts = app.buttons.matching(identifier: "ProfilePostImage")
         expectation(for: NSPredicate(format: "count >= 1"), evaluatedWith: profilePosts, handler: nil)
@@ -1659,42 +1632,13 @@ final class Positive_Only_SocialUITests: XCTestCase {
     @MainActor
     func testOpenPostDetailFromFollowingFeed() throws {
 
-        try returnToWelcomeIfSignedIn(app: app)
-
-        try loginUser(app: app, username: testUsername, password: strongPassword, rememberMe: false)
-        try makePost(app: app, postText: "Following Feed Post")
-        try logoutUserFromHome(app: app)
+        try launchToWelcome(seeding: StubSeed(
+            posts: [.init(author: testUsername, caption: "Following Feed Post")],
+            follows: [.init(follower: otherTestUsername, followed: testUsername)]))
 
         try loginUser(app: app, username: otherTestUsername, password: strongPassword, rememberMe: false)
 
-        // Follow the author so their post shows up in the Following feed.
-        let userSearchField = app.searchFields["Search for Users"]
-        XCTAssertTrue(userSearchField.waitForExistence(timeout: TestConstants.shortTimeout))
-        userSearchField.tap()
-        typeText(element: userSearchField, text: testUsername)
-
-        let userLink = app.buttons[testUsername]
-        XCTAssertTrue(userLink.waitForExistence(timeout: TestConstants.shortTimeout))
-        userLink.tap()
-
-        assertOnProfileView(app: app)
-
-        let followButton = app.buttons["FollowButton"]
-        XCTAssertTrue(followButton.waitForExistence(timeout: TestConstants.shortTimeout))
-        followButton.tap()
-
-        let followersLabel = app.staticTexts["FollowersCount"]
-        expectation(for: NSPredicate(format: "label == '1'"), evaluatedWith: followersLabel, handler: nil)
-        waitForExpectations(timeout: TestConstants.timeout, handler: nil)
-
-        // Go back to the feed and switch to the Keep Up With tab.
-        let backButton = app.navigationBars.firstMatch.buttons.element(boundBy: 0)
-        XCTAssertTrue(backButton.waitForExistence(timeout: TestConstants.shortTimeout))
-        backButton.tap()
-
-        let feedTab = app.buttons["Feed"]
-        XCTAssertTrue(feedTab.waitForExistence(timeout: TestConstants.shortTimeout))
-        feedTab.tap()
+        openTab(app: app, "Feed")
 
         assertOnFeedView(app: app)
 
@@ -1718,13 +1662,11 @@ final class Positive_Only_SocialUITests: XCTestCase {
     @MainActor
     func testVerifyIdentity() throws {
 
-        try returnToWelcomeIfSignedIn(app: app)
+        try launchToWelcome()
 
         try loginUser(app: app, username: testUsername, password: strongPassword, rememberMe: false)
 
-        let settingsTab = app.buttons["Settings"]
-        XCTAssertTrue(settingsTab.waitForExistence(timeout: TestConstants.shortTimeout))
-        settingsTab.tap()
+        openTab(app: app, "Settings")
         
         assertOnSettingsView(app: app)
         
@@ -1759,13 +1701,11 @@ final class Positive_Only_SocialUITests: XCTestCase {
     @MainActor
     func testEnableTwoFactorAuthentication() throws {
 
-        try returnToWelcomeIfSignedIn(app: app)
+        try launchToWelcome()
 
         try loginUser(app: app, username: testUsername, password: strongPassword, rememberMe: false)
 
-        let settingsTab = app.buttons["Settings"]
-        XCTAssertTrue(settingsTab.waitForExistence(timeout: TestConstants.shortTimeout))
-        settingsTab.tap()
+        openTab(app: app, "Settings")
 
         assertOnSettingsView(app: app)
 
@@ -1822,13 +1762,11 @@ final class Positive_Only_SocialUITests: XCTestCase {
     @MainActor
     func testChangePassword() throws {
 
-        try returnToWelcomeIfSignedIn(app: app)
+        try launchToWelcome()
 
         try loginUser(app: app, username: testUsername, password: strongPassword, rememberMe: false)
 
-        let settingsTab = app.buttons["Settings"]
-        XCTAssertTrue(settingsTab.waitForExistence(timeout: TestConstants.shortTimeout))
-        settingsTab.tap()
+        openTab(app: app, "Settings")
 
         assertOnSettingsView(app: app)
 
@@ -1870,67 +1808,19 @@ final class Positive_Only_SocialUITests: XCTestCase {
 
     @MainActor
     func testLikeAndUnlikeCommentOnPostAndThread() throws {
-        
-        try returnToWelcomeIfSignedIn(app: app)
 
-        try loginUser(app: app, username: testUsername, password: strongPassword, rememberMe: false)
-        
-        try makePost(app: app, postText: "Some Post Caption")
-        
-        try logoutUserFromHome(app: app)
-        
-        try loginUser(app: app, username: otherTestUsername, password: strongPassword, rememberMe: false)
-        
-        makeCommentOnPost(app: app, commentText: "Comment On a Post")
-        
-        let firstBackButton = app.navigationBars.buttons.element(boundBy: 0)
-        XCTAssertTrue(firstBackButton.waitForExistence(timeout: TestConstants.shortTimeout))
-        firstBackButton.tap()
-        
-        assertOnFeedView(app: app)
-        
-        let homeButton = app.buttons["Profile"]
-        XCTAssertTrue(homeButton.waitForExistence(timeout: TestConstants.shortTimeout))
-        homeButton.tap()
-        
-        assertOnHomeView(app: app)
-        
-        makeCommentOnThread(app: app, commentText: "Comment On a Thread")
-        
-        let backButton2 = app.navigationBars.buttons.element(boundBy: 0)
-        XCTAssertTrue(backButton2.waitForExistence(timeout: TestConstants.shortTimeout))
-        backButton2.tap()
-        
-        assertOnFeedView(app: app)
-        
-        let homeButton2 = app.buttons["Profile"]
-        XCTAssertTrue(homeButton2.waitForExistence(timeout: TestConstants.shortTimeout))
-        homeButton2.tap()
-        
-        assertOnHomeView(app: app)
-        
-        try logoutUserFromHome(app: app)
-        
+        try launchToWelcome(seeding: StubSeed(posts: [.init(
+            author: testUsername,
+            caption: "Some Post Caption",
+            threads: [[
+                .init(author: otherTestUsername, text: "Comment On a Post"),
+                .init(author: otherTestUsername, text: "Comment On a Thread"),
+            ]])]))
+
         try loginUser(app: app, username: newTestUsername, password: strongPassword, rememberMe: false)
-        
-        let feedTab = app.buttons["Feed"]
-        XCTAssertTrue(feedTab.waitForExistence(timeout: TestConstants.shortTimeout))
-        feedTab.tap()
-        
-        assertOnFeedView(app: app)
-        
-        // First, get the query for all elements matching our identifier.
-        // (NavigationLinks are 'buttons' in the accessibility tree)
-        let allPostsQuery = app.buttons.matching(identifier: "ForYouPostImage")
 
-        // Now, get the specific element at index 0 (the first one)
-        let firstPostElement = allPostsQuery.element(boundBy: 0)
+        openFirstPostInFeed(app: app)
 
-        XCTAssertTrue(firstPostElement.waitForExistence(timeout: TestConstants.shortTimeout))
-        firstPostElement.tap()
-
-        assertOnPostDetailView(app: app)
-        
         // --- Root comment ---
         let postCommentStackQuery = app.buttons.matching(identifier: "CommentStack")
         let postCommentStack = postCommentStackQuery.element(boundBy: 0)
@@ -2002,55 +1892,31 @@ final class Positive_Only_SocialUITests: XCTestCase {
         assertOnHomeView(app: app)
     }
     
+    /// Commenting on someone's post and replying to a comment through the
+    /// composer. Other tests seed their comments, so this is the one that
+    /// writes them.
+    @MainActor
+    func testCommentAndReplyOnPost() throws {
+
+        try launchToWelcome(seeding: StubSeed(posts: [.init(author: testUsername, caption: "Some Post Caption")]))
+
+        try loginUser(app: app, username: otherTestUsername, password: strongPassword, rememberMe: false)
+
+        openFirstPostInFeed(app: app)
+
+        addCommentToOpenPost(app: app, commentText: "Comment On a Post")
+        replyToOnlyComment(app: app, commentText: "Comment On a Thread")
+    }
+
     @MainActor
     func testReportPost() throws {
-        
-        try returnToWelcomeIfSignedIn(app: app)
-        
-        try loginUser(app: app, username: testUsername, password: strongPassword, rememberMe: false)
-        
-        try makePost(app: app, postText: "Some Post Caption")
-        
-        try logoutUserFromHome(app: app)
-        
+
+        try launchToWelcome(seeding: StubSeed(posts: [.init(author: testUsername, caption: "Some Post Caption")]))
+
         try loginUser(app: app, username: otherTestUsername, password: strongPassword, rememberMe: false)
-        
-        makeCommentOnPost(app: app, commentText: "Comment On a Post")
-        
-        let backButton = app.navigationBars.buttons.element(boundBy: 0)
-        XCTAssertTrue(backButton.waitForExistence(timeout: TestConstants.shortTimeout))
-        backButton.tap()
-        
-        assertOnFeedView(app: app)
-        
-        let homeButton = app.buttons["Profile"]
-        XCTAssertTrue(homeButton.waitForExistence(timeout: TestConstants.shortTimeout))
-        homeButton.tap()
-        
-        assertOnHomeView(app: app)
-        
-        try logoutUserFromHome(app: app)
-        
-        try loginUser(app: app, username: newTestUsername, password: strongPassword, rememberMe: false)
-        
-        let feedTab = app.buttons["Feed"]
-        XCTAssertTrue(feedTab.waitForExistence(timeout: TestConstants.shortTimeout))
-        feedTab.tap()
-        
-        assertOnFeedView(app: app)
-        
-        // First, get the query for all elements matching our identifier.
-        // (NavigationLinks are 'buttons' in the accessibility tree)
-        let allPostsQuery = app.buttons.matching(identifier: "ForYouPostImage")
 
-        // Now, get the specific element at index 0 (the first one)
-        let firstPostElement = allPostsQuery.element(boundBy: 0)
+        openFirstPostInFeed(app: app)
 
-        XCTAssertTrue(firstPostElement.waitForExistence(timeout: TestConstants.shortTimeout))
-        firstPostElement.tap()
-
-        assertOnPostDetailView(app: app)
-        
         let postImage = app.buttons["PostImage"]
         // 2 second press
         XCTAssertTrue(postImage.waitForExistence(timeout: TestConstants.shortTimeout))
@@ -2095,13 +1961,11 @@ final class Positive_Only_SocialUITests: XCTestCase {
     @MainActor
     func testDeleteOwnPost() throws {
 
-        try returnToWelcomeIfSignedIn(app: app)
+        try launchToWelcome(seeding: StubSeed(posts: [.init(author: testUsername, caption: "Post To Delete")]))
 
         try loginUser(app: app, username: testUsername, password: strongPassword, rememberMe: false)
 
-        try makePost(app: app, postText: "Post To Delete")
-
-        // The For You feed excludes the user's own posts, so open the new post
+        // The For You feed excludes the user's own posts, so open the post
         // from the Home grid instead.
         openOwnPostFromHomeGrid(app: app)
 
@@ -2138,17 +2002,16 @@ final class Positive_Only_SocialUITests: XCTestCase {
     @MainActor
     func testDeleteOwnComment() throws {
 
-        try returnToWelcomeIfSignedIn(app: app)
+        try launchToWelcome(seeding: StubSeed(posts: [.init(
+            author: testUsername,
+            caption: "Some Post Caption",
+            threads: [[.init(author: testUsername, text: "Comment To Delete")]])]))
 
         try loginUser(app: app, username: testUsername, password: strongPassword, rememberMe: false)
 
-        try makePost(app: app, postText: "Some Post Caption")
-
-        // Comment on the user's own post, ending on the Post Detail view. The
-        // For You feed excludes the user's own posts, so navigate to the post
+        // The For You feed excludes the user's own posts, so navigate to the post
         // through the Home grid.
         openOwnPostFromHomeGrid(app: app)
-        addCommentToOpenPost(app: app, commentText: "Comment To Delete")
 
         let commentStack = app.buttons.matching(identifier: "CommentStack").element(boundBy: 0)
         XCTAssertTrue(commentStack.waitForExistence(timeout: TestConstants.shortTimeout))
@@ -2188,61 +2051,19 @@ final class Positive_Only_SocialUITests: XCTestCase {
 
     @MainActor
     func testReportComment() throws {
-        
-        try returnToWelcomeIfSignedIn(app: app)
-        
-        try loginUser(app: app, username: testUsername, password: strongPassword, rememberMe: false)
-        
-        try makePost(app: app, postText: "Some Post Caption")
-        
-        try logoutUserFromHome(app: app)
-        
-        try loginUser(app: app, username: otherTestUsername, password: strongPassword, rememberMe: false)
-        
-        makeCommentOnPost(app: app, commentText: "Comment On a Post")
-        
-        let backButton = app.navigationBars.buttons.element(boundBy: 0)
-        XCTAssertTrue(backButton.waitForExistence(timeout: TestConstants.shortTimeout))
-        backButton.tap()
-        
-        assertOnFeedView(app: app)
-        
-        let homeButton = app.buttons["Profile"]
-        XCTAssertTrue(homeButton.waitForExistence(timeout: TestConstants.shortTimeout))
-        homeButton.tap()
-        
-        assertOnHomeView(app: app)
-        
-        makeCommentOnThread(app: app, commentText: "Comment On a Thread")
-        
-        let backButton2 = app.navigationBars.buttons.element(boundBy: 0)
-        XCTAssertTrue(backButton2.waitForExistence(timeout: TestConstants.shortTimeout))
-        backButton2.tap()
-        
-        assertOnHomeView(app: app)
-        
-        try logoutUserFromHome(app: app)
-        
+
+        try launchToWelcome(seeding: StubSeed(posts: [.init(
+            author: testUsername,
+            caption: "Some Post Caption",
+            threads: [[
+                .init(author: otherTestUsername, text: "Comment On a Post"),
+                .init(author: otherTestUsername, text: "Comment On a Thread"),
+            ]])]))
+
         try loginUser(app: app, username: newTestUsername, password: strongPassword, rememberMe: false)
-        
-        let feedTab = app.buttons["Feed"]
-        XCTAssertTrue(feedTab.waitForExistence(timeout: TestConstants.shortTimeout))
-        feedTab.tap()
-        
-        assertOnFeedView(app: app)
-        
-        // First, get the query for all elements matching our identifier.
-        // (NavigationLinks are 'buttons' in the accessibility tree)
-        let allPostsQuery = app.buttons.matching(identifier: "ForYouPostImage")
 
-        // Now, get the specific element at index 0 (the first one)
-        let firstPostElement = allPostsQuery.element(boundBy: 0)
+        openFirstPostInFeed(app: app)
 
-        XCTAssertTrue(firstPostElement.waitForExistence(timeout: TestConstants.shortTimeout))
-        firstPostElement.tap()
-
-        assertOnPostDetailView(app: app)
-        
         let commentStackQuery = app.buttons.matching(identifier: "CommentStack")
         let commentStack = commentStackQuery.element(boundBy: 0)
         // 2 second press
@@ -2309,6 +2130,8 @@ final class Positive_Only_SocialUITests: XCTestCase {
 
     @MainActor
     func testLaunchPerformance() throws {
+        try launchToWelcome()
+
         // This measures how long it takes to launch your application.
         measure(metrics: [XCTApplicationLaunchMetric()]) {
             app.launch()
@@ -2320,31 +2143,17 @@ final class Positive_Only_SocialUITests: XCTestCase {
             }
             
         }
-        
-        // Not pre-seeded, so this exercises real account creation.
-        try registerUser(app: app, username: unseededTestUsername, password: strongPassword)
-        assertOnHomeView(app: app)
     }
 
     @MainActor
     func testBlockAndUnblockUser() throws {
         
-        try returnToWelcomeIfSignedIn(app: app)
+        try launchToWelcome()
         
         // The other user is seeded (issue #377), so login as the main user directly.
         try loginUser(app: app, username: testUsername, password: strongPassword, rememberMe: false)
         
-        // Search for user
-        let userSearchField = app.searchFields["Search for Users"]
-        XCTAssertTrue(userSearchField.waitForExistence(timeout: TestConstants.shortTimeout))
-        userSearchField.tap()
-        typeText(element: userSearchField, text: otherTestUsername)
-        
-        let userLink = app.buttons[otherTestUsername]
-        XCTAssertTrue(userLink.waitForExistence(timeout: TestConstants.shortTimeout))
-        userLink.tap()
-        
-        assertOnProfileView(app: app)
+        openProfileFromSearch(app: app, username: otherTestUsername)
         
         // Initially "Block" button should be visible
         let blockButton = app.buttons["Block"]
