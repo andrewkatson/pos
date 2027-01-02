@@ -77,6 +77,13 @@ struct Positive_Only_SocialTests_GoogleSignIn {
         #expect(request.nonce.isEmpty == false)
     }
 
+    @Test func testAuthorizationRequest_UsesTheBackendsNonceWhenGivenOne() throws {
+        let request = try #require(GoogleOAuth.authorizationRequest(clientID: Self.clientID, nonce: "from-the-backend"))
+        let items = URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.queryItems
+        #expect(items?.first { $0.name == "nonce" }?.value == "from-the-backend")
+        #expect(request.nonce == "from-the-backend")
+    }
+
     @Test func testAuthorizationRequest_RedirectsToTheReversedClientIdScheme() throws {
         let request = try #require(GoogleOAuth.authorizationRequest(clientID: Self.clientID))
         #expect(request.callbackScheme == Self.reversed)

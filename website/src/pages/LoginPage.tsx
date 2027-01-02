@@ -11,11 +11,12 @@ import {
   GOOGLE_SIGN_IN_FAILED_MESSAGE,
   GOOGLE_SIGN_IN_MESSAGES,
   INVALID_TWO_FACTOR_CHALLENGE,
+  PASSKEY_MESSAGES,
   POLICY_ACCEPTANCE_REQUIRED,
   apiClient,
 } from '../api/client'
 import type { ApiError } from '../api/client'
-import type { AuthResponse } from '../api/types'
+import type { AuthResponse, PasskeyCredentialJSON } from '../api/types'
 import { isTwoFactorRequired } from '../api/types'
 import {
   clearRemembered,
@@ -23,6 +24,12 @@ import {
   markRemembered,
   persistSession,
 } from '../api/session'
+import {
+  PasskeyCancelledError,
+  getPasskey,
+  isPasskeySupported,
+  waitForAutofillPasskey,
+} from '../auth/passkeys'
 import { POLICY_VERSION } from '../privacyPolicy'
 import { markPrivacyPolicyAccepted } from '../auth/privacyPolicyConsent'
 import { registerForPush } from '../push/webPush'
@@ -206,6 +213,47 @@ function LoginPage() {
     }
   }
 
+  /** Trade a passkey for a session (issue #694). `obtain` gets it from the
+   * browser, by way of the button's prompt or the username field's autofill. */
+  async function signInWithPasskey(obtain: () => Promise<PasskeyCredentialJSON>) {
+    if (isLoading) return
+    setErrorMessage(null)
+    setIsLoading(true)
+    try {
+      const credential = await obtain()
+      completeLogin(await apiClient.loginWithPasskey({ credential, remember_me: rememberMe }))
+    } catch (err) {
+      // Closing the browser's prompt is a choice, not a failure.
+      if (err instanceof PasskeyCancelledError) return
+      const message = (err as ApiError).message
+      setErrorMessage(PASSKEY_MESSAGES[message] ?? message ?? 'Passkey sign-in failed. Please try again.')
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  // The latest version, for the autofill effect below: it outlives the render
+  // that started it, and must see the current "Remember Me".
+  const signInWithPasskeyRef = useRef(signInWithPasskey)
+  useEffect(() => {
+    signInWithPasskeyRef.current = signInWithPasskey
+  })
+
+  // Offer passkeys in the username field's autofill whenever the login form is
+  // idle. It stops while anything else is going on, which also makes way for the
+  // button's own prompt: a browser allows one passkey request at a time.
+  const canAutofillPasskey = !isLoading && challengeToken === null && pendingGoogleToken === null
+  useEffect(() => {
+    if (!canAutofillPasskey || apiClient.isAuthenticated()) return
+    const stop = new AbortController()
+    void waitForAutofillPasskey(() => apiClient.getPasskeyLoginOptions(), stop.signal).then(credential => {
+      if (credential && !stop.signal.aborted) {
+        void signInWithPasskeyRef.current(() => Promise.resolve(credential))
+      }
+    })
+    return () => stop.abort()
+  }, [canAutofillPasskey])
+
   async function handleTwoFactorSubmit(e: FormEvent) {
     e.preventDefault()
     // Guard against re-entry while a request is already in flight, and clear
@@ -363,7 +411,7 @@ function LoginPage() {
                   className="auth-input"
                   type="text"
                   inputMode="email"
-                  autoComplete="username"
+                  autoComplete="username webauthn"
                   autoCapitalize="none"
                   value={usernameOrEmail}
                   onChange={e => setUsernameOrEmail(e.target.value)}
@@ -421,6 +469,22 @@ function LoginPage() {
             >
               Forgot Password?
             </button>
+
+            {/* Neither removed nor `disabled` while busy: either would lose the
+                keyboard user's place when the prompt is closed or refused.
+                signInWithPasskey ignores the click. */}
+            {isPasskeySupported() && (
+              <button
+                type="button"
+                className="auth-button auth-button--secondary"
+                aria-disabled={isLoading}
+                onClick={() =>
+                  void signInWithPasskey(async () => getPasskey(await apiClient.getPasskeyLoginOptions()))
+                }
+              >
+                Sign in with a passkey
+              </button>
+            )}
 
             {/* Sits below the password form so the primary path stays first,
                 and honours the same "Remember Me" toggle above it. */}

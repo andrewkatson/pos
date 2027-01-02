@@ -47,7 +47,12 @@ class VerifyGoogleIdTokenTests(SimpleTestCase):
             # Lower-cased so it matches consistently against stored addresses.
             'email': 'someone@example.com',
             'email_verified': True,
+            'nonce': None,
         })
+
+    def test_the_nonce_is_passed_on(self):
+        with patch(VERIFY_OAUTH2_PATH, return_value=google_claims(nonce='ours')):
+            self.assertEqual(verify_google_id_token('a.b.c')['nonce'], 'ours')
 
     def test_bare_accounts_google_com_issuer_is_accepted(self):
         with patch(VERIFY_OAUTH2_PATH, return_value=google_claims(iss='accounts.google.com')):

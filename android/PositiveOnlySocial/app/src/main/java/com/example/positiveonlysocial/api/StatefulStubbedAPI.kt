@@ -2,6 +2,8 @@ package com.example.positiveonlysocial.api
 
 import com.example.positiveonlysocial.data.constants.Constants
 import com.example.positiveonlysocial.data.model.*
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.ResponseBody.Companion.toResponseBody
 import retrofit2.Response
@@ -119,6 +121,8 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         var totpSecret: String? = null,
         var totpEnabled: Boolean = false,
         val recoveryCodes: MutableList<String> = mutableListOf(),
+        // Passkeys (issue #694), by the device's credential id.
+        val passkeys: MutableMap<String, Passkey> = linkedMapOf(),
         // Profile photo (issue #7). Only the approved photo is ever exposed to
         // others; the pending upload is the owner's immediate preview. Status is
         // one of "none"|"pending"|"approved"|"rejected".
@@ -538,6 +542,134 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         return Response.success(AuthResponse(sessionToken, user.username, user.id, seriesId, cookieToken))
     }
 
+    // ============================================================================================
+    // passkeys (issue #694)
+    // ============================================================================================
+
+    // The stub can't check signatures; it only tracks which credential ids
+    // belong to whom and that each challenge is used once. The value is who a
+    // challenge was issued to, null for a sign-in.
+    private val passkeyChallenges = mutableMapOf<String, String?>()
+    private val passkeyGoogleNonces = mutableMapOf<String, String>()
+
+    private fun passkeyOptions(userId: String?, build: JsonObject.() -> Unit): Response<PasskeyOptionsResponse> {
+        val challenge = UUID.randomUUID().toString()
+        passkeyChallenges[challenge] = userId
+        return Response.success(PasskeyOptionsResponse(JsonObject().apply {
+            addProperty("challenge", challenge)
+            build()
+        }))
+    }
+
+    /** A new password, or turning on two-factor, cancels any passkey still being added, as on the backend. */
+    private fun cancelPasskeyChallenges(userId: String) {
+        passkeyChallenges.values.removeIf { it == userId }
+        passkeyGoogleNonces.values.removeIf { it == userId }
+    }
+
+    private fun spendPasskeyChallenge(credential: JsonObject, userId: String?): Boolean {
+        val challenge = try {
+            val clientData = credential.getAsJsonObject("response")["clientDataJSON"].asString
+            JsonParser.parseString(String(java.util.Base64.getUrlDecoder().decode(clientData)))
+                .asJsonObject["challenge"].asString
+        } catch (e: Exception) {
+            return false
+        }
+        if (challenge !in passkeyChallenges || passkeyChallenges[challenge] != userId) return false
+        passkeyChallenges.remove(challenge)
+        return true
+    }
+
+    override suspend fun getPasskeyLoginOptions(): Response<PasskeyOptionsResponse> =
+        passkeyOptions(null) { addProperty("rpId", "smiling.social") }
+
+    override suspend fun loginWithPasskey(request: PasskeyLoginRequest): Response<AuthResponse> {
+        if (!spendPasskeyChallenge(request.credential, null)) return errorGeneric(400, ApiErrors.INVALID_PASSKEY)
+        val credentialId = request.credential["id"].asString
+        val user = users.find { credentialId in it.passkeys } ?: return errorGeneric(400, ApiErrors.INVALID_PASSKEY)
+        user.passkeys.computeIfPresent(credentialId) { _, passkey ->
+            passkey.copy(lastUsedTime = System.currentTimeMillis().toString())
+        }
+
+        val sessionToken = UUID.randomUUID().toString()
+        sessions.add(SessionMock(sessionToken, user.id, "127.0.0.1"))
+        simulatedAuthToken = sessionToken
+
+        var seriesId: String? = null
+        var cookieToken: String? = null
+        if (request.rememberMe.toBoolean()) {
+            seriesId = UUID.randomUUID().toString()
+            cookieToken = UUID.randomUUID().toString()
+            loginCookies.add(LoginCookieMock(seriesId, cookieToken, user.id))
+        }
+        return Response.success(AuthResponse(sessionToken, user.username, user.id, seriesId, cookieToken))
+    }
+
+    override suspend fun getPasskeys(token: String): Response<PasskeysResponse> {
+        val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Invalid session")
+        return Response.success(
+            PasskeysResponse(
+                passkeys = user.passkeys.values.toList(),
+                hasPassword = !user.passwordHash.startsWith("no-password-"),
+                totpEnabled = user.totpEnabled
+            )
+        )
+    }
+
+    override suspend fun getPasskeyGoogleNonce(token: String): Response<PasskeyGoogleNonceResponse> {
+        val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Invalid session")
+        val nonce = UUID.randomUUID().toString()
+        passkeyGoogleNonces[nonce] = user.id
+        return Response.success(PasskeyGoogleNonceResponse(nonce))
+    }
+
+    override suspend fun startAddingPasskey(
+        token: String,
+        request: StartAddingPasskeyRequest
+    ): Response<PasskeyOptionsResponse> {
+        val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Invalid session")
+        val isOwner = if (user.passwordHash.startsWith("no-password-")) {
+            val claims = request.idToken?.let(::decodeIdTokenClaims)
+            claims != null && claims["sub"] == user.googleSub &&
+                claims["nonce"]?.let { passkeyGoogleNonces.remove(it, user.id) } == true
+        } else {
+            request.password == user.passwordHash
+        }
+        if (!isOwner) return errorGeneric(400, ApiErrors.REAUTHENTICATION_REQUIRED)
+        // Recovery codes are single-use: consume on success.
+        if (user.totpEnabled && request.totpCode != STUB_TOTP_CODE && !user.recoveryCodes.remove(request.recoveryCode)) {
+            return errorGeneric(400, ApiErrors.INVALID_TWO_FACTOR_CODE)
+        }
+        return passkeyOptions(user.id) {
+            add("rp", JsonObject().apply { addProperty("id", "smiling.social") })
+        }
+    }
+
+    override suspend fun finishAddingPasskey(
+        token: String,
+        request: FinishAddingPasskeyRequest
+    ): Response<AddPasskeyResponse> {
+        val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Invalid session")
+        if (!spendPasskeyChallenge(request.credential, user.id)) return errorGeneric(400, ApiErrors.INVALID_PASSKEY)
+        val credentialId = request.credential["id"].asString
+        if (users.any { credentialId in it.passkeys }) return errorGeneric(400, ApiErrors.INVALID_PASSKEY)
+        val passkey = Passkey(
+            passkeyId = UUID.randomUUID().toString(),
+            name = request.name.ifBlank { "Passkey" },
+            creationTime = System.currentTimeMillis().toString()
+        )
+        user.passkeys[credentialId] = passkey
+        return Response.success(AddPasskeyResponse(passkey))
+    }
+
+    override suspend fun deletePasskey(token: String, passkeyId: String): Response<GenericResponse> {
+        val user = getAuthorizedUser(token) ?: return error(401, "Invalid session")
+        if (!user.passkeys.values.removeIf { it.passkeyId == passkeyId }) {
+            return error(404, "No passkey with that identifier")
+        }
+        return Response.success(GenericResponse("Passkey removed", null))
+    }
+
     override suspend fun setupTotp(token: String): Response<TotpSetupResponse> {
         val user = getAuthorizedUser(token) ?: return errorGeneric(401, "Invalid session")
         if (user.totpEnabled) {
@@ -575,6 +707,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             return errorGeneric(400, "Invalid two-factor code")
         }
         user.totpEnabled = true
+        cancelPasskeyChallenges(user.id)
         user.recoveryCodes.clear()
         repeat(10) {
             user.recoveryCodes.add(UUID.randomUUID().toString().replace("-", "").lowercase().take(10))
@@ -813,6 +946,7 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
             return error(400, "New password must be different from the current password")
         }
         user.passwordHash = request.newPassword
+        cancelPasskeyChallenges(user.id)
         // Evict the account's other sessions (and any remember-me cookies) but
         // keep the current one, so a leaked session can't outlive the change.
         sessions.removeIf { it.userId == user.id && it.managementToken != token }
@@ -852,6 +986,8 @@ class StatefulStubbedAPI : PositiveOnlySocialAPI {
         if (user != null && user.resetToken != null && user.resetToken == request.resetToken) {
             user.passwordHash = request.password
             user.resetToken = null
+            user.passkeys.clear()
+            cancelPasskeyChallenges(user.id)
             return Response.success(GenericResponse("Password reset successfully", null))
         }
         return error(400, "Invalid reset token or no user with that username or email")

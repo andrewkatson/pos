@@ -1696,10 +1696,10 @@ test('editComment is author-only and keeps the original on a rejection (#462)', 
 // ---------------------------------------------------------------------------
 
 /** An unsigned token carrying the claims the stub reads. Not a credential. */
-function googleIdToken(sub: string, email: string): string {
+function googleIdToken(sub: string, email: string, nonce?: string): string {
   const encode = (value: object) =>
     btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-  return `${encode({ alg: 'none' })}.${encode({ sub, email, email_verified: true })}.sig`
+  return `${encode({ alg: 'none' })}.${encode({ sub, email, email_verified: true, nonce })}.sig`
 }
 
 test('a Google sign-in that would create an account is refused without consent', async () => {
@@ -1825,4 +1825,90 @@ test('an original replaces the photo of your own post and uses a slot (#651)', a
   await register(api, 'bob')
   expect(await api.getPostDetails(post_identifier)).not.toHaveProperty('image_replacement')
   await expect(api.replacePostImage(post_identifier, 'http://img/x.jpg')).rejects.toBeInstanceOf(ApiError)
+})
+
+describe('passkeys (issue #694)', () => {
+  const unpadded = (text: string) => text.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+
+  /** What a browser answers: it decodes the challenge to bytes and encodes those again. */
+  function answer(challenge: string, id = 'device-1') {
+    const bytes = atob(challenge.replace(/-/g, '+').replace(/_/g, '/'))
+    const clientDataJSON = unpadded(btoa(JSON.stringify({ challenge: unpadded(btoa(bytes)) })))
+    return { id, rawId: id, type: 'public-key', response: { clientDataJSON } } as never
+  }
+
+  const approve = async (api: StatefulStubbedAPI, password = 'password123') =>
+    (await api.startAddingPasskey({ password })).challenge
+
+  test('challenges survive the trip through a browser', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'ada')
+    // Ids in the stub grow, so try challenges of several lengths.
+    for (let i = 0; i < 12; i++) {
+      await api.finishAddingPasskey({ credential: answer(await approve(api), `device-${i}`) })
+      const { challenge } = await api.getPasskeyLoginOptions()
+      const session = await api.loginWithPasskey({ credential: answer(challenge, `device-${i}`) })
+      expect(session.username).toBe('ada')
+    }
+  })
+
+  test('changing the password cancels a passkey being added but keeps finished ones', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'ada')
+    await api.finishAddingPasskey({ credential: answer(await approve(api)) })
+    const pending = await approve(api)
+
+    await api.changePassword({ password: 'password123', new_password: 'NewPassword1-' })
+
+    await expect(
+      api.finishAddingPasskey({ credential: answer(pending, 'device-2') }),
+    ).rejects.toMatchObject({ message: 'invalid_passkey' })
+    expect((await api.getPasskeys()).passkeys).toHaveLength(1)
+  })
+
+  test('turning on two-factor cancels a passkey being added', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'ada')
+    const pending = await approve(api)
+    await api.setupTotp()
+    await api.confirmTotp({ password: 'password123', totp_code: STUB_TOTP_CODE })
+    await expect(
+      api.finishAddingPasskey({ credential: answer(pending) }),
+    ).rejects.toMatchObject({ message: 'invalid_passkey' })
+  })
+
+  test('a Google-only account needs a token with a new nonce', async () => {
+    const api = new StatefulStubbedAPI()
+    const signInToken = googleIdToken('sub-1', 'hopefulperson@example.com')
+    await api.loginWithGoogle({ id_token: signInToken, accepted_policies: true })
+    const refused = { message: 'reauthentication_required' }
+    await expect(api.startAddingPasskey({ id_token: signInToken })).rejects.toMatchObject(refused)
+
+    const nonce = await api.getPasskeyGoogleNonce()
+    const id_token = googleIdToken('sub-1', 'hopefulperson@example.com', nonce)
+    const { challenge } = await api.startAddingPasskey({ id_token })
+    await expect(api.startAddingPasskey({ id_token })).rejects.toMatchObject(refused)
+    await api.finishAddingPasskey({ credential: answer(challenge) })
+    expect((await api.getPasskeys()).passkeys).toHaveLength(1)
+  })
+
+  test('resetting the password cancels a passkey being added', async () => {
+    const api = new StatefulStubbedAPI()
+    await register(api, 'ada')
+    const pending = await approve(api)
+
+    await api.requestReset({ username_or_email: 'ada' })
+    const { reset_token } = await api.verifyReset({
+      username_or_email: 'ada',
+      verification_token: 'stub_verification_token_ada',
+    })
+    await api.resetPassword({
+      username: 'ada', email: 'ada@example.com', password: 'newpassword1', reset_token,
+    })
+    await api.login({ username_or_email: 'ada', password: 'newpassword1' })
+
+    await expect(
+      api.finishAddingPasskey({ credential: answer(pending) }),
+    ).rejects.toMatchObject({ message: 'invalid_passkey' })
+  })
 })

@@ -71,6 +71,12 @@ struct ResetPasswordView: View {
                     }
                 }
 
+                Section {
+                    Text("Resetting your password also removes any passkeys on your account.")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+
                 Button("Reset Password and Login") {
                     Task {
                         await performReset()

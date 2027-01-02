@@ -10,3 +10,13 @@ export function focusableIn(root: HTMLElement | null): HTMLElement[] {
     ),
   )
 }
+
+/** What to give the focus back to once a dialog opening now has closed. A menu
+ * closes as its row opens a dialog, so then it is the button the menu belongs to. */
+export function findOpener(): HTMLElement | null {
+  const focused = document.activeElement
+  if (focused?.closest('[role="menu"]')) {
+    return document.querySelector<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"]')
+  }
+  return focused instanceof HTMLElement ? focused : null
+}

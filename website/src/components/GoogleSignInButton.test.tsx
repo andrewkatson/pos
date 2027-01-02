@@ -75,6 +75,16 @@ test('never signs someone in without them asking', async () => {
   })
 })
 
+test('a nonce is passed to Google', async () => {
+  const { google, google_ } = fakeGoogle()
+  loadGoogleIdentityServices.mockResolvedValue(google)
+
+  render(<GoogleSignInButton onCredential={vi.fn()} nonce="from-the-backend" />)
+
+  await waitFor(() => expect(google_.id.initialize).toHaveBeenCalled())
+  expect(google_.id.initialize.mock.calls[0][0]).toMatchObject({ nonce: 'from-the-backend' })
+})
+
 test('the button label follows the page it is on', async () => {
   const { google, google_ } = fakeGoogle()
   loadGoogleIdentityServices.mockResolvedValue(google)

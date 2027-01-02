@@ -1,9 +1,13 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { findOpener } from '../utils/focusable'
 
 interface ModalProps {
   title: string
   /** Optional plain-text body rendered above `children`. */
   body?: string
+  /** What to give the focus back to, for a dialog that took another's place.
+   * By default, whatever has the focus as this one opens. */
+  opener?: HTMLElement | null
   children: ReactNode
 }
 
@@ -21,13 +25,13 @@ interface ModalProps {
  * reach the controls behind it. Focus starts in the dialog, on its `autoFocus`
  * control if it has one, and returns to whatever opened it.
  */
-function Modal({ title, body, children }: ModalProps) {
+function Modal({ title, body, opener: givenOpener, children }: ModalProps) {
   const titleId = useId()
   const bodyId = useId()
   const overlayRef = useRef<HTMLDivElement>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
   // Read while rendering, before `autoFocus` moves it.
-  const [opener] = useState(findOpener)
+  const [opener] = useState(() => givenOpener ?? findOpener())
 
   useLayoutEffect(() => {
     const madeInert: Element[] = []
@@ -74,16 +78,6 @@ function Modal({ title, body, children }: ModalProps) {
       </div>
     </div>
   )
-}
-
-/** What to give the focus back to. A menu closes as its row opens a dialog, so
- * then it is the button the menu belongs to. */
-function findOpener(): HTMLElement | null {
-  const focused = document.activeElement
-  if (focused?.closest('[role="menu"]')) {
-    return document.querySelector<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"]')
-  }
-  return focused instanceof HTMLElement ? focused : null
 }
 
 export default Modal

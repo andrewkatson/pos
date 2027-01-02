@@ -42,7 +42,7 @@ class GoogleSignUpConsentTest {
     /** Hands back an unsigned token carrying the claims the stub reads. */
     private class FakeGoogleSignIn : GoogleSignInProviding {
         override val isConfigured = true
-        override suspend fun signIn(context: Context): String {
+        override suspend fun signIn(context: Context, nonce: String?): String {
             val flags = Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
             val header = Base64.encodeToString("""{"alg":"none"}""".toByteArray(), flags)
             val claims = """{"sub":"consent-sub","email":"consentperson@example.com","email_verified":true}"""

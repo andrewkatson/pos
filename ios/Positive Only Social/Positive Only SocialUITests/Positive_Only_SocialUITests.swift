@@ -1810,6 +1810,47 @@ final class Positive_Only_SocialUITests: XCTestCase {
         statusAlert.buttons["OK"].tap()
     }
 
+    /// Add a passkey in Settings, log out, and sign in with it (issue #694).
+    @MainActor
+    func testAddPasskeyAndSignInWithIt() throws {
+        try returnToWelcomeIfSignedIn(app: app)
+        try loginUser(app: app, username: testUsername, password: strongPassword, rememberMe: false)
+
+        let settingsTab = app.buttons["Settings"]
+        XCTAssertTrue(settingsTab.waitForExistence(timeout: TestConstants.shortTimeout))
+        settingsTab.tap()
+        assertOnSettingsView(app: app)
+
+        let passkeysRow = app.buttons["PasskeysButton"]
+        scrollIntoView(app: app, element: passkeysRow)
+        passkeysRow.tap()
+
+        let addButton = app.buttons["AddPasskeyButton"]
+        XCTAssertTrue(addButton.waitForExistence(timeout: TestConstants.shortTimeout), "Passkeys screen should offer to add one")
+        addButton.tap()
+
+        let passwordField = app.secureTextFields["PasskeyPasswordField"]
+        XCTAssertTrue(passwordField.waitForExistence(timeout: TestConstants.shortTimeout))
+        typeText(element: passwordField, text: strongPassword)
+        app.buttons["ConfirmAddPasskeyButton"].tap()
+        // Submitting the password makes iOS offer to save it, over the screen.
+        dismissSavePassword(app: app)
+        XCTAssertTrue(app.staticTexts["PasskeyStatusText"].waitForExistence(timeout: TestConstants.shortTimeout), "The new passkey should be confirmed")
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let logoutButton = app.buttons["LogoutButton"]
+        for _ in 0..<5 where !logoutButton.isHittable { app.swipeDown() }
+        try logoutUserFromHome(app: app)
+
+        tapClearingSystemAlerts(app.buttons["LoginText"])
+        assertOnLoginView(app: app)
+        dismissKeyboardIfPresent(app)
+        tapClearingSystemAlerts(app.buttons["PasskeySignInButton"])
+        // No policy alert: this account accepted at its first sign-in above.
+        XCTAssertTrue(app.buttons["Profile"].waitForExistence(timeout: TestConstants.timeout), "The passkey should sign in")
+        assertOnHomeView(app: app)
+    }
+
     @MainActor
     func testChangePassword() throws {
 

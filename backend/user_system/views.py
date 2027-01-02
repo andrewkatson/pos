@@ -27,7 +27,7 @@ from django.views.decorators.http import require_POST, require_GET, require_http
 from django_ratelimit.decorators import ratelimit
 from django_ratelimit.exceptions import Ratelimited
 
-from . import link_preview, moderation, notifications, tasks
+from . import link_preview, moderation, notifications, passkeys, tasks
 from .classifiers import image_classifier, text_classifier, interest_classifier, model_chain
 from .classifiers.classifier_constants import REASON_PHRASES, GENERIC_REASON_CODE
 from .classifiers.classifier_utils import get_available_apis
@@ -64,7 +64,9 @@ from .constants import Patterns, Params, POST_BATCH_SIZE, \
     MAX_GENERATED_USERNAME_ATTEMPTS, \
     USERNAME_CHANGE_COOLDOWN_DAYS, USERNAME_HOLD_DAYS, USERNAME_TAKEN, USERNAME_CHANGE_TOO_SOON, \
     EMAIL_IN_USE, EMAIL_CHANGE_TOKEN_HOURS, REAUTHENTICATION_REQUIRED, \
-    REMEMBER_ME_COOKIE_NAME, REMEMBER_ME_COOKIE_MAX_AGE_SECONDS
+    REMEMBER_ME_COOKIE_NAME, REMEMBER_ME_COOKIE_MAX_AGE_SECONDS, \
+    MAX_PASSKEYS_PER_USER, MAX_PASSKEY_NAME_LENGTH, DEFAULT_PASSKEY_NAME, \
+    INVALID_PASSKEY, PASSKEY_LIMIT_REACHED, INVALID_TWO_FACTOR_CODE
 from .device_identity import get_device_key, get_device_type, is_superseded_by, parse_device_id
 from .feed_algorithm import feed_algorithm
 from .google_auth import GoogleTokenError, is_google_sign_in_configured, verify_google_id_token
@@ -72,7 +74,7 @@ from .input_validator import is_valid_pattern
 from .models import LoginCookie, Session, Post, CommentThread, PositiveOnlySocialUser, Comment, CommentLike, \
     PostLike, SavedPost, UserBlock, UserBan, UserFollow, KnownDevice, Appeal, TwoFactorChallenge, RecoveryCode, \
     InterestCategory, UserFreeformInterest, DeviceToken, NotificationPreference, FollowRequest, AccountReport, \
-    UsernameHold, PostImageReplacement
+    UsernameHold, PostImageReplacement, Passkey
 from .utils import convert_to_bool, generate_login_cookie_token, generate_management_token, generate_series_identifier, \
     get_queryset_batch
 from .cloudfront import sign_compressed_url, sign_original_url
@@ -883,7 +885,7 @@ def _clear_remember_me_cookie(response):
 
 
 def _create_authenticated_session(view_name, request, user, ip, remember_me, extra_response_fields=None,
-                                  use_cookie=False):
+                                  use_cookie=False, notify_device=True):
     """Final step of a successful authentication: Django session login, the
     remember-me cookie (when requested), the API session token, and the
     new-device email. Shared by login_user, login_user_2fa and login_user_google
@@ -898,6 +900,9 @@ def _create_authenticated_session(view_name, request, user, ip, remember_me, ext
 
     `use_cookie` puts the remember-me credentials in the HttpOnly cookie and
     leaves them out of the body.
+
+    `notify_device=False` is for a caller holding a row lock: sending an email
+    must wait until it is released, so that caller does it afterwards.
     """
     if use_cookie:
         # The browser now keeps cookies from this response. The API never reads
@@ -923,7 +928,8 @@ def _create_authenticated_session(view_name, request, user, ip, remember_me, ext
     # Alert the user by email if this login is from a device we have not seen
     # for them before. `request` is required: device identity includes the
     # User-Agent, so omitting it would record a blank one and skew the check.
-    _record_device_and_maybe_notify(user, ip, request=request)
+    if notify_device:
+        _record_device_and_maybe_notify(user, ip, request=request)
 
     response_data = {}
     if extra_response_fields:
@@ -1941,6 +1947,8 @@ def confirm_totp(request):
 
         user.totp_enabled = True
         user.save(update_fields=['totp_enabled'])
+        # A passkey half way through being added was approved without a code.
+        user.passkey_challenges.all().delete()
         raw_codes = _issue_recovery_codes(user)
 
     logger.info(f"Two-factor authentication enabled for user_id: {user.id}")
@@ -2016,6 +2024,279 @@ def disable_totp(request):
 
     logger.info(f"Two-factor authentication disabled for user_id: {user.id}")
     return log_and_return_json("disable_totp", {Fields.totp_enabled: False})
+
+
+# =============================================================================
+# PASSKEY VIEWS (issue #694)
+# =============================================================================
+
+def _passkey_fields(passkey):
+    return {
+        Fields.passkey_id: passkey.id,
+        Fields.name: passkey.name,
+        Fields.creation_time: passkey.creation_time,
+        Fields.last_used_time: passkey.last_used_time,
+    }
+
+
+def _passkey_options_response(view_name, options):
+    response = log_and_return_json(view_name, {Fields.public_key: options})
+    # Carries a one-time challenge.
+    response['Cache-Control'] = 'no-store'
+    return response
+
+
+@api_login_required
+@ratelimit(key='user', rate='30/m', block=True)
+@require_GET
+def get_passkeys(request):
+    """The signed-in account's passkeys, and what adding another will ask for."""
+    logger.info("Endpoint get_passkeys invoked by User")
+    response = log_and_return_json("get_passkeys", {
+        Fields.passkeys: [_passkey_fields(p) for p in request.user.passkeys.order_by('creation_time')],
+        Fields.has_password: request.user.has_usable_password(),
+        Fields.totp_enabled: request.user.totp_enabled,
+    })
+    response['Cache-Control'] = 'no-store'
+    return response
+
+
+@csrf_exempt
+@api_login_required
+@ratelimit(key='user', rate='60/h', block=True)
+@require_POST
+def passkey_google_nonce(request):
+    """A one-time value an account with no password has Google sign into the ID
+    token it then sends to passkey_registration_options. It proves nothing by
+    itself, so a session is enough to ask for one."""
+    logger.info("Endpoint passkey_google_nonce invoked by User")
+    response = log_and_return_json("passkey_google_nonce", {Fields.nonce: passkeys.issue_google_nonce(request.user)})
+    response['Cache-Control'] = 'no-store'
+    return response
+
+
+@csrf_exempt
+@api_login_required
+@ratelimit(key='user', rate='10/h', block=True)
+@require_POST
+def passkey_registration_options(request):
+    """Start adding a passkey: check it is really the owner asking, then hand
+    back the options their device creates it from.
+
+    A passkey is a permanent way in that also skips the two-factor code, so a
+    stolen session must not be enough to add one. The owner re-enters their
+    password (or signs in with Google again, if that is all they have) and, with
+    two-factor authentication on, a code. The challenge in the options then
+    stands as proof of that when the finished passkey comes back.
+    """
+    view_name = "passkey_registration_options"
+    logger.info("Endpoint passkey_registration_options invoked by User")
+    data = _get_json_body(request)
+    if not isinstance(data, dict):
+        return log_and_return_json(view_name, {'error': "Invalid JSON data"}, status=400)
+
+    totp_code = data.get(Fields.totp_code)
+    recovery_code = _normalize_recovery_code(data.get(Fields.recovery_code))
+    invalid_fields = []
+    if totp_code and not (isinstance(totp_code, str) and is_valid_pattern(totp_code, Patterns.totp_code)):
+        invalid_fields.append(Params.totp_code)
+    if recovery_code and not (isinstance(recovery_code, str)
+                              and is_valid_pattern(recovery_code, Patterns.recovery_code)):
+        invalid_fields.append(Params.recovery_code)
+    if totp_code and recovery_code:
+        invalid_fields.extend([Params.totp_code, Params.recovery_code])
+    if invalid_fields:
+        return log_and_return_json(view_name, {'error': f"Invalid fields {invalid_fields}"}, status=400)
+
+    google_claims = None
+    if not request.user.has_usable_password():
+        if not is_google_sign_in_configured():
+            return log_and_return_json(view_name, {'error': GOOGLE_SIGN_IN_UNAVAILABLE}, status=503)
+        google_claims = _google_reauthentication_claims(data)
+
+    with transaction.atomic():
+        user = get_user_model().objects.select_for_update().get(pk=request.user.pk)
+        is_owner = _reauthentication_holds(user, data, google_claims)
+        if is_owner and not user.has_usable_password():
+            # The token must be from just now, not one left over from signing in.
+            is_owner = passkeys.spend_google_nonce(user, google_claims.get('nonce'))
+        if not is_owner:
+            logger.warning(f"Adding a passkey refused: re-authentication failed for user_id: {user.id}")
+            return log_and_return_json(view_name, {'error': REAUTHENTICATION_REQUIRED}, status=400)
+        if user.passkeys.count() >= MAX_PASSKEYS_PER_USER:
+            return log_and_return_json(view_name, {'error': PASSKEY_LIMIT_REACHED}, status=400)
+        # Last, so a recovery code is not spent on a request refused anyway.
+        if user.totp_enabled:
+            if recovery_code:
+                code_ok = _consume_recovery_code(user, recovery_code)
+            else:
+                code_ok = bool(totp_code) and _verify_totp_code(user, totp_code)
+            if not code_ok:
+                logger.warning(f"Adding a passkey refused: no valid two-factor code for user_id: {user.id}")
+                return log_and_return_json(view_name, {'error': INVALID_TWO_FACTOR_CODE}, status=400)
+        options = passkeys.registration_options(user)
+
+    return _passkey_options_response(view_name, options)
+
+
+@csrf_exempt
+@api_login_required
+@ratelimit(key='user', rate='10/h', block=True)
+@require_POST
+def register_passkey(request):
+    """Finish adding a passkey: check what the device created and store it."""
+    logger.info("Endpoint register_passkey invoked by User")
+    data = _get_json_body(request)
+    if not isinstance(data, dict):
+        return log_and_return_json("register_passkey", {'error': "Invalid JSON data"}, status=400)
+
+    credential = data.get(Fields.credential)
+    name = data.get(Fields.name)
+    invalid_fields = []
+    if not isinstance(credential, dict):
+        invalid_fields.append(Params.credential)
+    if name is None:
+        name = ""
+    # NUL is valid JSON but PostgreSQL cannot store it.
+    if not isinstance(name, str) or len(name.strip()) > MAX_PASSKEY_NAME_LENGTH or '\x00' in name:
+        invalid_fields.append(Params.name)
+    if invalid_fields:
+        return log_and_return_json("register_passkey", {'error': f"Invalid fields {invalid_fields}"}, status=400)
+
+    with transaction.atomic():
+        # Held from spending the challenge to saving the passkey. The challenge is
+        # what shows the owner approved this, and a password change or reset takes
+        # it back by deleting it under this same lock; between the two, a passkey
+        # approved with the old password would slip through.
+        #
+        # Refusals return rather than raise, so the spent challenge stays spent.
+        user = get_user_model().objects.select_for_update(no_key=True).get(pk=request.user.pk)
+        try:
+            passkey = passkeys.verify_registration(user, credential)
+        except passkeys.PasskeyError as e:
+            logger.warning(f"Adding a passkey failed for user_id: {user.id}: {e}")
+            return log_and_return_json("register_passkey", {'error': INVALID_PASSKEY}, status=400)
+        passkey.name = name.strip() or DEFAULT_PASSKEY_NAME
+
+        # The session may have been revoked since the request was authenticated.
+        if not Session.objects.filter(management_user=user, management_token=request.token).exists():
+            return log_and_return_json("register_passkey", {'error': "Invalid session"}, status=401)
+        if user.passkeys.count() >= MAX_PASSKEYS_PER_USER:
+            return log_and_return_json("register_passkey", {'error': PASSKEY_LIMIT_REACHED}, status=400)
+        try:
+            with transaction.atomic():
+                passkey.save(force_insert=True)
+        except IntegrityError:
+            # credential_id is unique: this exact passkey is already on an account.
+            logger.warning(f"Adding a passkey failed: already registered, user_id: {user.id}")
+            return log_and_return_json("register_passkey", {'error': INVALID_PASSKEY}, status=400)
+
+    try:
+        send_mail(
+            "A passkey was added to your account",
+            f"Hi {user.username},\n\n"
+            f"A passkey named \"{passkey.name}\" was just added to your account. It can be used to sign in "
+            "without your password or a two-factor code.\n\n"
+            "If this was you, you can ignore this email. If it wasn't, reset your password right away: that "
+            "removes every passkey and signs out every device.",
+            settings.EMAIL_HOST_USER,
+            [user.email],
+        )
+    except Exception:
+        logger.exception("Failed to send new-passkey email for user_id: %s", user.id)
+
+    logger.info(f"Passkey added for user_id: {user.id}")
+    return log_and_return_json("register_passkey", {Fields.passkey: _passkey_fields(passkey)}, status=201)
+
+
+@csrf_exempt
+@api_login_required
+@ratelimit(key='user', rate='30/h', block=True)
+@require_POST
+def delete_passkey(request, passkey_id):
+    """Remove one of the signed-in account's passkeys. The session is enough:
+    this only ever takes a way in away, and the password or Google remains."""
+    logger.info("Endpoint delete_passkey invoked by User")
+    deleted, _ = request.user.passkeys.filter(pk=passkey_id).delete()
+    if not deleted:
+        return log_and_return_json("delete_passkey", {'error': "No passkey with that identifier"}, status=404)
+    logger.info(f"Passkey removed for user_id: {request.user.id}")
+    return log_and_return_json("delete_passkey", {'message': "Passkey removed"})
+
+
+# Higher than the other login limits: the website asks on every visit to its
+# login page, to offer passkeys in the username field's autofill.
+@ratelimit(key=_get_client_ip, rate='30/m', block=True)
+@csrf_exempt
+@require_POST
+def passkey_login_options(request):
+    """Start a passkey sign-in. Says nothing about any account: the device finds
+    the passkeys it holds for this site by itself."""
+    logger.info("Endpoint passkey_login_options invoked by IP or User")
+    return _passkey_options_response("passkey_login_options", passkeys.authentication_options())
+
+
+@ratelimit(key=_get_client_ip, rate='10/m', block=True)
+@csrf_exempt
+@require_POST
+def login_user_passkey(request):
+    """Sign in with a passkey. Ends in the same session as any other login.
+
+    An account with two-factor authentication on is not asked for its code: a
+    passkey is already two factors, the device holding it and the face,
+    fingerprint or PIN that unlocked it, which verification insists on.
+    """
+    logger.info("Endpoint login_user_passkey invoked by IP or User")
+    data = _get_json_body(request)
+    if not isinstance(data, dict):
+        return log_and_return_json("login_user_passkey", {'error': "Invalid JSON data"}, status=400)
+    origin_error = _reject_untrusted_cookie_origin("login_user_passkey", request, data)
+    if origin_error is not None:
+        return origin_error
+
+    credential = data.get(Fields.credential)
+    ip = _get_client_ip(None, request)
+    invalid_fields = []
+    if not isinstance(credential, dict) or not isinstance(credential.get('id'), str) or '\x00' in credential['id']:
+        invalid_fields.append(Params.credential)
+    remember_me = _read_remember_me(data, invalid_fields)
+    if invalid_fields:
+        return log_and_return_json("login_user_passkey", {'error': f"Invalid fields {invalid_fields}"}, status=400)
+
+    try:
+        # Outside the transaction, so a refusal below cannot bring it back.
+        challenge = passkeys.spend_authentication_challenge(credential)
+        found = Passkey.objects.filter(credential_id=credential['id']).first()
+        if found is None:
+            raise passkeys.PasskeyError("Unknown passkey")
+        with transaction.atomic():
+            # The user row first, as everywhere else: a password reset holds it
+            # while it removes the passkeys. Held until the session exists, so a
+            # reset either removes the passkey before this or the session after
+            # it; in between, the session would outlive the reset.
+            user = get_user_model().objects.select_for_update(no_key=True).filter(pk=found.user_id).first()
+            passkey = Passkey.objects.select_for_update().filter(pk=found.pk).first()
+            if user is None or passkey is None:
+                raise passkeys.PasskeyError("Passkey was just removed")
+            passkey.sign_count = passkeys.verify_authentication(passkey, credential, challenge)
+            passkey.last_used_time = timezone.now()
+            passkey.save(update_fields=['sign_count', 'last_used_time'])
+
+            if has_active_outright_ban(user):
+                logger.warning(f"Passkey login failed: Account banned for user_id: {user.id}")
+                return log_and_return_json("login_user_passkey", {'error': ACCOUNT_BANNED}, status=403)
+            if not user.email_verified:
+                logger.warning(f"Passkey login failed: Email not verified for user_id: {user.id}")
+                return log_and_return_json("login_user_passkey", {'error': EMAIL_NOT_VERIFIED}, status=403)
+
+            response = _create_authenticated_session("login_user_passkey", request, user, ip, remember_me,
+                                                     use_cookie=_wants_remember_me_cookie(data), notify_device=False)
+    except passkeys.PasskeyError as e:
+        logger.warning(f"Passkey login failed: {e}")
+        return log_and_return_json("login_user_passkey", {'error': INVALID_PASSKEY}, status=400)
+
+    _record_device_and_maybe_notify(user, ip, request=request)
+    return response
 
 
 # =============================================================================
@@ -2305,6 +2586,11 @@ def reset_password(request):
                                      'pending_email', 'pending_email_token', 'pending_email_token_expires'])
             Session.objects.filter(management_user=user).delete()
             LoginCookie.objects.filter(cookie_user=user).delete()
+            # Resetting the password is what the security emails tell someone to
+            # do about an intruder, so a passkey the intruder added has to go
+            # too. We can't tell which one that is, so all of them do.
+            user.passkeys.all().delete()
+            user.passkey_challenges.all().delete()
     except get_user_model().DoesNotExist:
         logger.warning("Password reset failed: No user with that username or email")
         return log_and_return_json("reset_password", {'error': "No user with that username or email"}, status=400)
@@ -2375,6 +2661,9 @@ def change_password(request):
         # caller isn't logged out of the device they just changed the password on.
         Session.objects.filter(management_user=user).exclude(management_token=request.token).delete()
         LoginCookie.objects.filter(cookie_user=user).delete()
+        # Likewise a passkey that is half way through being added. Finished ones
+        # stay: the owner can see and remove those in Settings.
+        user.passkey_challenges.all().delete()
 
     logger.info(f"Password change successful for user_id: {user.id}, username: {user.username}")
     return log_and_return_json("change_password", {'message': 'Password changed successfully'})
@@ -2519,11 +2808,11 @@ def _email_change_link(token):
     return f"{settings.FRONTEND_BASE_URL}/verify-email-change?token={token}"
 
 
-def _google_proof_for_email_change(data):
+def _google_reauthentication_claims(data):
     """The verified claims of the Google ID token a Google-only account offers
-    as proof for an email change, or None if there is no valid one. Verified
-    before the row lock (it is a network call); compared with the locked row
-    in _email_change_proof_holds."""
+    as proof for an email change or a new passkey, or None if there is no valid
+    one. Verified before the row lock (it is a network call); compared with the
+    locked row in _reauthentication_holds."""
     raw_token = data.get(Fields.id_token)
     if not raw_token or not isinstance(raw_token, str) \
             or not is_valid_pattern(raw_token, Patterns.google_id_token):
@@ -2531,17 +2820,18 @@ def _google_proof_for_email_change(data):
     try:
         return verify_google_id_token(raw_token)
     except GoogleTokenError:
-        logger.warning("Email change: Google ID token did not verify")
+        logger.warning("Re-authentication: Google ID token did not verify")
         return None
 
 
-def _email_change_proof_holds(locked, data, google_claims):
+def _reauthentication_holds(locked, data, google_claims):
     """Whether the caller proved they own `locked` (issue #594), judged against
     the freshly locked row rather than the snapshot loaded at authentication, so
     a password changed or reset in between invalidates the old one.
 
     The email is where password resets go, so a stolen session alone must not be
-    able to redirect it — the same reasoning as change_password. An account with
+    able to redirect it — the same reasoning as change_password. Adding a passkey
+    (issue #694) is a new way in for good, so it asks for the same. An account with
     a password re-enters it. A Google-only account has none, so it presents a
     fresh Google ID token, which must be for the Google account already linked
     to it: a token for any other Google account proves nothing about this one.
@@ -2591,7 +2881,7 @@ def request_email_change(request):
     if not request.user.has_usable_password():
         if not is_google_sign_in_configured():
             return log_and_return_json("request_email_change", {'error': GOOGLE_SIGN_IN_UNAVAILABLE}, status=503)
-        google_claims = _google_proof_for_email_change(data)
+        google_claims = _google_reauthentication_claims(data)
 
     token = secrets.token_urlsafe(32)
     with transaction.atomic():
@@ -2602,7 +2892,7 @@ def request_email_change(request):
         if not Session.objects.filter(management_user=locked, management_token=request.token).exists():
             logger.warning(f"Email change refused: session revoked mid-request for user_id: {locked.id}")
             return log_and_return_json("request_email_change", {'error': "Invalid session"}, status=401)
-        if not _email_change_proof_holds(locked, data, google_claims):
+        if not _reauthentication_holds(locked, data, google_claims):
             logger.warning(f"Email change refused: re-authentication failed for user_id: {locked.id}")
             return log_and_return_json("request_email_change", {'error': REAUTHENTICATION_REQUIRED}, status=400)
 

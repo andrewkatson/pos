@@ -27,6 +27,7 @@ from .constants import (
     DEFAULT_STYLE_KEY,
     DEVICE_PLATFORM_CHOICES, MAX_DEVICE_TOKEN_LENGTH,
     DEFAULT_UNCOMPRESSED_IMAGE_LIMIT,
+    DEFAULT_PASSKEY_NAME, MAX_PASSKEY_NAME_LENGTH,
     IMAGE_REPLACEMENT_DIFFERENT, IMAGE_REPLACEMENT_FAILED, IMAGE_REPLACEMENT_PENDING, IMAGE_REPLACEMENT_REJECTED,
 )
 
@@ -375,6 +376,50 @@ class RecoveryCode(models.Model):
     user = models.ForeignKey(PositiveOnlySocialUser, related_name='recovery_codes', on_delete=models.CASCADE)
     code_hash = models.TextField()
     used_at = models.DateTimeField(null=True, blank=True, default=None)
+
+    class Meta:
+        app_label = 'user_system'
+
+
+# A passkey (WebAuthn credential) a member can sign in with instead of a password
+# (issue #694). Only the public half is here; the private key never leaves the
+# member's device or password manager, so this table is no use to a thief.
+class Passkey(models.Model):
+    id = models.UUIDField(default=uuid.uuid4, primary_key=True, editable=False)
+    user = models.ForeignKey(PositiveOnlySocialUser, related_name='passkeys', on_delete=models.CASCADE)
+    # The authenticator's own identifier for the key, base64url without padding,
+    # which is the form every client sends it in.
+    credential_id = models.TextField(unique=True)
+    public_key = models.BinaryField()
+    # Goes up with each use on hardware keys, so a lower one means a clone.
+    # Synced passkeys always report 0, which is not checked.
+    sign_count = models.BigIntegerField(default=0)
+    # How the device can be reached ("internal", "hybrid", "usb", ...), passed
+    # back when adding another so a device that already has one is recognised.
+    transports = models.JSONField(default=list, blank=True)
+    name = models.CharField(max_length=MAX_PASSKEY_NAME_LENGTH, default=DEFAULT_PASSKEY_NAME)
+    creation_time = models.DateTimeField(auto_now_add=True)
+    last_used_time = models.DateTimeField(null=True, blank=True, default=None)
+
+    class Meta:
+        app_label = 'user_system'
+
+
+# An outstanding passkey challenge. `user` is the member adding a passkey, or
+# null for a sign-in, where nobody has said who they are yet; one is never
+# accepted as the other. Deleted the moment it is presented, whether or not the
+# response then verifies, so each works once. Expired rows are swept whenever a
+# new challenge is issued.
+#
+# A row with `is_google_nonce` is not a go-ahead for anything. It is the value an
+# account with no password must get Google to sign before it may add a passkey,
+# and anyone with a session can ask for one.
+class PasskeyChallenge(models.Model):
+    user = models.ForeignKey(PositiveOnlySocialUser, related_name='passkey_challenges', on_delete=models.CASCADE,
+                             null=True, blank=True, default=None)
+    challenge_hash = models.TextField(unique=True)
+    is_google_nonce = models.BooleanField(default=False)
+    expires = models.DateTimeField(db_index=True)
 
     class Meta:
         app_label = 'user_system'

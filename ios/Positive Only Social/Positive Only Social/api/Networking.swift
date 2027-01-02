@@ -44,6 +44,32 @@ protocol Networking {
     /// loginUser plus exactly one of `totpCode` / `recoveryCode` for a session.
     func loginUser2FA(challengeToken: String, totpCode: String?, recoveryCode: String?, ip: String) async throws -> Data
 
+    // MARK: - Passkeys (issue #694)
+
+    /// Options for a passkey sign-in, which needs no username.
+    func getPasskeyLoginOptions() async throws -> Data
+
+    /// Exchanges a used passkey for a session. Never answers with a two-factor
+    /// challenge: a passkey counts as both factors.
+    func loginWithPasskey(credential: PasskeyCredential, rememberMe: String) async throws -> Data
+
+    /// The account's passkeys, and what adding one will ask for.
+    func getPasskeys(sessionManagementToken: String) async throws -> Data
+
+    /// What an account with no password has Google sign before
+    /// `startAddingPasskey`. Works once.
+    func getPasskeyGoogleNonce(sessionManagementToken: String) async throws -> Data
+
+    /// Proves it's the owner asking and returns the options for creating a
+    /// passkey: the password, or for an account without one a Google ID token
+    /// carrying that nonce, plus exactly one of the codes when two-factor is on.
+    func startAddingPasskey(sessionManagementToken: String, password: String?, idToken: String?, totpCode: String?, recoveryCode: String?) async throws -> Data
+
+    /// Saves the passkey the device made.
+    func finishAddingPasskey(sessionManagementToken: String, credential: PasskeyCredential, name: String) async throws -> Data
+
+    func deletePasskey(sessionManagementToken: String, passkeyId: String) async throws -> Data
+
     /// Starts TOTP enrollment: generates a secret and returns it with the
     /// otpauth:// provisioning URI. Nothing is enforced until confirmTotp.
     func setupTotp(sessionManagementToken: String) async throws -> Data

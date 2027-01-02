@@ -12,6 +12,9 @@
 	<array>
 		<string>applinks:smiling.social</string>
 		<string>applinks:www.smiling.social</string>
+		<!-- Passkeys (issue #694) belong to smiling.social; iOS lets this app
+		     use them because the same file lists it under webcredentials. -->
+		<string>webcredentials:smiling.social</string>
 	</array>
 </dict>
 </plist>

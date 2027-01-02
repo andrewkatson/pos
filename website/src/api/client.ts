@@ -47,6 +47,11 @@ import type {
   MessageResponse,
   MyAppeal,
   NotificationPreference,
+  FinishAddingPasskeyRequest,
+  Passkey,
+  PasskeyList,
+  PasskeyLoginRequest,
+  StartAddingPasskeyRequest,
   NotificationPreferencesResponse,
   PostAudience,
   PostDetails,
@@ -157,6 +162,20 @@ export const GOOGLE_SIGN_IN_MESSAGES: Readonly<Record<string, string>> = {
   [GOOGLE_SIGN_IN_UNAVAILABLE]: GOOGLE_SIGN_IN_UNAVAILABLE_MESSAGE,
 }
 
+/** Error codes the passkey endpoints answer with (issue #694), and the copy each
+ * maps to. Signing in and adding one share the map. */
+export const INVALID_PASSKEY = 'invalid_passkey'
+
+export const PASSKEY_MESSAGES: Readonly<Record<string, string>> = {
+  [ACCOUNT_BANNED]: ACCOUNT_SUSPENDED_MESSAGE,
+  [EMAIL_NOT_VERIFIED]: EMAIL_NOT_VERIFIED_MESSAGE,
+  [INVALID_PASSKEY]: "That passkey didn't work. Please try again or use another way to sign in.",
+  passkey_limit_reached: 'You have the most passkeys an account can have. Remove one to add another.',
+  invalid_two_factor_code: "That two-factor code didn't work. Please try a new one.",
+  reauthentication_required: "That didn't confirm it's you. Please check your password or Google account and try again.",
+  [GOOGLE_SIGN_IN_UNAVAILABLE]: "Google sign-in isn't available right now. Please try again later.",
+}
+
 /** Error codes the username and email change endpoints answer with (issue
  * #594), and the copy each maps to. */
 export const USERNAME_TAKEN = 'username_taken'
@@ -168,7 +187,7 @@ export const ACCOUNT_CHANGE_MESSAGES: Readonly<Record<string, string>> = {
   [USERNAME_TAKEN]: 'That username is already taken.',
   [USERNAME_CHANGE_TOO_SOON]: "You've changed your username recently. Please try again later.",
   [EMAIL_IN_USE]: 'Another account already uses that email address.',
-  [REAUTHENTICATION_REQUIRED]: "That didn't confirm it's you. Please check your password and try again.",
+  [REAUTHENTICATION_REQUIRED]: "That didn't confirm it's you. Please check your password or Google account and try again.",
   [GOOGLE_SIGN_IN_UNAVAILABLE]: "Google sign-in isn't available right now. Please try again later.",
 }
 
@@ -525,6 +544,58 @@ export class ApiClient implements PositiveOnlySocialAPI {
     )
     this.setToken(result.session_management_token)
     return result
+  }
+
+  async getPasskeyLoginOptions(): Promise<PublicKeyCredentialRequestOptionsJSON> {
+    const result = await this.request<{ public_key: PublicKeyCredentialRequestOptionsJSON }>(
+      'POST',
+      '/login/passkey/options/',
+      { body: {} },
+    )
+    return result.public_key
+  }
+
+  /** Never answers with a two-factor challenge: a passkey counts as both factors. */
+  async loginWithPasskey(body: PasskeyLoginRequest): Promise<AuthResponse> {
+    const result = await withRememberMeCookieLock(signal =>
+      this.signIn<AuthResponse>('/login/passkey/', body, signal),
+    )
+    this.setToken(result.session_management_token)
+    return result
+  }
+
+  getPasskeys(): Promise<PasskeyList> {
+    return this.request<PasskeyList>('GET', '/passkeys/', { auth: true })
+  }
+
+  async getPasskeyGoogleNonce(): Promise<string> {
+    const result = await this.request<{ nonce: string }>('POST', '/passkeys/google-nonce/', {
+      auth: true,
+    })
+    return result.nonce
+  }
+
+  async startAddingPasskey(
+    body: StartAddingPasskeyRequest,
+  ): Promise<PublicKeyCredentialCreationOptionsJSON> {
+    const result = await this.request<{ public_key: PublicKeyCredentialCreationOptionsJSON }>(
+      'POST',
+      '/passkeys/register/options/',
+      { auth: true, body },
+    )
+    return result.public_key
+  }
+
+  async finishAddingPasskey(body: FinishAddingPasskeyRequest): Promise<Passkey> {
+    const result = await this.request<{ passkey: Passkey }>('POST', '/passkeys/register/', {
+      auth: true,
+      body,
+    })
+    return result.passkey
+  }
+
+  deletePasskey(passkeyId: string): Promise<MessageResponse> {
+    return this.request<MessageResponse>('POST', `/passkeys/${passkeyId}/delete/`, { auth: true })
   }
 
   setupTotp(): Promise<TwoFactorSetupResponse> {

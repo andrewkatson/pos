@@ -335,6 +335,9 @@ fun NavGraph(
         }
 
         // The push notification toggles (issue #593).
+        composable(Screen.Passkeys.route) {
+            PasskeysScreen(navController, api, keychainHelper)
+        }
         composable(Screen.NotificationSettings.route) {
             NotificationSettingsScreen(navController, api, keychainHelper)
         }

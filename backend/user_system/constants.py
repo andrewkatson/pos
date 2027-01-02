@@ -301,6 +301,29 @@ GOOGLE_EMAIL_AMBIGUOUS = "google_email_ambiguous"
 # tokens stay valid for an hour) plus the flag. A stable code, like those above.
 POLICY_ACCEPTANCE_REQUIRED = "policy_acceptance_required"
 
+# Passkeys (issue #694). A WebAuthn ceremony starts with a random challenge from
+# the server and has to finish with that same challenge signed by the device.
+PASSKEY_CHALLENGE_MINUTES = 5
+# Bounds what one account can store. Far more devices than anyone signs in on.
+MAX_PASSKEYS_PER_USER = 20
+MAX_PASSKEY_NAME_LENGTH = 50
+DEFAULT_PASSKEY_NAME = "Passkey"
+# The name the device shows for this site while saving or using a passkey.
+PASSKEY_RP_NAME = "Vibes"
+
+# Returned when a passkey response does not check out: unknown or removed
+# passkey, expired or reused challenge, wrong site, bad signature. One code for
+# all of them, for the same reason as INVALID_GOOGLE_TOKEN.
+INVALID_PASSKEY = "invalid_passkey"
+
+# Returned when adding a passkey to an account already at MAX_PASSKEYS_PER_USER.
+PASSKEY_LIMIT_REACHED = "passkey_limit_reached"
+
+# Returned when adding a passkey to an account with two-factor authentication
+# on, without a valid authenticator or recovery code. Signing in with a passkey
+# skips the code, so creating one has to ask for it.
+INVALID_TWO_FACTOR_CODE = "invalid_two_factor_code"
+
 # The current version of the privacy policy and terms of service, as the date of
 # the last material change to either. Every client bundles its own copy of both
 # texts and sends the version of the copy it actually showed (`policy_version`),
@@ -309,7 +332,7 @@ POLICY_ACCEPTANCE_REQUIRED = "policy_acceptance_required"
 # and the matching constant on each client (website/src/privacyPolicy.ts,
 # GVOAppConstants.policyVersion, Constants.POLICY_VERSION), with every material
 # change, so accounts that agreed to an older version can be told apart.
-POLICY_VERSION = "2026-12-31"
+POLICY_VERSION = "2027-01-01"
 
 # A Google account carries no username, so the first sign-in generates one from
 # the email local part. Generated names must still satisfy Patterns.username
@@ -423,6 +446,8 @@ class Params:
     comments_disabled = "COMMENTS_DISABLED"
     uncompressed = "UNCOMPRESSED"
     image_sha256 = "IMAGE_SHA256"
+    credential = "CREDENTIAL"
+    name = "NAME"
 
 class Fields:
     is_adult = 'is_adult'
@@ -584,6 +609,16 @@ class Fields:
     otpauth_uri = "otpauth_uri"
     recovery_codes = "recovery_codes"
     totp_enabled = "totp_enabled"
+    # Passkeys (issue #694). `public_key` carries the WebAuthn options a client
+    # hands to its platform API and `credential` the response it gets back, both
+    # in the JSON forms the WebAuthn spec defines.
+    public_key = "public_key"
+    credential = "credential"
+    passkey = "passkey"
+    passkeys = "passkeys"
+    passkey_id = "passkey_id"
+    nonce = "nonce"
+    last_used_time = "last_used_time"
     tags = "tags"
     # Positive interest tags (issues #446/#35). `categories`/`freeform` are the
     # POST /interests/set/ and GET /interests/ body keys; `interest_categories`/

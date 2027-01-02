@@ -180,7 +180,9 @@ aws s3 cp dist/.well-known/apple-app-site-association \
 
 # assetlinks.json needs the release signing certificate's SHA-256 fingerprint,
 # which is not in the repo (Play App Signing holds it — read it from Play
-# Console > Setup > App integrity). Export it to enable Android App Links:
+# Console > Setup > App integrity). Export it to enable Android App Links
+# (handle_all_urls) and the app's use of the site's passkeys (get_login_creds,
+# issue #694; the backend needs the same variable, see docs/authentication.md):
 #
 #   ANDROID_SHA256_CERT_FINGERPRINTS="AB:CD:...:EF" ./deploy-web.sh
 #
@@ -195,7 +197,10 @@ if [ -n "${ANDROID_SHA256_CERT_FINGERPRINTS:-}" ]; then
     cat > dist/.well-known/assetlinks.json <<EOF
 [
   {
-    "relation": ["delegate_permission/common.handle_all_urls"],
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
     "target": {
       "namespace": "android_app",
       "package_name": "${ANDROID_PACKAGE_NAME:-io.github.andrewkatson.positiveonlysocial}",
@@ -207,7 +212,7 @@ EOF
     aws s3 cp dist/.well-known/assetlinks.json "s3://$BUCKET/.well-known/assetlinks.json" \
         --content-type "application/json" --cache-control "public,max-age=3600"
 else
-    print_warning "ANDROID_SHA256_CERT_FINGERPRINTS is unset; leaving /.well-known/assetlinks.json untouched. Android App Links will not verify until it is published."
+    print_warning "ANDROID_SHA256_CERT_FINGERPRINTS is unset; leaving /.well-known/assetlinks.json untouched. Android App Links and passkeys will not verify until it is published."
 fi
 
 # A shared /post/<id> link is a client-side route with nothing behind it in S3,

@@ -379,7 +379,8 @@ the dialog up (buttons disabled) until the local session is gone.
 `GET /me/` and asks only when it is null or older than the version the client
 bundles (the table above). Versions are `YYYY-MM-DD` dates and compare as
 strings. Version 2026-12-31 is the first whose prompts present the terms as well
-as the privacy policy, so every earlier member is asked once. Someone who
+as the privacy policy, so every earlier member is asked once; 2027-01-01 adds
+what we store for [passkeys](authentication.md#passkeys). Someone who
 accepted a newer copy on a more up-to-date client isn't asked about an older
 build's. If the check fails (network error, stale session)
 the client asks, since that's the safe answer. While the check is in flight the

@@ -56,6 +56,7 @@ export interface GoogleIdentityServices {
         client_id: string
         callback: (response: GoogleCredentialResponse) => void
         auto_select?: boolean
+        nonce?: string
         cancel_on_tap_outside?: boolean
         use_fedcm_for_prompt?: boolean
       }): void

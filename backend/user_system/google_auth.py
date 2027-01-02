@@ -40,7 +40,8 @@ def verify_google_id_token(raw_token):
     """Verify ``raw_token`` and return the claims we care about.
 
     Returns a dict with ``sub`` (Google's permanent per-account identifier),
-    ``email`` (lower-cased) and ``email_verified``. Raises ``GoogleTokenError``
+    ``email`` (lower-cased), ``email_verified`` and ``nonce`` (whatever the client
+    asked Google to put in this token, or None). Raises ``GoogleTokenError``
     for anything that is not a valid, unexpired Google ID token addressed to one
     of our OAuth clients.
     """
@@ -87,4 +88,5 @@ def verify_google_id_token(raw_token):
         "sub": str(subject),
         "email": str(email).strip().lower(),
         "email_verified": email_verified is True,
+        "nonce": claims.get("nonce"),
     }
