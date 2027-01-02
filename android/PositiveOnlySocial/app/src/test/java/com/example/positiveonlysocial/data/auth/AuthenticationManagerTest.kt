@@ -185,6 +185,23 @@ class AuthenticationManagerTest {
     }
 
     @Test
+    fun `a saved session that ends during a cold start is not refreshed back (issue 699)`() = runTest {
+        val keychain = FakeKeychainHelper()
+        AuthenticationManager(keychain).login(session)
+
+        // Push registration sends the saved session before anyone is logged in.
+        val manager = AuthenticationManager(keychain)
+        manager.onSessionEnded("older-token")
+        assertEquals(session, storedSession(keychain))
+        manager.onSessionEnded(session.sessionToken)
+
+        assertNull(storedSession(keychain))
+        assertFalse(manager.loginRefreshed(session, session.copy(sessionToken = "refreshed")))
+        assertFalse(manager.isLoggedIn.value)
+        assertNull(storedSession(keychain))
+    }
+
+    @Test
     fun `login throws when the session cannot be persisted`() = runTest {
         val cause = GeneralSecurityException("keystore is unreadable")
         val manager = AuthenticationManager(FakeKeychainHelper(saveFailure = cause))

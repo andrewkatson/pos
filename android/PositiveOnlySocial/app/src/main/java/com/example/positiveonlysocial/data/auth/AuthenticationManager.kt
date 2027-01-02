@@ -192,13 +192,10 @@ class AuthenticationManager(
     /**
      * [login] for a remember-me refresh of [original] into [refreshed]. Returns
      * false, changing nothing, if [original] has ended or been replaced since: a
-     * late answer must not undo the sign-out (issue #699). Until someone is
-     * logged in here, the session in use is the saved one.
+     * late answer must not undo the sign-out (issue #699).
      */
     suspend fun loginRefreshed(original: UserSession, refreshed: UserSession): Boolean = mutex.withLock {
-        val current = _session.value
-            ?: keychainHelper.load(UserSession::class.java, keychainService, sessionAccount)
-        if (current?.sessionToken != original.sessionToken) return@withLock false
+        if (sessionInUse()?.sessionToken != original.sessionToken) return@withLock false
         // A rotation, not a new sign-in, for a session still held in a
         // surviving process: onAppOpened already asked this opening, so don't
         // ask twice. On a cold start nobody is logged in yet and this asks as
@@ -206,6 +203,13 @@ class AuthenticationManager(
         saveLogin(refreshed, keepPrivacyPolicyAcceptance = true)
         true
     }
+
+    /**
+     * Until someone is logged in here, the session in use is the saved one: on a
+     * cold start, Welcome and push registration already send it.
+     */
+    private fun sessionInUse(): UserSession? = _session.value
+        ?: keychainHelper.load(UserSession::class.java, keychainService, sessionAccount)
 
     /** [login]'s work. Call with [mutex] held. */
     private fun saveLogin(sessionData: UserSession, keepPrivacyPolicyAcceptance: Boolean) {
@@ -489,7 +493,13 @@ class AuthenticationManager(
      */
     suspend fun onSessionEnded(sessionToken: String) {
         mutex.withLock {
-            if (_session.value?.sessionToken != sessionToken) return
+            val current = try {
+                sessionInUse()
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not read the saved session", e)
+                null
+            }
+            if (current?.sessionToken != sessionToken) return
             dropPendingWork()
             clearSession()
             _forcedLogout.value = true
