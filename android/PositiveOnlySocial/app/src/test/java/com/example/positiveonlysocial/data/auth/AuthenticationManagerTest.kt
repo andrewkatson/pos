@@ -143,6 +143,48 @@ class AuthenticationManagerTest {
     }
 
     @Test
+    fun `a remember-me refresh applies only to the session it was made for (issue 699)`() = runTest {
+        val refreshed = session.copy(sessionToken = "refreshed")
+        val other = session.copy(sessionToken = "other-sign-in")
+
+        // Signed out while the refresh was under way.
+        val keychain = FakeKeychainHelper()
+        val manager = AuthenticationManager(keychain)
+        manager.login(session)
+        manager.onSessionEnded(session.sessionToken)
+        assertFalse(manager.loginRefreshed(session, refreshed))
+        assertFalse(manager.isLoggedIn.value)
+        assertNull(storedSession(keychain))
+        assertTrue(manager.forcedLogout.value)
+
+        // Signed in again.
+        manager.login(other)
+        assertFalse(manager.loginRefreshed(session, refreshed))
+        assertEquals(other, manager.session.value)
+        assertEquals(other, storedSession(keychain))
+
+        // Still in use.
+        assertTrue(manager.loginRefreshed(other, refreshed))
+        assertEquals(refreshed, manager.session.value)
+        assertEquals(refreshed, storedSession(keychain))
+    }
+
+    @Test
+    fun `a remember-me refresh after a cold start goes by the saved session (issue 699)`() = runTest {
+        val refreshed = session.copy(sessionToken = "refreshed")
+        val keychain = FakeKeychainHelper()
+        AuthenticationManager(keychain).login(session)
+
+        val manager = AuthenticationManager(keychain)
+        assertNull(manager.session.value)
+        assertTrue(manager.loginRefreshed(session, refreshed))
+
+        assertEquals(refreshed, manager.session.value)
+        assertEquals(refreshed, storedSession(keychain))
+        assertChecking(manager)
+    }
+
+    @Test
     fun `login throws when the session cannot be persisted`() = runTest {
         val cause = GeneralSecurityException("keystore is unreadable")
         val manager = AuthenticationManager(FakeKeychainHelper(saveFailure = cause))
@@ -562,7 +604,7 @@ class AuthenticationManagerTest {
         manager.onAppOpened()
         manager.acceptPrivacyPolicy() // this opening's check settled
 
-        manager.login(session.copy(sessionToken = "rotated"), keepPrivacyPolicyAcceptance = true)
+        assertTrue(manager.loginRefreshed(session, session.copy(sessionToken = "rotated")))
 
         assertSettledAccepted(manager)
     }

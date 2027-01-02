@@ -96,11 +96,15 @@ fun WelcomeScreen(
                         isIdentityVerified = existingSession.isIdentityVerified
                     )
 
-                    // A rotation, not a new sign-in, for a session still held in
-                    // a surviving process: onAppOpened already asked this
-                    // opening, so don't ask twice. On a cold start nobody is
-                    // logged in yet and this asks as usual (#620).
-                    authManager.login(userSession, keepPrivacyPolicyAcceptance = true)
+                    if (!authManager.loginRefreshed(existingSession, userSession)) {
+                        // Signed out meanwhile (#699). Without a newer login,
+                        // the tokens are that session's and no longer work.
+                        if (authManager.session.value == null) {
+                            keychainHelper.delete(keychainService, rememberMeAccount)
+                        }
+                        authState = AuthState.NeedsAuth
+                        return@LaunchedEffect
+                    }
 
                     // Update the "Remember Me" tokens
                     val newTokens = RememberMeTokens(tokens.seriesId, loginDetails.newLoginCookieToken)
