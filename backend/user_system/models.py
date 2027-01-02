@@ -318,7 +318,7 @@ class Session(models.Model):
     management_user = models.ForeignKey(PositiveOnlySocialUser, on_delete=models.CASCADE)
     ip = models.TextField(null=True)
     login_identifier = models.UUIDField(null=True, blank=True, default=None)
-    user_agent = models.CharField(max_length=512, default='', blank=True)
+    user_agent = models.CharField(max_length=512, default='', db_default='', blank=True)
     # When the device signed in. A remember-me refresh carries it over.
     login_time = models.DateTimeField(null=True, blank=True, default=None)
     last_active_time = models.DateTimeField(null=True, blank=True, default=None)

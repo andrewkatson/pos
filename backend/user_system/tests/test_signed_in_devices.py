@@ -3,6 +3,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.db.models.signals import post_init
 from django.test import Client, SimpleTestCase
 from django.urls import reverse
@@ -54,6 +55,20 @@ class SignedInDevicesTests(PositiveOnlySocialTestCase):
         self.user = get_user_model().objects.get(username=self.local_username)
         # Start from nothing: registration signed in too.
         Session.objects.filter(management_user=self.user).delete()
+
+    def test_old_code_can_still_sign_in_once_migrated(self):
+        """A deploy migrates first and restarts the servers after."""
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'INSERT INTO user_system_session (management_token, management_user_id, ip) VALUES (%s, %s, %s)',
+                ['old-code-token', Session._meta.get_field('management_user').get_db_prep_value(
+                    self.user.pk, connection), '203.0.113.7'])
+            cursor.execute(
+                'INSERT INTO user_system_logincookie (series_identifier, token, cookie_user_id) VALUES (%s, %s, %s)',
+                [LoginCookie._meta.pk.get_db_prep_value(uuid.uuid4(), connection), 'old-code-cookie',
+                 LoginCookie._meta.get_field('cookie_user').get_db_prep_value(self.user.pk, connection)])
+
+        self.assertEqual(Session.objects.get(management_token='old-code-token').user_agent, '')
 
     def _login(self, user_agent=CHROME_MAC, ip='203.0.113.7', remember_me=false):
         """Sign in on a device of its own; returns the response body."""

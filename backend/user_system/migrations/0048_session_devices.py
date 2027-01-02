@@ -38,6 +38,8 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='session',
             name='user_agent',
-            field=models.CharField(blank=True, default='', max_length=512),
+            # db_default: a deploy migrates before it restarts the servers, and
+            # the old code inserts rows without this column until then.
+            field=models.CharField(blank=True, db_default='', default='', max_length=512),
         ),
     ]
